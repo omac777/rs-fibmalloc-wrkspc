@@ -184,6 +184,70 @@ fn repo_discovery_fails_closed_sam() {
     assert!(findings.is_empty());
 }
 
+/// Gate: resolve the artefact directory from where the harness actually sits, not from a guessed depth.
+///
+/// The two artefact gates read `libfibmalloc_core.rlib` out of the target directory, and the resolver used to
+/// climb a fixed three steps from the running executable. That is correct for the usual
+/// `<target>/<profile>/deps/<exe>` but returns a directory inside `<target>/<profile>/build` when the harness
+/// lives four levels down, which is what one of the two build drivers on this machine does. The symptom was a
+/// gate reporting `no rlib found. Build one first` against a fully built tree.
+///
+/// The assertion is written against the rlib path rather than the directory string, because a resolver that
+/// returns a plausible-looking wrong directory is exactly the failure being prevented.
+#[test]
+fn target_dir_walks_to_the_marker_at_either_depth_sam() {
+    use fibmalloc_sam_tools::repo::target_dir_for;
+    let root = std::env::temp_dir().join(format!(
+        "citation-sam-{}-targetdir", std::process::id()
+    ));
+    std::fs::remove_dir_all(&root).ok();
+    // A target directory is identified by the marker cargo writes at its root, so build that, not a name.
+    std::fs::create_dir_all(&root).expect("mkdir root");
+    std::fs::write(root.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").expect("tag");
+
+    // The rlib the gates look for, in the place a build really puts it.
+    let rlib_dir = root.join("release");
+    std::fs::create_dir_all(&rlib_dir).expect("mkdir release");
+    std::fs::write(rlib_dir.join("libfibmalloc_core.rlib"), b"not an rlib").expect("write rlib");
+
+    for depth in [
+        std::path::Path::new("release").join("deps").to_path_buf(),
+        std::path::Path::new("release")
+            .join("build")
+            .join("fibmalloc-sam-tools")
+            .join("360f4b1795605330")
+            .join("out"),
+    ] {
+        let dir = root.join(&depth);
+        std::fs::create_dir_all(&dir).expect("mkdir exe dir");
+        let exe = dir.join("citation_gate_sam-abcdef");
+        std::fs::write(&exe, b"#!/bin/sh\n").expect("write exe");
+        let found = target_dir_for(&exe)
+            .unwrap_or_else(|| panic!("no target directory found for {}", exe.display()));
+        assert_eq!(found, root, "resolver returned {found:?} for a harness at {depth:?}");
+        assert!(
+            found.join("release").join("libfibmalloc_core.rlib").is_file(),
+            "resolved target does not contain the rlib the gates read"
+        );
+    }
+
+    // Failing closed: an executable with no marked ancestor yields None, so the caller falls back to its
+    // root-relative guess instead of trusting a directory that was never a target directory. The fixture is
+    // detached from `root` deliberately; a marker anywhere in its ancestry would make the assertion vacuous.
+    let unmarked = std::env::temp_dir().join(format!(
+        "citation-sam-{}-unmarked", std::process::id()
+    ));
+    let detached = unmarked.join("nested").join("exe");
+    std::fs::create_dir_all(detached.parent().unwrap()).expect("mkdir detached");
+    std::fs::write(&detached, b"#!/bin/sh\n").expect("write detached");
+    assert_eq!(target_dir_for(&detached), None, "an unmarked tree must not resolve to a target directory");
+
+    // Cleanup names the directories this test created rather than deriving them from a fixture path, because a
+    // derived `parent().parent()` reads as one thing and resolves as another once the fixture gains a level.
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&unmarked).ok();
+}
+
 /// Gate: no citation in this repository points past the end of its target, names a file that does not exist,
 /// or writes a range that runs backwards.
 ///

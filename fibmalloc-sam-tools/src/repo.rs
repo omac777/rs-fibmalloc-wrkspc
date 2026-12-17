@@ -61,6 +61,11 @@ pub fn root() -> Option<PathBuf> {
 /// The directory name the repository is expected to have beside the tooling crate.
 const REPO_DIR: &str = "rs-fibmalloc";
 
+/// Cargo's own marker for a target directory. Every directory cargo creates to hold artefacts has one at its
+/// root, so it identifies that directory without the resolver needing to know how far below it the running
+/// executable sits.
+const TARGET_MARKER: &str = "CACHEDIR.TAG";
+
 /// Whether `p` is the tree these tools read.
 pub fn is_repo(p: &Path) -> bool {
     p.join("fibmalloc-core").join("src").is_dir() && p.join("docs-sam").is_dir()
@@ -69,10 +74,18 @@ pub fn is_repo(p: &Path) -> bool {
 /// Where a build put its artefacts.
 ///
 /// `CARGO_TARGET_DIR` wins, because pointing the target directory elsewhere is normal on this board. Failing
-/// that, the location is read off the running executable: an integration test or a binary lives at
-/// `<target>/<profile>/deps/<name>-<hash>`, so two steps up from it is the target directory the artefact was
-/// built into. That is exact, where a guess relative to the repository root would look in the wrong tree now
-/// that the workspace root and the repository are different directories.
+/// that, the location is read off the running executable: an integration test or a binary always lives somewhere
+/// below `<target>/`, so the artefact directory is an ancestor of it. That is exact, where a guess relative to
+/// the repository root would look in the wrong tree now that the workspace root and the repository are different
+/// directories.
+///
+/// The ancestor is found by walking up to the directory holding [`TARGET_MARKER`], not by counting steps, because
+/// the depth is not fixed. Three steps is right for `<target>/<profile>/deps/<name>-<hash>`, but a harness built
+/// to `<target>/<profile>/build/<pkg>/<hash>/out/<name>-<hash>` is one deeper, and a fixed count then returns
+/// `<target>/<profile>/build/<pkg>` without complaint. A gate reading the rlib through that reports `no rlib
+/// found. Build one first` against a tree that has been built, which is the least useful failure there is: a
+/// correct message about a false premise. Both layouts exist here, because the two build drivers place harness
+/// executables differently.
 ///
 /// The root-relative `target` is kept as a last resort for a tool run outside a cargo build, such as a binary
 /// invoked by hand from a checkout.
@@ -81,14 +94,25 @@ pub fn target_dir() -> Option<PathBuf> {
         let p = PathBuf::from(v);
         return Some(if p.is_absolute() { p } else { root()?.join(p) });
     }
-    // <target>/<profile>/deps/<exe>  ->  <target>
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(target) = exe.parent().and_then(|d| d.parent()).and_then(|d| d.parent())
-        && target.is_dir()
-    {
-        return Some(target.to_path_buf());
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = target_dir_for(&exe) {
+            return Some(d);
+        }
     }
     root().map(|r| r.join("target"))
+}
+
+/// The marked target directory containing `exe`, found by walking up from the directory holding it. Separate
+/// from [`target_dir`] so the walk can be tested against a layout that does not match the running harness.
+pub fn target_dir_for(exe: &Path) -> Option<PathBuf> {
+    let mut dir = exe.parent().map(PathBuf::from);
+    while let Some(d) = dir {
+        if d.join(TARGET_MARKER).is_file() {
+            return Some(d);
+        }
+        dir = d.parent().map(PathBuf::from);
+    }
+    None
 }
 
 /// Collapse a `..` in a path built from an environment variable, so a reported root reads as a location rather
