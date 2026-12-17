@@ -21,7 +21,10 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/omac777/rs-fibmalloc"
-authors = ["David Marceau"]
+# The workspace holds `fibmalloc-sam-tools` and builds the `rs-fibmalloc` submodule. David Marceau is the
+# copyright holder and godfather of the work; Sam (born from Jcode and Qwen) is credited as an author of the
+# contributions rather than as a holder, since an agent cannot own copyright.
+authors = ["David Marceau", "Sam (Jcode + Qwen)"]
 
 # Profiles are read from the workspace root only, so a `[profile.release]` inside the submodule is ignored when
 # the build is driven from here. Line tables are what make the disasm and mutate gates able to tie an address

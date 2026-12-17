@@ -5,7 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-repository.workspace = true
+# Not `repository.workspace`: the shared table carries the allocator's URL, because `fibmalloc-core` inherits it
+# and a build driven from this directory resolves that crate's workspace keys here. This package lives in the
+# workspace repository instead, so it states its own home rather than borrowing the library's.
+repository = "https://github.com/omac777/rs-fibmalloc-wrkspc"
 authors.workspace = true
 
 [dependencies]
