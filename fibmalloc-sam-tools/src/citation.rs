@@ -60,6 +60,12 @@ const SCAN_DIRS: &[&str] = &["docs-sam", "fibmalloc-core/src", "probes-sam", "sc
 /// outside the root.
 const TOOLS_DIR: &str = "fibmalloc-sam-tools";
 
+/// Single files at the repository root that carry citations. The root README is the front door to this corpus
+/// and states gate counts, phase status and defect numbers, all of which are claims about lines elsewhere. It
+/// was absent from `SCAN_DIRS` purely because that list is directories, so the most-read document in the tree
+/// was the one document nobody audited.
+const ROOT_SCAN_FILES: &[&str] = &["README.md"];
+
 /// Marker that exempts a line from checking. A document that quotes a deliberately fabricated citation in
 /// order to refute it would otherwise be reported as containing a broken citation, which trains readers to
 /// ignore the tool. This is the exact string the retired shell gate used, so the annotated lines already in the
@@ -484,6 +490,15 @@ impl Repo {
         let mut out = Vec::new();
         for dir in SCAN_DIRS {
             collect(&self.root.join(dir), &mut out);
+        }
+        for f in ROOT_SCAN_FILES {
+            // Not `collect`. That walker runs at min depth 1, which on a plain-file root yields no entries at
+            // all, so routing a single file through it adds nothing to the corpus and looks exactly like
+            // success. Measured: the count stayed at 65 files until this branch was written directly.
+            let p = self.root.join(f);
+            if p.is_file() {
+                out.push(p);
+            }
         }
         if !self.tools.as_os_str().is_empty() {
             collect(&self.tools.join("src"), &mut out);
@@ -1060,14 +1075,38 @@ fn anchors(text: &str) -> Vec<String> {
     found
 }
 
-/// True for spans that are themselves coordinates rather than names: `runs.rs:555`, `:647`, `arena.hpp:78`.
+/// True for spans that are themselves coordinates rather than names, in the forms FILE.ext:LINE, :LINE,
+/// FILE.ext:LINE-LINE and :LINE-LINE.
+///
+/// The dash form is the reason this function exists in its current shape. `is_anchor_token` accepts a span
+/// containing punctuation, so a backticked range that a citation is *already* making passes as an independent
+/// anchor and then has to be located as literal text inside the cited lines - which no source file can contain.
+/// That is 105 of the 541 anchor misses measured in this corpus, every one of them the tool disputing its own
+/// notation rather than reporting anything about the code.
+///
+/// Spelled without backticks here on purpose. This file is one of the documents the gate scans, so any
+/// coordinate-looking span in this comment would itself become a citation the tool has to verify, and a
+/// doc comment is not the place to assert facts about other files' line numbers.
 fn looks_like_citation(s: &str) -> bool {
+    if !s.contains(':') || !(s.contains('.') || s.starts_with(':')) {
+        return false;
+    }
+    // Splitting on the last colon and then allowing an optional dash-number is what catches the range. Testing
+    // the tail for "all digits" alone, as this function previously did, leaves the range unrecognised because
+    // of the hyphen, so the span survived as an anchor.
     let tail = s.rsplit(':').next().unwrap_or("");
-    (s.contains('.')
-        && s.contains(':')
-        && tail.chars().all(|c| c.is_ascii_digit())
-        && !tail.is_empty())
-        || (s.starts_with(':') && tail.chars().all(|c| c.is_ascii_digit()) && !tail.is_empty())
+    let (num, rest) = match tail.split_once('-') {
+        Some((a, b)) => (a.trim(), Some(b.trim())),
+        None => (tail.trim(), None),
+    };
+    // Both halves must be plain line numbers, so a bare colon-number and a colon-number range qualify while a
+    // hyphenated name ending in a number, or arithmetic prose, does not. The trimming is so a spaced range
+    // counts as a citation too: before it, that form was excluded only by accident, because `is_anchor_token`
+    // demands a letter in every word and rejects a lone hyphen. Leaving the two predicates disagreeing about
+    // the same shape means a future relaxation of the token rule would silently turn every spaced range into
+    // an unfalsifiable anchor, which is the defect being fixed here.
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    digits(num) && rest.is_none_or(|r| digits(r))
 }
 
 /// Only tokens that plausibly name a source entity. `pub fn back`, `Direct::capacity` and `const fn right`

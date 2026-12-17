@@ -138,6 +138,34 @@ fn anchors_exclude_citation_shapes_and_figures_sam() {
     // The cluster's own coordinate must not satisfy its anchor.
     let q = cite_sam("`runs.rs:555` only");
     assert!(q[0].anchors.is_empty(), "{:?}", q[0].anchors);
+    // A range is a coordinate too. Previously only the single-line forms were excluded, so every backticked
+    // range became an anchor demanding its own literal text appear inside the cited lines, which no file can
+    // contain. 105 of 541 anchor misses were that, all of them unfalsifiable.
+    for span in [
+        "`arena.rs:29-35`",
+        "`scripts/run-gates-sam.sh:307-312`",
+        "`fibmalloc.h:243-249`",
+        "`arena.rs:29 - 35`",
+    ] {
+        let r = cite_sam(&format!("see {span} for the layout"));
+        assert_eq!(r.len(), 1, "{span}");
+        assert!(r[0].is_range(), "{span} parsed as {:?}", r[0].coords);
+        assert!(r[0].anchors.is_empty(), "{span} left anchors {:?}", r[0].anchors);
+    }
+    // Excluding ranges must not exclude everything with a hyphen and a number in it, or the anchor mechanism
+    // would quietly stop checking names written near digits.
+    let p = cite_sam("`run-gates-sam.sh` and `mutate-evict-sam.py` gate `arena.rs:29-35`");
+    assert!(
+        p[0].anchors.iter().any(|a| a.contains("mutate-evict-sam.py")),
+        "{:?}",
+        p[0].anchors
+    );
+    let h = cite_sam("the `fibmalloc-upstream-sam` tree, see `arena.rs:29`");
+    assert!(
+        h[0].anchors.iter().any(|a| a.contains("fibmalloc-upstream-sam")),
+        "{:?}",
+        h[0].anchors
+    );
 }
 
 #[test]
@@ -900,3 +928,5 @@ fn gate_drift_reports_ambiguous_skips_sam() {
     );
     std::fs::remove_dir_all(&parent).ok();
 }
+
+
