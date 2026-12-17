@@ -81,13 +81,12 @@ pub fn target_dir() -> Option<PathBuf> {
         let p = PathBuf::from(v);
         return Some(if p.is_absolute() { p } else { root()?.join(p) });
     }
-    if let Some(exe) = std::env::current_exe().ok() {
-        // <target>/<profile>/deps/<exe>  ->  <target>
-        if let Some(target) = exe.parent().and_then(|d| d.parent()).and_then(|d| d.parent()) {
-            if target.is_dir() {
-                return Some(target.to_path_buf());
-            }
-        }
+    // <target>/<profile>/deps/<exe>  ->  <target>
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(target) = exe.parent().and_then(|d| d.parent()).and_then(|d| d.parent())
+        && target.is_dir()
+    {
+        return Some(target.to_path_buf());
     }
     root().map(|r| r.join("target"))
 }

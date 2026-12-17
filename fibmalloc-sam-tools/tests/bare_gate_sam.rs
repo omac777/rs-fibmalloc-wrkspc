@@ -1277,7 +1277,7 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
         // UNANCHORED: a bare coordinate before any name has been seen in the file.
         format!("bare first `:{}`", ctm.lines),
         // IN_RANGE: a coordinate its own file holds.
-        format!("in range `arena.rs:1`"),
+        "in range `arena.rs:1`".to_string(),
         // UNRESOLVED: a name that matches no file, with a number no other name in the file can hold either, so
         // recovery cannot turn the miss into an anchor miss and the coordinate genuinely went unchecked.
         format!("unresolvable `definitely-not-a-real-file-sam.md:{}`", IMPOSSIBLE),
@@ -1299,7 +1299,7 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
     // here would report "the fixture produced no row" when rows exist and only the tally was misrouted.
     for v in ALL_VERDICTS {
         assert!(
-            findings(&swept, v).len() > 0,
+            !findings(&swept, v).is_empty(),
             "the fixture produced no {} row, so that class is not cross-checked here",
             v.label()
         );
