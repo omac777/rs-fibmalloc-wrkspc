@@ -27,15 +27,19 @@
 use fibmalloc_sam_tools::citation;
 
 use citation::{Kind, Repo};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 fib-citation-sam - audit this repository's citations against its sources
 
   (no options)        structural audit: resolvable, in range, ranges not reversed
-  --drift REV         also report cited lines whose content changed since REV, with new coordinates
-  --baseline REV      baseline for --drift when it would otherwise default to HEAD
+  --drift [REV]       also report cited lines whose content changed since the baseline, with new coordinates
+  --baseline REV      revision to compare against for --drift and --shift (default: HEAD)
+  --shift PATH        repair citations of PATH after lines were inserted into it: renumber every coordinate
+                      that names a moved line. Prints the plan and changes nothing; add --apply to write it.
+  --apply             perform the file writes for --shift
   --show NAME         how a bare citation name resolves: every file it could denote
   --report PATH       write findings to PATH (buffered, flushed before exit)
   --json              machine-readable summary instead of prose
@@ -47,10 +51,13 @@ exit: 0 clean, 1 hard findings, 2 audit did not run
 /// Parsed options. Kept a plain struct rather than a dependency: eight flags do not warrant clap, and a
 /// tooling binary that pulls a large derive tree slows the very gate it is meant to keep fast.
 struct Ops {
-    drift: Option<String>,
+    drift: bool,
     show: Option<String>,
     report: Option<PathBuf>,
     json: bool,
+    shift: Option<PathBuf>,
+    apply: bool,
+    baseline: String,
 }
 
 fn main() -> ExitCode {
@@ -79,6 +86,13 @@ fn main() -> ExitCode {
         return show(&repo, name);
     }
 
+    // `--shift` is a mutation, so it takes an early exit from the read-only paths: printing a drift report
+    // and then rewriting the citations it just listed would leave the report describing a state that no
+    // longer exists, which is the sort of stale evidence a gate is supposed to prevent.
+    if let Some(target) = &ops.shift {
+        return shift(&repo, target, &ops.baseline, ops.apply);
+    }
+
     // Drift subsumes the structural audit, since `drift` calls `audit` and adds content comparison. Running
     // both would read and parse the whole tree twice for no extra information.
     //
@@ -86,16 +100,20 @@ fn main() -> ExitCode {
     // is already true because the process does exactly one audit, but relying on that is how a counter starts
     // silently reporting a cumulative total when someone later adds a second pass.
     citation::reset_counters();
-    let (tally, findings) = match &ops.drift {
-        Some(base) => citation::drift(&repo, base),
-        None => citation::audit(&repo),
+    let (tally, findings) = if ops.drift {
+        citation::drift(&repo, &ops.baseline)
+    } else {
+        citation::audit(&repo)
     };
     let work = citation::counters();
 
     if ops.json {
-        println!("{}", json_summary(&repo, &tally, &findings, ops.drift.as_deref(), &work));
+        println!(
+            "{}",
+            json_summary(&repo, &tally, &findings, ops.drift.then_some(ops.baseline.as_str()), &work)
+        );
     } else {
-        report(&repo, &tally, &findings, ops.drift.is_some(), &work);
+        report(&repo, &tally, &findings, ops.drift, &work);
     }
 
     if let Some(p) = &ops.report {
@@ -122,7 +140,15 @@ fn main() -> ExitCode {
 /// `Some` means run, `None` means the user asked for help. An unknown flag is an error rather than a silent
 /// ignore, because a typo that quietly drops `--drift` produces a green audit that skipped the check.
 fn parse(args: &[String]) -> Result<Option<Ops>, String> {
-    let mut ops = Ops { drift: None, show: None, report: None, json: false };
+    let mut ops = Ops {
+        drift: false,
+        show: None,
+        report: None,
+        json: false,
+        shift: None,
+        apply: false,
+        baseline: "HEAD".to_string(),
+    };
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -133,14 +159,30 @@ fn parse(args: &[String]) -> Result<Option<Ops>, String> {
         };
         match a {
             "-h" | "--help" => return Ok(None),
-            "--drift" => ops.drift = Some(take("--drift")?),
-            "--baseline" => ops.drift = Some(take("--baseline")?),
+            // The revision after `--drift` is optional, so `--drift` and `--drift HEAD` both work and
+            // `--baseline` remains available for a shift run that needs a non-default revision. A bare
+            // `--drift --shift FILE` must not swallow `--shift` as a revision, hence the leading-dash test.
+            "--drift" => {
+                ops.drift = true;
+                if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with('-')) {
+                    ops.baseline = v.clone();
+                    i += 1;
+                }
+            }
+            "--baseline" => ops.baseline = take("--baseline")?,
+            "--shift" => ops.shift = Some(PathBuf::from(take("--shift")?)),
+            "--apply" => ops.apply = true,
             "--show" => ops.show = Some(take("--show")?),
             "--report" => ops.report = Some(PathBuf::from(take("--report")?)),
             "--json" => ops.json = true,
             other => return Err(format!("unknown option {other}")),
         }
         i += 1;
+    }
+    // `--apply` without a target would write nothing while exiting 0, which reads as "the repair ran" when no
+    // repair was ever specified.
+    if ops.apply && ops.shift.is_none() {
+        return Err("--apply only means something together with --shift".to_string());
     }
     Ok(Some(ops))
 }
@@ -211,7 +253,9 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
     let cite = citation::Citation {
         file: name.rsplit('/').next().unwrap_or(name).to_string(),
         qualified: name.to_string(),
-        coords: vec![citation::Coord { line: 1, role: citation::Role::Single }],
+        // No span: this citation is a probe built from a command-line name, not text read out of a file, so
+        // there is nothing for a repair to write back into.
+        coords: vec![citation::Coord { line: 1, role: citation::Role::Single, span: None }],
         site: citation::Site { path: repo.root().to_path_buf(), line: 0, text: String::new() },
         anchors: Vec::new(),
         // A name typed on the command line carries no prose, so it asserts no provenance. `--show` is a probe
@@ -229,6 +273,75 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
     }
     println!("{} candidate(s), ambiguous: {}", cands.len(), cands.len() > 1);
     ExitCode::SUCCESS
+}
+
+/// Print the plan, and write it only when `apply` says so.
+///
+/// Grouped by site coordinate rather than printed one edit per line, because several numbers can share a line
+/// (`arena.rs:2648–:2650`) and a reviewer checking a repair wants to see the whole sentence move at once.
+/// Skips are counted by reason, not listed: "43 moved, 28 left because the line is new" is the assertion a
+/// human can check. A repair that moved fewer numbers than the drift report found, with no reason attached,
+/// would be the vacuous-green failure this tool exists to prevent.
+fn shift(repo: &Repo, target: &Path, baseline: &str, apply: bool) -> ExitCode {
+    let plan = match citation::shift(repo, target, baseline, apply) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("fib-citation-sam: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    println!("target: {} against {baseline}", target.display());
+    println!("{}", plan.describe());
+
+    let mut printed: Option<(PathBuf, u32)> = None;
+    for e in &plan.edits {
+        match &printed {
+            Some((p, l)) if *p == e.path && *l == e.line => {}
+            _ => {
+                print!("\n  {}:{}  ", e.path.display(), e.line);
+                printed = Some((e.path.clone(), e.line));
+            }
+        }
+        print!("{}->{} ", e.old, e.new);
+    }
+    println!();
+
+    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for (_, _, _, why) in &plan.skips {
+        let name = match why {
+            citation::Skip::Unaffected => "unaffected",
+            citation::Skip::SiteIsNew => "line added since baseline",
+            citation::Skip::NoBaseline => "file new since baseline or diff unavailable",
+            citation::Skip::NoSpan => "hand-built cluster",
+            citation::Skip::OutOfRange => "no such line at baseline",
+        };
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    for (why, n) in counts {
+        println!("  left alone: {n} ({why})");
+    }
+    // The per-coordinate detail is opt-in because 112 rows would bury the summary a reviewer is checking, while
+    // the count is what has to reconcile against the drift report either way.
+    if std::env::var("FIBMALLOC_SHIFT_VERBOSE").is_ok() {
+        let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        for (path, line, coord, why) in &plan.skips {
+            println!("  skip {}:{} {name}:{coord} ({why:?})", path.display(), line);
+        }
+    }
+    if apply {
+        println!("applied: {} file(s) rewritten", {
+            let mut f: BTreeSet<&PathBuf> = BTreeSet::new();
+            for e in &plan.edits {
+                f.insert(&e.path);
+            }
+            f.len()
+        });
+    } else if !plan.edits.is_empty() {
+        println!("dry run: nothing written. re-run with --apply");
+    }
+    // A plan with no edits is not success-by-default: it means either nothing referenced the target, or every
+    // reference was excused. The caller reads the counts above and decides.
+    if plan.edits.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 fn json_summary(

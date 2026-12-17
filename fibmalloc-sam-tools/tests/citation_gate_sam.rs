@@ -170,7 +170,7 @@ fn anchors_exclude_citation_shapes_and_figures_sam() {
 
 #[test]
 fn coordinate_display_keeps_role_sam() {
-    let c = Coord { line: 516, role: Role::Continuation };
+    let c = Coord { line: 516, role: Role::Continuation, span: None };
     assert_eq!(c.to_string(), ":516 (continuation)");
 }
 
@@ -698,7 +698,7 @@ fn drift_target_only_names_an_identified_file_sam() {
     let mk = |prov: Option<citation::Provenance>| Citation {
         file: "README.md".into(),
         qualified: "README.md:66".into(),
-        coords: vec![Coord { line: 66, role: Role::Single }],
+        coords: vec![Coord { line: 66, role: Role::Single, span: None }],
         site: Site { path: root.clone(), line: 1, text: String::new() },
         anchors: Vec::new(),
         provenance: prov,
@@ -929,4 +929,156 @@ fn gate_drift_reports_ambiguous_skips_sam() {
     std::fs::remove_dir_all(&parent).ok();
 }
 
+/// A committed repository whose target file has 30 numbered lines, plus documents citing it.
+///
+/// The target name is unique to this test so candidate resolution cannot land on a real file elsewhere, and the
+/// range is written with an en dash so the scanner fix is exercised by the same run as the repair.
+fn shift_repo_sam(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("citation-shift-{}-{}", std::process::id(), tag));
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::create_dir_all(root.join("fibmalloc-core/src")).expect("mkdir");
+    std::fs::create_dir_all(root.join("docs-sam")).expect("mkdir");
+    let body: String = (1..=30u32).map(|i| format!("target line {i}\n")).collect();
+    std::fs::write(root.join("fibmalloc-core/src/shift-target-sam.rs"), body).expect("write");
+    // Pre-existing and untouched after the commit: its numbers were written against the baseline numbering.
+    std::fs::write(
+        root.join("docs-sam/old-sam.md"),
+        "see shift-target-sam.rs:20\u{2013}:22 for the range\n",
+    )
+    .expect("write");
+    // Placeholder only. The test overwrites this line *after* the insertion, which is what makes the citation
+    // on it one that was written against the new numbering and must be spared.
+    std::fs::write(root.join("docs-sam/new-sam.md"), "nothing here yet\n").expect("write");
+    // A second document, so a plan that edits nothing can never look like success.
+    std::fs::write(
+        root.join("docs-sam/always-sam.md"),
+        "anchor shift-target-sam.rs:27 too\n",
+    )
+    .expect("write");
+    git_commit_all_sam(&root);
+    root
+}
 
+/// Insert `n` lines after target line `after`, leaving every other line byte-identical.
+fn insert_into_target_sam(root: &Path, after: usize, n: usize) {
+    let p = root.join("fibmalloc-core/src/shift-target-sam.rs");
+    let mut lines: Vec<String> =
+        std::fs::read_to_string(&p).expect("read").lines().map(str::to_string).collect();
+    lines.splice(after..after, (0..n).map(|i| format!("inserted {i}")));
+    std::fs::write(&p, lines.join("\n") + "\n").expect("write");
+}
+
+/// The repair moves pre-existing citations, spares lines written after the insertion, and is inert on a re-run.
+#[test]
+fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
+    let root = shift_repo_sam("basic");
+    insert_into_target_sam(&root, 10, 5);
+    // Only now is a citation typed that counts the inserted lines, on a line the baseline does not have.
+    std::fs::write(
+        root.join("docs-sam/new-sam.md"),
+        "fresh note shift-target-sam.rs:27 counts the inserted lines\n",
+    )
+    .expect("write");
+
+    let repo = Repo::open(&root);
+    let target = std::path::Path::new("fibmalloc-core/src/shift-target-sam.rs");
+    let moved = |plan: &citation::Shift| -> Vec<(String, u32, u32)> {
+        let mut v: Vec<(String, u32, u32)> = plan
+            .edits
+            .iter()
+            .map(|e| (e.path.file_name().unwrap().to_string_lossy().into_owned(), e.old, e.new))
+            .collect();
+        v.sort();
+        v
+    };
+
+    let plan = citation::shift(&repo, target, "HEAD", false).expect("pure insertion should be accepted");
+    // The cut and the delta are measured off the two contents, never supplied by the caller.
+    assert_eq!((plan.cut, plan.delta), (10, 5), "{}", plan.describe());
+    assert_eq!(
+        moved(&plan),
+        vec![
+            ("always-sam.md".to_string(), 27, 32),
+            ("old-sam.md".to_string(), 20, 25),
+            ("old-sam.md".to_string(), 22, 27),
+        ],
+        "unexpected edit set"
+    );
+    assert!(
+        plan.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
+        "a line added since the baseline was not spared: {:?}",
+        plan.skips
+    );
+    // A dry run must not touch a byte.
+    let before = std::fs::read_to_string(root.join("docs-sam/old-sam.md")).expect("read");
+    assert!(before.contains(":20\u{2013}:22"), "dry run wrote: {before:?}");
+
+    let plan = citation::shift(&repo, target, "HEAD", true).expect("apply");
+    assert_eq!(plan.edits.len(), 3);
+    let after = std::fs::read_to_string(root.join("docs-sam/old-sam.md")).expect("read");
+    assert!(
+        after.contains("shift-target-sam.rs:25\u{2013}:27"),
+        "range not rewritten: {after:?}"
+    );
+    assert!(after.ends_with('\n'), "final newline dropped: {after:?}");
+    let spared = std::fs::read_to_string(root.join("docs-sam/new-sam.md")).expect("read");
+    assert!(
+        spared.contains(":27") && !spared.contains(":32"),
+        "a citation written after the insertion was shifted: {spared:?}"
+    );
+
+    // Re-running is inert rather than destructive: the repaired lines are themselves new relative to HEAD, so
+    // they are spared. That is what a hand-run regex repair cannot promise.
+    let again = citation::shift(&repo, target, "HEAD", true).expect("second run");
+    assert!(again.edits.is_empty(), "second apply moved things again: {:?}", moved(&again));
+    assert!(
+        again.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
+        "the sparing reason is not reported: {:?}",
+        again.skips
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A uniform shift exists only for a pure insertion, and an untracked citing file is refused rather than guessed.
+#[test]
+fn shift_refuses_non_insertions_and_untracked_sites_sam() {
+    let root = shift_repo_sam("refuse");
+    let target = std::path::Path::new("fibmalloc-core/src/shift-target-sam.rs");
+    let repo = Repo::open(&root);
+
+    // No change at all.
+    let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
+    assert!(err.contains("did not grow"), "an empty diff was accepted: {err}");
+
+    // A rewrite of a baseline line alongside an insertion: prefix and suffix cannot cover the baseline, so no
+    // constant mapping exists, and the tool says so instead of approximating one.
+    let p = root.join(target);
+    let mut lines: Vec<String> =
+        std::fs::read_to_string(&p).expect("read").lines().map(str::to_string).collect();
+    lines[4] = "THIS LINE WAS REWRITTEN".to_string();
+    lines.insert(10, "inserted".to_string());
+    std::fs::write(&p, lines.join("\n") + "\n").expect("write");
+    let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
+    assert!(err.contains("not purely inserted"), "a rewrite passed as an insertion: {err}");
+
+    // Restore a clean insertion, then add a citing document the baseline has never seen: it has no old
+    // numbering to shift from, and `git diff` reports its absence exactly like it reports no change.
+    let body: String = (1..=30u32).map(|i| format!("target line {i}\n")).collect();
+    std::fs::write(&p, body).expect("restore");
+    insert_into_target_sam(&root, 10, 5);
+    std::fs::write(root.join("docs-sam/brandnew-sam.md"), "fresh shift-target-sam.rs:20\n")
+        .expect("write");
+    let plan = citation::shift(&Repo::open(&root), target, "HEAD", false).expect("valid insertion");
+    assert!(
+        plan.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::NoBaseline),
+        "an untracked citing file was not refused: {:?}",
+        plan.skips
+    );
+    assert!(
+        !plan.edits.iter().any(|e| e.path.ends_with("brandnew-sam.md")),
+        "an untracked document was scheduled for rewriting"
+    );
+    // The tracked documents are still repaired, so the refusal above is specific and not a blanket failure.
+    assert_eq!(plan.edits.len(), 3, "tracked repairs lost: {:?}", plan.edits);
+    std::fs::remove_dir_all(&root).ok();
+}

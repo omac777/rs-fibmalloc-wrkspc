@@ -103,6 +103,13 @@ pub enum Role {
 pub struct Coord {
     pub line: u32,
     pub role: Role,
+    /// Byte span of the digits inside the citing line's text, when this coordinate came from parsing. A repair
+    /// rewrites the number in place using this span rather than searching the line for it: a cluster such as
+    /// `arena.rs:3846-3852` contains both numbers, a commit hash can share digits with either, and a search
+    /// that edits the wrong occurrence is the half-applied repair this module was written to prevent. `None`
+    /// means the coordinate was constructed rather than parsed (a probe from `--show`, a test fixture) and so
+    /// has no place in any file to write back to.
+    pub span: Option<(usize, usize)>,
 }
 
 impl fmt::Display for Coord {
@@ -949,13 +956,17 @@ pub fn parse_clusters(text: &str, site: Site) -> Vec<Citation> {
         let mut c = Citation {
             file: name.to_string(),
             qualified: full.to_string(),
-            coords: vec![Coord { line: first, role: Role::Single }],
+            coords: vec![Coord {
+                line: first,
+                role: Role::Single,
+                span: Some((name_end + 1, after)),
+            }],
             site: site.clone(),
             anchors: Vec::new(),
             provenance: None,
         };
         let mut k = after;
-        while let Some((sep, num_at)) = read_separator(b, k) {
+        while let Some((sep, num_at)) = read_separator(text, b, k) {
             let Some((num, after2)) = read_u32(text, b, num_at) else {
                 break;
             };
@@ -965,7 +976,7 @@ pub fn parse_clusters(text: &str, site: Site) -> Vec<Citation> {
             } else {
                 Role::Continuation
             };
-            c.coords.push(Coord { line: num, role });
+            c.coords.push(Coord { line: num, role, span: Some((num_at, after2)) });
             k = after2;
         }
         c.anchors = anchors(text);
@@ -1018,23 +1029,34 @@ struct Sep {
 /// A range end may be written with or without a second colon. `arena.rs:29-35` is by far the most common form
 /// in this corpus (479 occurrences against 168 colon-prefixed continuations), so requiring the colon would
 /// silently drop the end of every one of them - the same class of blindness this tool exists to remove.
-fn read_separator(b: &[u8], at: usize) -> Option<(Sep, usize)> {
+/// Matching is over characters, not bytes. The byte-wise version tested `b[i] == b'-'`, and an en dash is the
+/// three bytes `E2 80 93`: it matched no separator, was not a `:`, so the loop stopped and this returned `None`.
+/// A cluster written as `arena.rs:918`-`:929` with an en dash therefore truncated to its first coordinate and
+/// drift compared one number instead of two, reporting clean. UTF-8 is the norm in every file this tool reads,
+/// so the separator set has to decode rather than inspect bytes. The cost is taking `text` beside `b`, which the
+/// caller already has.
+fn read_separator(text: &str, b: &[u8], at: usize) -> Option<(Sep, usize)> {
     let mut i = at;
     let mut dash = false;
-    loop {
-        if i < b.len() && matches!(b[i], b'`' | b'/' | b',' | b' ' | b'-') {
-            dash |= b[i] == b'-';
-            i += 1;
+    while let Some(ch) = char_at(text, i) {
+        if matches!(ch, '`' | '/' | ',' | ' ') {
+            i += ch.len_utf8();
             continue;
         }
-        // The word `and` in either case, only as a whole word.
-        if i + 3 <= b.len() && b[i..i + 3].eq_ignore_ascii_case(b"and") {
-            let before_ok = i == 0 || b[i - 1] == b' ' || b[i - 1] == b'`';
-            let after_ok = b.get(i + 3).is_some_and(|c| *c == b' ' || *c == b'`');
-            if before_ok && after_ok {
-                i += 3;
-                continue;
-            }
+        if is_dash(ch) {
+            dash = true;
+            i += ch.len_utf8();
+            continue;
+        }
+        // The word `and` in either case, only as a whole word. The surrounding-character tests are part of the
+        // same condition rather than a nested `if`, because falling out of the inner test has to reach `break`.
+        let is_and = i + 3 <= b.len()
+            && b[i..i + 3].eq_ignore_ascii_case(b"and")
+            && (i == 0 || b[i - 1] == b' ' || b[i - 1] == b'`')
+            && b.get(i + 3).is_some_and(|c| *c == b' ' || *c == b'`');
+        if is_and {
+            i += 3;
+            continue;
         }
         break;
     }
@@ -1046,6 +1068,18 @@ fn read_separator(b: &[u8], at: usize) -> Option<(Sep, usize)> {
         return Some((Sep { dash: true }, i));
     }
     None
+}
+
+/// The character starting at byte `i`, or `None` past the end. Only ever called on a UTF-8 boundary, because
+/// every advance in this file moves by `len_utf8` of the character it consumed or lands on an ASCII byte.
+fn char_at(text: &str, i: usize) -> Option<char> {
+    text.get(i..).and_then(|s| s.chars().next())
+}
+
+/// Dashes this corpus uses to join the ends of a range. `U+2011` is absent because it has no occurrence in the
+/// tree, and a separator nobody has seen cannot be checked against the text the grammar is meant to read.
+fn is_dash(c: char) -> bool {
+    matches!(c, '-' | '\u{2013}' | '\u{2014}')
 }
 
 /// Every backticked span on the line that looks like a source name. Markdown code is this corpus's own marker
@@ -1106,7 +1140,7 @@ fn looks_like_citation(s: &str) -> bool {
     // the same shape means a future relaxation of the token rule would silently turn every spaced range into
     // an unfalsifiable anchor, which is the defect being fixed here.
     let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
-    digits(num) && rest.is_none_or(|r| digits(r))
+    digits(num) && rest.is_none_or(digits)
 }
 
 /// Only tokens that plausibly name a source entity. `pub fn back`, `Direct::capacity` and `const fn right`
@@ -2229,4 +2263,290 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
     batch.finish();
     findings.sort();
     (tally, findings)
+}
+
+/// The end of a hunk, in new-file coordinates, from `git diff --unified=0`.
+#[derive(Copy, Clone, Debug)]
+struct Hunk {
+    start: u32,
+    count: u32,
+}
+
+/// New-side line numbers that the working tree added to or rewrote, per path.
+///
+/// Used to answer "was this citation written against the old numbering?" without a hunk-header guess: a line
+/// that falls in no hunk is byte-identical to the baseline, so any coordinate on it was typed before the
+/// change. A line inside a hunk is new or edited, and its numbers already count the new file; shifting those
+/// would turn a correct citation into a wrong one. That is the distinction this repository learned the hard
+/// way, when a recovered file had to be reconstructed because new and old work could not be told apart.
+///
+/// `None` means the state cannot be established, and callers must treat that as "assume every line is new":
+/// refusing to repair one citation is recoverable, renumbering a correct one is not.
+fn changed_lines(root: &Path, rel: &Path, baseline: &str) -> Option<Vec<Hunk>> {
+    // A file the baseline does not contain yields an empty diff, which otherwise reads as "nothing changed"
+    // and would shift a whole document written against the new numbering. Absence is proven by `cat-file -e`,
+    // since `diff` reports it no differently from an unmodified file.
+    let present = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "-e", &format!("{baseline}:{}", rel.display())])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    if !present.success() {
+        return None;
+    }
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["diff", "--unified=0", "--no-color", baseline, "--"])
+        .arg(rel)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut hunks = Vec::new();
+    for line in text.lines() {
+        // Only hunk headers matter. `continue`, not `?`: every diff starts with `diff --git` and `index` lines,
+        // so bailing out here would report "no information" for exactly the files that were modified, which is
+        // the inverse of what this function is for. Observed as 105 coordinates excused as `NoBaseline` while
+        // only unmodified files produced edits.
+        let Some(rest) = line.strip_prefix("@@ ") else { continue };
+        let Some(at) = rest.find(" +") else { continue };
+        let spec = rest[at + 2..].split(' ').next().unwrap_or("");
+        // A header that will not parse makes the whole file's state unknown, and unknown resolves to "assume
+        // changed": refusing to edit one citation is recoverable, silently renumbering a correct one is not.
+        let (start, count) = match spec.split_once(',') {
+            Some((s, c)) => (s.parse::<u32>().ok()?, c.parse::<u32>().ok().unwrap_or(1)),
+            None => (spec.parse::<u32>().ok()?, 1),
+        };
+        if count > 0 {
+            hunks.push(Hunk { start, count });
+        }
+    }
+    Some(hunks)
+}
+
+/// The repository a path belongs to, found by walking up to the nearest directory holding `.git`.
+///
+/// Needed because the tooling crate is tracked by the workspace repository while the library is its own: a
+/// citation in `fibmalloc-sam-tools/src/mutate.rs` has no baseline blob in the library repo at all, and asking
+/// there would report every line as new and refuse a repair that is required.
+fn owner_repo(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|d| d.join(".git").exists())
+        .map(|d| d.to_path_buf())
+}
+
+/// Why a coordinate was examined and not moved. Each reason is reported rather than passed over, because a
+/// repair that quietly edits fewer citations than it found looks exactly like a repair that worked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// The coordinate is at or below the insertion point and names the same line it always did.
+    Unaffected,
+    /// The cluster was assembled by hand rather than parsed, so it has no byte span to rewrite.
+    NoSpan,
+    /// The citing line was added or edited since the baseline, so its numbers already count the new file.
+    SiteIsNew,
+    /// The site's repository could not be asked for a diff, so nothing about its lines is known.
+    NoBaseline,
+    /// The number named no line even before the insertion, so it was never a position to move.
+    OutOfRange,
+}
+
+/// One number to rewrite, in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub path: PathBuf,
+    /// 1-based line in the file as it exists now, which is what `parse` indexed.
+    pub line: u32,
+    /// Byte span of the digits in that line, from `Coord::span`.
+    pub start: usize,
+    pub end: usize,
+    pub old: u32,
+    pub new: u32,
+}
+
+/// A decided citation shift.
+#[derive(Debug)]
+pub struct Shift {
+    /// Lines of the target that existed at the baseline; a coordinate above this denoted nothing.
+    pub baseline_lines: u32,
+    /// Target lines at or below this are unaffected; above it every coordinate moves by `delta`.
+    pub cut: u32,
+    pub delta: i64,
+    pub edits: Vec<Edit>,
+    pub skips: Vec<(PathBuf, u32, u32, Skip)>,
+}
+
+impl Shift {
+    pub fn describe(&self) -> String {
+        format!(
+            "target inserted after line {}, shift +{}: {} coordinate(s) to rewrite, {} examined and left alone",
+            self.cut,
+            self.delta,
+            self.edits.len(),
+            self.skips.len()
+        )
+    }
+}
+
+/// Decide the shift an insertion into one target file causes, and rewrite the citations that name it.
+///
+/// # Why the mapping is measured, not typed
+///
+/// A caller could supply "102 lines inserted at 2638", but wrong numbers would silently move every coordinate
+/// in the corpus to a wrong position and the repair would look like it worked. So the cut and the delta are
+/// read off the target's own two contents: the longest common prefix and suffix of the baseline and the
+/// working tree. When the baseline is fully covered by them the change is a pure insertion, and then
+/// `n -> n + delta` is *exact* above the cut - blank lines, duplicate lines and all - which is why this needs
+/// none of `relocate`'s content matching and inherits none of its failure modes. A deletion, a rewrite, or a
+/// moved block leaves baseline lines outside that coverage, and is refused rather than approximated.
+///
+/// # Attribution comes from this module, not from a pattern
+///
+/// Which coordinates name the target is decided by `parse` and `drift_target`, the same code the drift report
+/// uses, and each rewrite is an exact byte span from `Coord::span`. That matters: the drift report is a floor
+/// rather than a census, because a coordinate can be hidden by coincidence - a number that happens to name a
+/// line whose content matches after the shift is reported as unmoved while being semantically wrong. Repairing
+/// only the reported findings would therefore leave half the corpus stale.
+///
+/// # Why a citing line has to be unchanged
+///
+/// A coordinate moves only if it was written when the target had its old numbering. Prose added after the
+/// insertion already counts the new file, so shifting it would break a correct citation - the same new-versus-
+/// old confusion that once destroyed a file worth days of work. That is decided per line from the site's own
+/// diff, in whichever repository tracks the site, since library and tooling code live in two different ones.
+pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Result<Shift, String> {
+    let abs = repo.root().join(target_rel);
+    let mut batch = BlobBatch::new(repo.root());
+    let head = match batch.lines_at(baseline, target_rel) {
+        Blob::Lines(v) => v,
+        Blob::Absent => return Err(format!("{target_rel:?} absent at {baseline}")),
+        Blob::Dead => return Err("git cat-file stream died; nothing further can be trusted".to_string()),
+    };
+    batch.finish();
+    let now = read_lines(&abs).map_err(|e| format!("could not read {}: {e}", abs.display()))?;
+
+    let delta = now.len() as i64 - head.len() as i64;
+    if delta <= 0 {
+        return Err(format!(
+            "{} did not grow at {baseline} ({} line(s)); shift repairs an insertion, not a deletion",
+            target_rel.display(),
+            delta
+        ));
+    }
+    let mut pfx = 0usize;
+    while pfx < head.len() && head[pfx] == now[pfx] {
+        pfx += 1;
+    }
+    let mut sfx = 0usize;
+    while sfx < head.len() - pfx && head[head.len() - 1 - sfx] == now[now.len() - 1 - sfx] {
+        sfx += 1;
+    }
+    if pfx + sfx != head.len() {
+        return Err(format!(
+            "{} was not purely inserted into: {} baseline line(s) lie outside the common prefix and suffix, \
+             so no uniform shift exists",
+            target_rel.display(),
+            head.len() - pfx - sfx
+        ));
+    }
+    let cut = pfx as u32;
+
+    let mut out = Shift { cut, delta, baseline_lines: head.len() as u32, edits: Vec::new(), skips: Vec::new() };
+    let Parsed { cites, .. } = parse(repo);
+    let mut cache: BTreeMap<(PathBuf, PathBuf), Option<Vec<Hunk>>> = BTreeMap::new();
+    for (cite, cands) in &cites {
+        let DriftTarget::Local(tgt) = drift_target(cite, repo.root(), cands) else { continue };
+        if tgt != abs.as_path() {
+            continue;
+        }
+        let site = &cite.site;
+        let owner = match owner_repo(&site.path) {
+            Some(r) => r,
+            None => {
+                for c in &cite.coords {
+                    out.skips.push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
+                }
+                continue;
+            }
+        };
+        let rel = site.path.strip_prefix(&owner).unwrap_or(&site.path).to_path_buf();
+        let hunks = cache
+            .entry((owner.clone(), rel.clone()))
+            .or_insert_with(|| changed_lines(&owner, &rel, baseline))
+            .clone();
+        let hunks = match hunks {
+            Some(h) => h,
+            None => {
+                for c in &cite.coords {
+                    out.skips.push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
+                }
+                continue;
+            }
+        };
+        let fresh = hunks.iter().any(|h| site.line >= h.start && site.line < h.start + h.count);
+        for c in &cite.coords {
+            let Some((start, end)) = c.span else {
+                out.skips.push((site.path.clone(), site.line, c.line, Skip::NoSpan));
+                continue;
+            };
+            // A number past the end of the baseline file never denoted a line, so it has no old position to
+            // move from. Shifting it would rewrite a fabrication into a different fabrication and hide it from
+            // the range audit's attention as if it had been repaired.
+            if c.line > out.baseline_lines {
+                out.skips.push((site.path.clone(), site.line, c.line, Skip::OutOfRange));
+                continue;
+            }
+            if c.line <= cut {
+                out.skips.push((site.path.clone(), site.line, c.line, Skip::Unaffected));
+                continue;
+            }
+            if fresh {
+                out.skips.push((site.path.clone(), site.line, c.line, Skip::SiteIsNew));
+                continue;
+            }
+            out.edits.push(Edit {
+                path: site.path.clone(),
+                line: site.line,
+                start,
+                end,
+                old: c.line,
+                new: c.line + delta as u32,
+            });
+        }
+    }
+
+    out.edits.sort_by(|a, b| (&a.path, a.line, a.start).cmp(&(&b.path, b.line, b.start)));
+    if !apply {
+        return Ok(out);
+    }
+    let mut by_file: BTreeMap<PathBuf, Vec<&Edit>> = BTreeMap::new();
+    for e in &out.edits {
+        by_file.entry(e.path.clone()).or_default().push(e);
+    }
+    for (path, list) in by_file {
+        // One read, not two, and not `read_lines`: the byte spans came from text this same file was parsed
+        // from, so the rewrite has to index the identical line array. `BufReader::lines` also drops a final
+        // terminator, which would silently rewrite EOF in every cited file and make the repair diff appear to
+        // touch the end of each one.
+        let raw = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let had_final_newline = raw.ends_with('\n');
+        let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
+        // Applying each line's edits back to front keeps earlier byte spans valid after a length change.
+        for e in list.iter().rev() {
+            let row = &mut lines[(e.line - 1) as usize];
+            row.replace_range(e.start..e.end, &e.new.to_string());
+        }
+        let mut body = lines.join("\n");
+        if had_final_newline {
+            body.push('\n');
+        }
+        fs::write(&path, body).map_err(|err| format!("{}: {err}", path.display()))?;
+    }
+    Ok(out)
 }
