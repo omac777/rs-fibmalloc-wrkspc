@@ -733,7 +733,11 @@ fn bare_gate_max_candidate_semantics_sam() {
 /// line look valid.
 #[test]
 fn bare_count_lines_has_no_trailing_newline_phantom_sam() {
-    let dir = std::env::temp_dir().join("bare-count-lines-sam");
+    // Scoped to this process, the way the citation gate's scratch directories are. A fixed name would be shared
+    // with any other concurrently running copy of this harness, and the `remove_dir_all` at the end of a passing
+    // run would then delete a directory another process is still writing into - which turns a green test into an
+    // unrelated one failing on a missing file.
+    let dir = std::env::temp_dir().join(format!("bare-count-lines-sam-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir is creatable");
     let with = dir.join("with-newline-sam.txt");
     let without = dir.join("without-newline-sam.txt");
