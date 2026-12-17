@@ -1756,9 +1756,12 @@ impl Baseline {
 ///
 /// This exists because the retired harnesses had no such pass and so could not tell a mutant kill from a broken
 /// baseline: with one failing test inside a round's filter, every mutant of that round fails the same test, so the
-/// round prints `killed=N survived=0` and reads as if the battery were airtight. `arena_test.rs:6234` is exactly
-/// that case today (`whole_refuses_a_rank_past_the_tables` fails at HEAD), which would turn the `whole` round's 44
-/// mutants into 44 false kills if this pass were skipped.
+/// round prints `killed=N survived=0` and reads as if the battery were airtight. `whole_refuses_a_rank_past_the_tables`
+/// (`arena_test.rs:6255`) was exactly that case: it failed at HEAD in release, so all 44 of the `whole` round's
+/// mutants would have been credited to that one red test had the baseline pass been skipped. It is green now - the
+/// failure was the `drain_windows` test helper discarding a window without evicting it first, which left a dangling
+/// `hot` (see the helper's header at `arena_test.rs:762`), not a defect in the `whole` guard. The baseline pass
+/// stays, because the next such case is a matter of *when*, not *if*.
 fn read_baseline<B: Backend>(
     backend: &mut B,
     root: &Path,
