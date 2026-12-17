@@ -30,20 +30,24 @@ library is listed as a member even though it is also the root package of its own
   topology 12; mutate 82. All green.
 - `mitts tree -p fibmalloc-core`: `libc v0.2.191` and nothing else. Invariant holds.
 - `mitts clippy -p fibmalloc-sam-tools --all-targets --release --no-cache`: 19 units linted, 0 warnings.
-- `mitts test -p fibmalloc-core --release`: 314 pass, 1 fail (see defect A).
+- `mitts test -p fibmalloc-core --release`: 315 pass, 0 fail. (Was 314 / 1 with defect A open; A is now fixed.)
+- `mitts test -p fibmalloc-core` (debug): 317 pass, 0 fail.
 - Citation audit (`fib-citation-sam --json`): 65 files, 1795 clusters, 2533 coords, 630 findings,
   `hard=[]`, unresolved 0, out_of_range 0, read_errors 0.
 
-## Two open defects, deliberately unfixed
+## One open defect, deliberately unfixed
 
-**A - arena release test.** `whole_refuses_a_rank_past_the_tables` fails in release, passes in debug. Pre-existing:
-reproduced at the commit before any of this workspace work. Cause is the *legal* preceding grant arming `hot`, and
-`drain_windows` not clearing `hot.run`; the out-of-range `whole()` guard itself behaves correctly (probed: same
-pointer either side of the refused call). In debug, `should_panic` ends the test before the release assertions run,
-so debug passes for the wrong reason. Left for the arena lane: either the assertion should name the orphaned run
-instead of expecting `None`, or `drain_windows` should clear the hot slot (which touches ~92 call sites). Silently
-weakening it would hide a real invariant question. This failing test is the motivating case for the mutation
-harness baseline-masking in `mutate.rs`.
+**A - arena release test (CLOSED).** `whole_refuses_a_rank_past_the_tables` failed in release, passed in debug.
+Resolved in `rs-fibmalloc` at `d2b6736` / `9deb4c3`. Diagnosis: `discard_window` is not meant to clear `hot`, and
+neither does upstream's; every production teardown evicts first (`purge` = `evict` + `discard_window`,
+`reclaim_for` evicts whole before releasing runs, `release_run` clears `hot` on the identity test). The test helper
+`drain_windows` called `discard_window` without the evict, so it unmapped pages that `hot.run` still named. Fix is
+confined to the helper: each window now gets `evict(w, true, 0, 0)` before discard. Production untouched, no guard
+weakened, no assertion changed. Full reasoning in `docs-sam/fibmalloc-tools-workspace-sam.md` section 7.
+
+One correction to note for a future reader: commit `dcd7442` claimed this same dangling hot also explained an
+"intermittent mpsc owner-handoff hang". No such hang was ever recorded, and that claim was retracted in `9deb4c3`.
+Do not read defect B as related to the arena; it is not.
 
 **B - rare bare-gate abort.** One `bare_gate_sam` run aborted requesting `1125899906842633` bytes = 2^50 + 9. No
 code path in the tools can request that; ten parallel reruns and single-threaded reruns passed. A real nearby hazard
