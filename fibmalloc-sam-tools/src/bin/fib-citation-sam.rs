@@ -214,6 +214,9 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
         coords: vec![citation::Coord { line: 1, role: citation::Role::Single }],
         site: citation::Site { path: repo.root().to_path_buf(), line: 0, text: String::new() },
         anchors: Vec::new(),
+        // A name typed on the command line carries no prose, so it asserts no provenance. `--show` is a probe
+        // for what the author left ambiguous, which is only meaningful when there is nothing to disambiguate.
+        provenance: None,
     };
     let cands = repo.candidates(&cite);
     if cands.is_empty() {

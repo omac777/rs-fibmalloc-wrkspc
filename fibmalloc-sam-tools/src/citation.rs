@@ -129,6 +129,20 @@ impl Site {
     }
 }
 
+/// Which corpus a citation claims its file belongs to.
+///
+/// Narrow on purpose: it names the two corpora that a basename genuinely straddles in this workspace, `README.md`
+/// and `topology.rs` among them. A wider vocabulary such as `ours`, `vendored`, or `std` would need prose
+/// conventions that do not exist yet, and inventing them here would make an unrecognised note read as "no
+/// claim" rather than as the ambiguity it actually is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    /// The vendored upstream C++ tree beside this repository, or the third-party trees it cites.
+    Upstream,
+    /// A file of this repository.
+    Local,
+}
+
 /// A citation cluster: a filename, every coordinate attached to it, and the identifiers the prose used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Citation {
@@ -146,6 +160,19 @@ pub struct Citation {
     /// citation carries no checkable anchor, which is counted apart from a failed anchor so an unanchored
     /// citation is never mistaken for a verified one.
     pub anchors: Vec<String>,
+    /// Where the author says the cited file came from, read off a `(upstream)` or `(local)` note written
+    /// immediately after the cluster.
+    ///
+    /// This cannot be recovered later from `qualified`: the note sits outside the matched token, and in the
+    /// common code-span form it is separated by a closing backtick, as in a citation for our README followed by
+    /// the word upstream in parentheses. It is also not recoverable from the candidate set, which is the whole
+    /// problem - `README.md` resolves to both corpora, so resolution alone cannot tell which one a coordinate
+    /// was written against.
+    ///
+    /// `None` means the citation is unmarked, which is the overwhelmingly common case and is not a defect. The
+    /// range check treats marked and unmarked citations alike because it is ambiguity-tolerant by design; only
+    /// content comparison is strict enough to need the distinction. See [`drift_target`].
+    pub provenance: Option<Provenance>,
 }
 
 impl Citation {
@@ -295,6 +322,16 @@ pub struct Tally {
     /// Non-zero means the comparison stopped partway, so the drift count below it is a lower bound, not a
     /// verdict.
     pub git_batch_errors: usize,
+    /// Resolved clusters skipped by `drift` because the cited name denotes more than one file inside the
+    /// repository, so picking one would be a guess about which document the author meant. See
+    /// [`drift_target`].
+    ///
+    /// This is the drift-side counterpart of `ambiguous`, which is published for the range check. Counted
+    /// apart from `drift_compared`, because a coordinate that was never diffed is not a coordinate that was
+    /// found faithful: the two have to stay distinguishable, or a widening of the skip rule would read as a
+    /// cleaner corpus. Every cluster here is still range-checked by `check` under its "true of all candidates"
+    /// rule, so this bounds content comparison only, not verification.
+    pub drift_ambiguous_skips: usize,
 }
 
 impl Tally {
@@ -329,7 +366,7 @@ impl Tally {
     /// The length is spelled out so that adding a field is a compile error here rather than a silently short
     /// array: a counter that never reaches `fields()` never reaches the report or the JSON, and a gate written
     /// against it would be asserting on a number nobody can observe.
-    pub fn fields(&self) -> [(&'static str, usize); 24] {
+    pub fn fields(&self) -> [(&'static str, usize); 25] {
         [
             ("files", self.files_scanned),
             ("lines", self.lines_scanned),
@@ -355,6 +392,7 @@ impl Tally {
             ("drift_compared", self.drift_compared),
             ("drift_attempted", self.drift_attempted as usize),
             ("git_batch_errors", self.git_batch_errors),
+            ("drift_skips", self.drift_ambiguous_skips),
         ]
     }
 }
@@ -899,6 +937,7 @@ pub fn parse_clusters(text: &str, site: Site) -> Vec<Citation> {
             coords: vec![Coord { line: first, role: Role::Single }],
             site: site.clone(),
             anchors: Vec::new(),
+            provenance: None,
         };
         let mut k = after;
         while let Some((sep, num_at)) = read_separator(b, k) {
@@ -915,10 +954,38 @@ pub fn parse_clusters(text: &str, site: Site) -> Vec<Citation> {
             k = after2;
         }
         c.anchors = anchors(text);
+        c.provenance = read_provenance(b, text, k);
         out.push(c);
         i = k.max(i + 1);
     }
     out
+}
+
+/// Read a `(upstream)` or `(local)` note written immediately after a citation cluster.
+///
+/// "Immediately" is deliberately tight: one optional closing backtick, then spaces, then the parenthesis. A note
+/// separated by further prose may belong to something else, and a scanner that hunted for the nearest
+/// parenthesis in either direction would eventually attach a marker to the wrong cluster and redirect a
+/// citation to a different corpus than the author wrote.
+pub fn read_provenance(b: &[u8], text: &str, at: usize) -> Option<Provenance> {
+    let mut i = at;
+    if b.get(i) == Some(&b'`') {
+        i += 1;
+    }
+    while b.get(i) == Some(&b' ') {
+        i += 1;
+    }
+    if b.get(i) != Some(&b'(') {
+        return None;
+    }
+    // `i` is the byte index of an ASCII `(`, so `text[i..]` is a boundary. The search starts after it so an
+    // empty pair of parentheses cannot match itself.
+    let close = text[i + 1..].find(')')?;
+    match text[i + 1..i + 1 + close].trim().to_ascii_lowercase().as_str() {
+        "upstream" => Some(Provenance::Upstream),
+        "local" => Some(Provenance::Local),
+        _ => None,
+    }
 }
 
 /// What separated two coordinates. `dash` marks a range, which changes both the role of the numbers and how
@@ -1524,6 +1591,60 @@ impl PartialOrd for Finding {
     }
 }
 
+/// Where `drift` may compare a citation's contents, decided by [`drift_target`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DriftTarget<'a> {
+    /// A file inside the repository, therefore diffable against `<rev>:<path>`.
+    Local(&'a Path),
+    /// The citation names content this repository does not version: it resolves only outside the working tree,
+    /// or a `(upstream)` note claims it does. No revision of this repo contains it, so its contents cannot be
+    /// compared even though the text is present on disk.
+    OutsideRepo,
+    /// The citation does not identify one file inside the repository: either several carry the name, or nothing
+    /// resolves at all. Naming one of them in a finding would be the tool guessing.
+    Ambiguous,
+}
+
+/// Pick the one file a citation's *contents* may be compared against, or report why that cannot be known.
+///
+/// Content comparison is stricter than range checking. `check` can afford to test a coordinate against every
+/// candidate and report only what fails for all of them, because a line number is the same question for each
+/// file. A diff is not: a `Drift` finding names a file and carries a `-> path:line` suggestion, so it asserts
+/// which document the author meant. Guessing that is how a correct citation gets "fixed" into a wrong one,
+/// which is the bug this function exists to close.
+///
+/// So a target is chosen only when the citation itself identifies it, in one of two ways:
+///
+/// * a uniquely resolving candidate under `repo.root()`, which covers path-qualified names such as a citation
+///   written with its full `fibmalloc-core/src` prefix, and names that exist once in the tree.
+/// * an explicit provenance marker. `(upstream)` means the coordinate was written against the vendored tree and
+///   must never be diffed against ours, even when ours also contains that name - which is exactly the case for
+///   `README.md`, present in both corpora with different line numbering.
+///
+/// Out-of-tree candidates are never a target, marker or not: `git show <rev>:<path>` cannot name them, so they
+/// were never diffable against our history.
+///
+/// A `(local)` note needs no rule of its own. Once out-of-tree candidates are excluded, a unique in-tree match
+/// is the same conclusion the note states, and an ambiguous one is not resolved by being asserted. Only
+/// `(upstream)` changes anything, because it is the marker that contradicts the in-tree guess.
+pub fn drift_target<'a>(cite: &Citation, root: &Path, cands: &'a [PathBuf]) -> DriftTarget<'a> {
+    // The author was explicit, so believe them rather than second-guessing the name. Which outside file it was
+    // is irrelevant: the point is that none of the in-tree ones is it.
+    if cite.provenance == Some(Provenance::Upstream) {
+        return DriftTarget::OutsideRepo;
+    }
+    let inside: Vec<&'a PathBuf> = cands.iter().filter(|p| p.starts_with(root)).collect();
+    match inside.len() {
+        1 => DriftTarget::Local(inside[0].as_path()),
+        // Nothing in the working tree bears this name, so there is no baseline to fetch. Not an ambiguity: the
+        // citation is simply about content we do not version.
+        0 if !cands.is_empty() => DriftTarget::OutsideRepo,
+        // Nothing resolved anywhere, or several files inside the tree carry the name. Either way there is no
+        // single file to name in a finding.
+        _ => DriftTarget::Ambiguous,
+    }
+}
+
 /// Check one citation against every file its name could denote.
 ///
 /// The whole function is written as "report only what is true of all candidates", because an ambiguous basename
@@ -2003,11 +2124,20 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
     let mut base_cache: BTreeMap<PathBuf, Option<Vec<String>>> = BTreeMap::new();
 
     for (cite, cands) in cites.iter() {
-        // Drift is a comparison against this repository's own history, so only a candidate inside the working
-        // tree can be diffed. An upstream or standard-library header has no blob in this object store, and
-        // asking for one is a guaranteed miss that would also make the error count meaningless.
-        let Some(p) = cands.iter().find(|c| c.starts_with(repo.root())) else {
-            continue;
+        // Drift is a comparison against this repository's own history, and it names a file in its output, so it
+        // may only run against a target the citation itself identifies. `drift_target` refuses to guess between
+        // two real files of the same name, which is the difference between reporting a stale citation and
+        // proposing that a correct one be edited into a wrong one.
+        let p = match drift_target(cite, repo.root(), cands) {
+            DriftTarget::Local(p) => p,
+            // Content outside this repository has no baseline blob at any revision, so asking for one is a
+            // guaranteed miss that would also make the git error count meaningless. Skipped without blame:
+            // `check` still range-verifies the coordinate, which is all a vendor-tree citation claims.
+            DriftTarget::OutsideRepo => continue,
+            DriftTarget::Ambiguous => {
+                tally.drift_ambiguous_skips += 1;
+                continue;
+            }
         };
         let Some(cur) = targets.get(p).and_then(|o| o.as_ref()) else { continue };
         if !base_cache.contains_key(p) {
@@ -2020,7 +2150,9 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
                     None
                 }
             };
-            base_cache.insert(p.clone(), got);
+            // `p` is now a `&Path` rather than the `&PathBuf` the candidate list held, so cloning it would
+            // copy the reference instead of producing the map's `PathBuf` key.
+            base_cache.insert(p.to_path_buf(), got);
         }
         let Some(base) = base_cache.get(p).and_then(|v| v.as_ref()) else {
             continue;

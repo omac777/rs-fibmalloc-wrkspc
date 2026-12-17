@@ -28,7 +28,7 @@
 use fibmalloc_sam_tools::citation;
 
 use citation::{Citation, Coord, Repo, Role, Site, parse_clusters};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Build a throwaway repository skeleton with known line counts, so the detector can be proved to detect.
 ///
@@ -625,4 +625,278 @@ fn gate_unreadable_target_reduces_coverage_sam() {
         tally.describe()
     );
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// Provenance markers are the only thing that distinguishes our `README.md:66` from upstream's, so they have to
+/// survive parsing. Both spellings matter: the note usually follows a closing backtick, and a bare citation may
+/// carry it directly.
+#[test]
+fn parses_provenance_marker_after_cluster_sam() {
+    let cases = [
+        ("`README.md:66` (upstream) names exactly that commit", Some(citation::Provenance::Upstream)),
+        ("`arena.rs:916` (local) holds the inbox", Some(citation::Provenance::Local)),
+        // Adjacent, no code span.
+        ("upstream README.md:66 (upstream)", Some(citation::Provenance::Upstream)),
+        // Case is not part of the convention but should not break a reader who uses it.
+        ("`README.md:66` (UPSTREAM)", Some(citation::Provenance::Upstream)),
+        // Unmarked: the overwhelmingly common shape, and it must stay None rather than picking up some other
+        // parenthesis on the line.
+        ("see `runs.rs:102` for the count (size)", None),
+        // Too far from the cluster to be read as its annotation.
+        ("`README.md:66` is the file (upstream)", None),
+        // An unrecognised word is not a claim, so it must not redirect anything.
+        ("`README.md:66` (ours)", None),
+    ];
+    for (text, want) in cases {
+        let c = cite_sam(text);
+        assert_eq!(c.len(), 1, "expected one cluster in {text:?}");
+        assert_eq!(
+            c[0].provenance, want,
+            "provenance for {text:?}: got {:?}, want {want:?}",
+            c[0].provenance
+        );
+    }
+}
+
+/// Which file a citation's *contents* may be compared against.
+///
+/// The cases are the shapes the real tree produces, spelled out rather than read from disk, so a change to the
+/// workspace layout cannot quietly turn this assertion into a tautology about whatever happens to resolve.
+#[test]
+fn drift_target_only_names_an_identified_file_sam() {
+    let root = PathBuf::from("/repo");
+    let ours = PathBuf::from("/repo/README.md");
+    let up = PathBuf::from("/upstream/README.md");
+    let mk = |prov: Option<citation::Provenance>| Citation {
+        file: "README.md".into(),
+        qualified: "README.md:66".into(),
+        coords: vec![Coord { line: 66, role: Role::Single }],
+        site: Site { path: root.clone(), line: 1, text: String::new() },
+        anchors: Vec::new(),
+        provenance: prov,
+    };
+    use citation::DriftTarget as Dt;
+
+    // Two corpora hold the name and the author says which one. This is the README.md case that produced the
+    // false drift finding: the citation was correct, and the tool was guessing.
+    let both = vec![ours.clone(), up.clone()];
+    let ours_only = vec![ours.clone()];
+    let up_only = vec![up.clone()];
+    assert_eq!(
+        citation::drift_target(&mk(Some(citation::Provenance::Upstream)), &root, &both),
+        Dt::OutsideRepo,
+        "an (upstream) citation must never be diffed against our file of the same name"
+    );
+    // The variant's payload would otherwise be constructible but unreadable: drift consumes it to fetch the
+    // baseline blob, and a test that never looked at it would not notice the path going unused.
+    assert_eq!(
+        citation::drift_target(&mk(Some(citation::Provenance::Local)), &root, &ours_only),
+        Dt::Local(ours.as_path()),
+        "a (local) note agrees with the unique in-tree file and keeps it"
+    );
+
+    // Unmarked, one in-tree candidate: the repository's own file is the only defensible reading, and this is
+    // what keeps drift checking the ~733 coordinates that do have a baseline.
+    assert_eq!(citation::drift_target(&mk(None), &root, &both), Dt::Local(ours.as_path()));
+    assert_eq!(
+        citation::drift_target(&mk(Some(citation::Provenance::Local)), &root, &both),
+        Dt::Local(ours.as_path())
+    );
+
+    // Two files inside the repository carry the name, as topology.rs does across the library and the tools
+    // crate. Naming one in a finding would be the tool inventing a file.
+    let twosiblings = vec![ours.clone(), PathBuf::from("/repo/fibmalloc-core/src/topology.rs")];
+    assert_eq!(
+        citation::drift_target(&mk(None), &root, &twosiblings),
+        Dt::Ambiguous,
+        "a name that resolves to two files inside the repo identifies neither"
+    );
+
+    // Resolves only outside the working tree, as a standard-library path does: no revision of this repo
+    // contains it, so there is nothing to compare, and that is not an ambiguity.
+    assert_eq!(
+        citation::drift_target(&mk(None), &root, &up_only),
+        Dt::OutsideRepo
+    );
+
+    // Nothing resolved at all. `parse` does not put such a citation in the list, but the function is total
+    // rather than trusting its caller.
+    assert_eq!(citation::drift_target(&mk(None), &root, &[]), Dt::Ambiguous);
+}
+
+/// Make `root` a committed git repository with one commit, so a drift run has a baseline to fetch.
+fn git_commit_all_sam(root: &Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=sam",
+        "-c",
+        "user.email=sam@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "baseline",
+    ]);
+}
+
+/// A synthetic repository plus a sibling upstream tree, both holding `README.md` with the same line count but
+/// different line 66, which is the exact shape of the real false positive.
+///
+/// Everything lives under one uniquely named parent directory. `find_upstream` walks ancestors looking for a
+/// directory by that name, so a fixture planted directly in the temp dir could pick up an unrelated tree and
+/// make a green test mean nothing.
+fn synth_pair_sam(tag: &str, doc_line: &str) -> PathBuf {
+    let parent =
+        std::env::temp_dir().join(format!("citation-pair-{}-{}", std::process::id(), tag));
+    std::fs::remove_dir_all(&parent).ok();
+    let root = parent.join("repo");
+    let fill = |path: &Path, marker: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        let body: String = (1..=80u32)
+            .map(|i| {
+                if i == 66 {
+                    format!("{marker} line sixty six\n")
+                } else {
+                    format!("{marker} line {i}\n")
+                }
+            })
+            .collect();
+        std::fs::write(path, body).expect("write");
+    };
+    fill(&root.join("README.md"), "ours");
+    fill(&root.join("fibmalloc-core/src/t.rs"), "src");
+    std::fs::create_dir_all(root.join("docs-sam")).expect("mkdir");
+    // A second, unambiguous citation sits alongside the README one so that a run which compared *nothing* can
+    // never satisfy the non-vacuity assertion. Without it, "no drift was reported" would be equally consistent
+    // with content comparison having been switched off altogether.
+    std::fs::write(
+        root.join("docs-sam/a.md"),
+        format!("{doc_line} and `t.rs:66` for the arena\n"),
+    )
+    .expect("write doc");
+    fill(&parent.join("fibmalloc-upstream-sam/README.md"), "upstream");
+    git_commit_all_sam(&root);
+    // Change our README at line 66 after the baseline, leaving it uncommitted. Now our :66 differs from the
+    // baseline and upstream's does not, so any drift reported against README.md can only have come from the
+    // wrong file.
+    fill(&root.join("README.md"), "OURS");
+    root
+}
+
+fn drift_for_sam(root: &Path) -> (citation::Tally, Vec<citation::Finding>) {
+    let repo = Repo::open(root);
+    citation::drift(&repo, "HEAD")
+}
+
+/// gate: a citation marked `(upstream)` must not be compared against our file of the same name.
+///
+/// This is the defect the README rewrite exposed. `README.md` legitimately exists in both corpora with
+/// different numbering, so diffing an upstream coordinate against our working tree reports a change that was
+/// never made and suggests editing a correct citation into a wrong one.
+#[test]
+fn gate_upstream_marker_is_not_diffed_against_our_file_sam() {
+    let root = synth_pair_sam("marked", "see `README.md:66` (upstream) for the installer");
+    let (tally, findings) = drift_for_sam(&root);
+    let readme: Vec<_> = findings
+        .iter()
+        .filter(|f| f.citation.file == "README.md" && f.kind == citation::Kind::Drift)
+        .collect();
+    assert!(
+        readme.is_empty(),
+        "an (upstream) citation was diffed against our README.md and reported {readme:?}; the citation was \
+         correct and the finding is the tool having guessed"
+    );
+    assert!(
+        !tally.is_vacuous(),
+        "the marked run examined nothing, which would make the assertion above vacuous: {}",
+        tally.describe()
+    );
+    assert_eq!(
+        tally.drift_ambiguous_skips, 0,
+        "a marker is a resolution, not an ambiguity; it must not be counted as a skipped guess: {}",
+        tally.describe()
+    );
+    std::fs::remove_dir_all(root.parent().unwrap()).ok();
+}
+
+/// The control that makes the test above mean something.
+///
+/// The same fixture, same changed file, same coordinate, with only the marker removed, must still report drift.
+/// Without this, a change that disabled content comparison entirely would pass the test above just as well,
+/// which is the way a gate goes silently green.
+#[test]
+fn gate_unmarked_ambiguous_citation_still_reports_drift_sam() {
+    let root = synth_pair_sam("unmarked", "see `README.md:66` for the installer");
+    let (tally, findings) = drift_for_sam(&root);
+    let readme: Vec<_> = findings
+        .iter()
+        .filter(|f| f.citation.file == "README.md" && f.kind == citation::Kind::Drift)
+        .collect();
+    assert_eq!(
+        readme.len(),
+        1,
+        "the unmarked citation points at our own README.md, whose line 66 really did change; losing this \
+         finding means content comparison was switched off rather than made precise: {findings:?}"
+    );
+    assert!(
+        tally.drift_compared > 0,
+        "no coordinates were compared: {}",
+        tally.describe()
+    );
+    std::fs::remove_dir_all(root.parent().unwrap()).ok();
+}
+
+/// gate: a skip has to be visible in the tally, never just absent from the findings.
+///
+/// Suppressing a guess is only honest if the report says so. A count that cannot be seen cannot be asserted on,
+/// and a future widening of the skip rule would look like a cleaner corpus instead of a blinder one.
+#[test]
+fn gate_drift_reports_ambiguous_skips_sam() {
+    let parent =
+        std::env::temp_dir().join(format!("citation-skip-{}", std::process::id()));
+    std::fs::remove_dir_all(&parent).ok();
+    let root = parent.join("repo");
+    std::fs::create_dir_all(root.join("fibmalloc-core/src")).expect("mkdir");
+    std::fs::create_dir_all(root.join("docs-sam")).expect("mkdir");
+    // Two files inside the repository share a basename, and the document cites it bare.
+    std::fs::write(root.join("topology.rs"), "a\nb\nc\n").expect("write");
+    std::fs::write(root.join("fibmalloc-core/src/topology.rs"), "a\nb\nc\n").expect("write");
+    std::fs::write(root.join("docs-sam/a.md"), "see `topology.rs:2` for the layout\n").expect("write");
+    git_commit_all_sam(&root);
+
+    let (tally, findings) = drift_for_sam(&root);
+    assert_eq!(
+        tally.drift_ambiguous_skips, 1,
+        "a bare name with two in-tree files was not counted as skipped: {}",
+        tally.describe()
+    );
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.kind != citation::Kind::Drift),
+        "an unresolvable bare name produced {findings:?} instead of a skip"
+    );
+    // Counting it must also make it observable through the report the gate prints, not only through the field.
+    assert!(
+        tally.describe().contains("drift_skips=1"),
+        "the skip is invisible in the summary, so no gate can assert on it: {}",
+        tally.describe()
+    );
+    std::fs::remove_dir_all(&parent).ok();
 }
