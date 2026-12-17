@@ -1,0 +1,4 @@
+[submodule "rs-fibmalloc"]
+	path = rs-fibmalloc
+	url = https://github.com/omac777/rs-fibmalloc.git
+	branch = master

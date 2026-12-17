@@ -1,0 +1,26 @@
+[package]
+name = "fibmalloc-sam-tools"
+description = "Gating tools for the rs-fibmalloc port: citation audit, bare-citation sweep, mutation, disassembly, topology tables."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The tools audit the library they belong to, and the topology gate reads the library's own type layout
+# (`FIB_UNITS`, `NODE_COUNT`, `FibLayout`, `FibShape`) rather than restating it. Depending on the crate is what
+# keeps that honest: a constant that moves in the library changes the gate's expectation instead of silently
+# leaving a stale literal behind.
+fibmalloc-core = { path = "../rs-fibmalloc/fibmalloc-core" }
+
+# Directory walking for the name index. This is the reason the tools are a separate crate: an index over the
+# repository needs a walk, and a walk belongs in a tool, never in an allocator.
+walkdir = "2"
+
+# `regex` for citation and marker scanning, `nom` for the mutation engine's combinator grammar. Both were
+# dev-dependencies of `fibmalloc-core` while the tools lived there, which is how a regex engine ended up in the
+# dependency graph of a crate that must ship with `libc` alone.
+regex = "1"
+nom = "8"

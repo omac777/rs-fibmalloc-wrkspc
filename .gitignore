@@ -1,0 +1,14 @@
+# Cargo artefacts for the whole workspace. Builds are driven from here, so this is where the target directory
+# lands even though the allocator library lives in `rs-fibmalloc/`.
+/target/
+
+# Editor and tooling state.
+**/*.rs.bk
+.wild/
+*~
+*.bak
+.#*
+.idea/
+.vscode/
+*.swo
+*.swp

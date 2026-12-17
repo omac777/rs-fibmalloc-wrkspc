@@ -1,0 +1,30 @@
+# Workspace root. The allocator library is a submodule (`rs-fibmalloc`) and stays a pure lib crate; the
+# gating tools live in `fibmalloc-sam-tools` as binaries and a std library. The split is not cosmetic:
+# `fibmalloc-core` must keep `libc` as its only external dependency, because an allocator that pulls a regex
+# engine into a production build is an allocator nobody can ship. The tools need regex, nom, and walkdir, so
+# they need a crate of their own.
+#
+# `rs-fibmalloc/fibmalloc-core` is listed as a member even though it is also the root package of its own nested
+# workspace. That is deliberate and verified: cargo accepts a package inside a nested workspace as a member
+# here, which is what makes `-p fibmalloc-core` and `-p fibmalloc-sam-tools` both work from this directory, so
+# one command line drives the library tests and the gates.
+[workspace]
+resolver = "3"
+members = ["fibmalloc-sam-tools", "rs-fibmalloc/fibmalloc-core"]
+
+# Mirrors `rs-fibmalloc/Cargo.toml` and must be kept in step with it. A member's `version.workspace = true`
+# resolves against whichever workspace root is driving the build, so building from here makes this table the
+# one that answers for `fibmalloc-core`. Omit it and the library fails to configure from this directory.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/omac777/rs-fibmalloc"
+authors = ["David Marceau"]
+
+# Profiles are read from the workspace root only, so a `[profile.release]` inside the submodule is ignored when
+# the build is driven from here. Line tables are what make the disasm and mutate gates able to tie an address
+# back to a source line, so the setting has to be repeated at this level rather than inherited.
+[profile.release]
+debug = "line-tables-only"
