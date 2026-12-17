@@ -1274,9 +1274,9 @@ pub fn split_lines(bytes: &[u8]) -> Vec<String> {
 /// Read a file as lines, buffered.
 ///
 /// Streaming through a `BufReader` rather than `read_to_string` plus `split('\n')` fixes an off-by-one as well
-/// as the I/O shape. A file ending in a newline splits into one extra empty element, so `README.md`, which is
-/// 136 lines, reported a length of 137 and a citation to line 137 passed as in range against a file that has no
-/// such line. The gate was lenient by exactly one line on every target it checked. `lines()` agrees with
+/// as the I/O shape. A file ending in a newline splits into one extra empty element, so a `README.md` that was
+/// 136 lines long reported a length of 137, and a citation to line 137 passed as in range against a file that
+/// has no such line. The gate was lenient by exactly one line on every target it checked. `lines()` agrees with
 /// `sed -n 'Np'` on the last line, which is the coordinate convention citations actually use, and it strips the
 /// trailing end-of-line characters from every line so the stored text is content and nothing else.
 ///

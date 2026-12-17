@@ -91,10 +91,12 @@ Use `mitts`, not raw `cargo`. `-p` from the workspace root reaches both members.
 5. **Gate tests are NOT scanned for citations; engine sources ARE.** `tests/*_gate_sam.rs` intentionally contain
    false coordinates (they prove the gate catches a broken citation), so they stay outside the corpus. `src/*.rs`
    engines are inside it. Do not weaken that split.
-6. **Library `README.md` must stay under ~214 lines.** `docs-sam/fibmalloc-arena-config-sam.md` cites
-   `README.md:214`/`:231` meaning *upstream's* README; our file being shorter keeps those unambiguous. Additions go
-   at the end, never inserted mid-file (that shifts line numbers and re-attributes a citation so the audit passes
-   while checking the wrong thing).
+6. **Library `README.md` line numbers are cited, so edit it by appending.** It is 478 lines, so it no longer
+   stays below the upstream coordinates (`docs-sam/fibmalloc-arena-config-sam.md` cites `README.md:214`, `:219`,
+   `:223`, `:229`, `:231` meaning *upstream's* README, which is 404 lines). Length no longer disambiguates
+   those; each is pinned by an `(upstream)` marker plus an anchor taken from the upstream text itself. Never
+   insert mid-file: that shifts line numbers and re-attributes a citation so the audit passes while checking
+   the wrong thing.
 7. **Gate test headers carry stale prose.** `disasm_gate_sam.rs` and `topology_gate_sam.rs` still say the engine is
    "pulled in by path rather than through the library." Post-split they `use fibmalloc_sam_tools::...`. Harmless
    (not scanned) but wrong; fix if you touch those files.
