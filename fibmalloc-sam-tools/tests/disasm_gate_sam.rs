@@ -18,8 +18,12 @@
 //
 // # What is pinned, and why those facts and not the counts
 //
-// * The three `fence rw,rw` sites. Two are explicit `fence(Ordering::SeqCst)` calls in the gate module; the count has
-//   been 3 across independent builds and it is a claim about the source, not about inlining.
+// * The two explicit `fence(Ordering::SeqCst)` expressions in the gate module, counted from the source text rather
+//   than from the binary. This bullet used to claim three emitted `fence rw,rw` sites and to call that number a
+//   claim about the source rather than about inlining. U7a falsified it: adding three gated `Arena` entry points
+//   took the emitted count to 6 without touching a line of fence code, because `Gate::acquire`'s barrier is copied
+//   into each inlined body. The source expression count is what is pinned now; emitted sites are checked for
+//   provenance (gate or arena only) and one-per-section instead of by total.
 // * No `fence.tso` anywhere. An earlier document attributed one to a compare-and-swap, which was wrong: a CAS lowers
 //   to `lr.d.aq` / `sc.d.rl` with the ordering in the LR/SC bits and no separate fence.
 // * `pause` is excluded from the ordering census, and the tool's own printed text is reported as disagreeing with
@@ -315,21 +319,65 @@ fn disasm_handles_both_banner_spellings_sam() {
 /// Counts are printed rather than asserted, with two exceptions that are claims about the source rather than about
 /// inlining. The retiredbenerator's own header warns that these numbers move with the build, and a gate pinned to
 /// one build's totals fails on a toolchain update while telling the reader nothing about the code.
+///
+/// # The emitted SeqCst total is not one of those exceptions
+///
+/// This test used to assert `count_kind(RwRw) == 3` and to describe that 3 as the source-level fence count. It is
+/// not: it is the number of *machine bodies* the linker ended up with after inlining, which is a property of the
+/// build. The crate declares exactly two `fence(Ordering::SeqCst)` expressions, `gate.rs:303` and `gate.rs:440`, so
+/// the old assertion was already one inlining decision away from the source even when it passed. U7a is what
+/// proved it: adding `Arena::boot`, `Arena::allocate` and `Arena::release_spare`, which each take the gate, moved
+/// the count to 6 with no change whatever in the fence code, because `Gate::acquire`'s barrier now also emits into
+/// three arena sections. The claim that survives that is the one below, which separates the two things:
+///
+/// * the source expression count, read from the crate's own text and independent of any build; and
+/// * provenance of every emitted copy, i.e. each `rw,rw` must live in a `gate` or `arena` section and exactly one
+///   per section, so an unexpected copy can only come from a new gated function, which is a reviewable fact.
+///
+/// The emitted total is printed. A toolchain update that changes inlining changes the printed number and nothing
+/// else; a new hand-written SeqCst fence, or one appearing somewhere it should not, fails.
 #[test]
 fn disasm_fence_census_gate_sam() {
     let d = live();
     assert!(!d.is_vacuous(), "the disassembly census found nothing, so it proves nothing:\n{}", d.describe());
     assert_eq!(d.accounting_gaps(), Vec::<String>::new(), "the census does not account for itself:\n{}", d.describe());
 
-    // The three source-level SeqCst fences. Stable across independent builds of this crate.
-    let seqcst = d.count_kind(FenceKind::RwRw);
+    // The source-level claim, read from the source rather than inferred from a build.
+    let sites = seqcst_source_sites();
     assert_eq!(
-        seqcst, 3,
-        "the crate has exactly two explicit fence(Ordering::SeqCst) calls plus the barrier site, and every build \
-         measured so far emits three rw,rw fences. Found {seqcst}.\n{}",
-        d.describe()
+        sites.len(),
+        2,
+        "the crate is expected to declare exactly two fence(Ordering::SeqCst) expressions in production code \
+         (owner_barrier and the borrower's fall-through arm). Change this number deliberately, as a change to the \
+         gate's barrier design. Found: {sites:?}"
     );
-    // Each lives in its own function body, which is the claim the retired generator made from labels and got wrong.
+
+    // The emitted total is a consequence of the above plus inlining, so it is reported, not pinned.
+    let seqcst = d.count_kind(FenceKind::RwRw);
+    println!("source SeqCst sites = {}; emitted rw,rw fences = {seqcst}", sites.len());
+    assert!(
+        seqcst >= sites.len(),
+        "fewer emitted fences than source expressions means the census is not reading every member: {seqcst} vs {}",
+        sites.len()
+    );
+
+    // Every emitted copy must be traceable to a gated function, and one copy per body. This is the part that
+    // catches a real change: an unexpected SeqCst fence outside gate/arena fails here no matter how the build
+    // inlines, and two copies in one section would mean a barrier duplicated within a single function.
+    let mut owners: Vec<&str> = d.fences.iter().filter(|f| f.decoded == FenceKind::RwRw).map(|f| f.section.as_str()).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    for s in &owners {
+        assert!(
+            carries_gate_section(s),
+            "a fence rw,rw was emitted into {s}, which is neither a gate body nor a gated arena entry point; \
+             either a SeqCst fence appeared outside the gate, or attribution needs re-reading"
+        );
+        assert_eq!(d.in_section(s, FenceKind::RwRw).len(), 1, "section {s} must hold exactly one fence rw,rw");
+    }
+    println!("rw,rw fence sections ({}): {}", owners.len(), owners.join(", "));
+
+    // Each gate accessor has its own body, which is the claim the retired generator made from labels and got wrong.
     for frag in GATE_SECTIONS {
         let secs = d.sections_matching(frag);
         assert_eq!(secs.len(), 1, "expected exactly one section named for {frag}, got {secs:?}");
@@ -423,10 +471,14 @@ fn disasm_pause_words_are_present_and_excluded_sam() {
 #[test]
 fn disasm_section_names_and_symbol_labels_can_disagree_sam() {
     let d = live();
-    // The SeqCst fences' sections are exactly the three gate bodies.
+    // One section per emitted copy, which is what the divergence is about. The set is not pinned to size: it is
+    // `{gate bodies} + {functions the inliner copied the barrier into}`, so it grows when a unit adds a gated entry
+    // point and says nothing about correctness when it does. What must hold is that the gate's own three bodies are
+    // present, and that nothing outside the gate/arena modules joined them.
     let mut secs: Vec<&str> = d.fences.iter().filter(|f| f.decoded == FenceKind::RwRw).map(|f| f.section.as_str()).collect();
     secs.sort_unstable();
-    assert_eq!(secs.len(), 3, "three rw,rw fences, three owning sections: {secs:?}");
+    secs.dedup();
+    assert!(secs.iter().all(|s| carries_gate_section(s)), "an rw,rw fence sits outside gate/arena: {secs:?}");
     for frag in GATE_SECTIONS {
         assert!(secs.iter().any(|s| s.contains(frag)), "no rw,rw fence is attributed to a section for {frag}: {secs:?}");
     }
@@ -454,6 +506,14 @@ fn disasm_section_names_and_symbol_labels_can_disagree_sam() {
 /// two apart in the acquire and release counts while the SeqCst count held. So this test checks the shape of the
 /// claims, which are what both builds share. It does not treat the recorded numbers as an oracle: doing so is how a
 /// build difference gets written up as a regression.
+///
+/// That last sentence was written while the SeqCst count still agreed, and the assertion below had quietly made an
+/// exception to the rule it states: it required the live build to reproduce the recorded 3. U7a broke that, because
+/// three new gated entry points caused the barrier to inline into three more bodies, so the live build reports 6
+/// against a record that is correct for its own build. The comparison is now the one the doc describes: the live
+/// build must not have *fewer* SeqCst fences than the record, which would mean a barrier disappeared, and every
+/// live fence must be attributable to the gate or to a gated arena entry point. The recorded 3 stays pinned, since
+/// that is a fact about a checked-in file.
 #[test]
 fn disasm_recorded_artifact_agrees_on_claims_not_counts_sam() {
     let art = recorded_artifact();
@@ -493,7 +553,10 @@ fn disasm_recorded_artifact_agrees_on_claims_not_counts_sam() {
         rows.iter().filter(|(_, f)| f.replace(' ', "") == want).map(|(n, _)| *n).sum()
     };
     let seqcst = find("fencerw,rw");
-    assert_eq!(seqcst, 3, "the recorded artefact must report three SeqCst sites: {rows:?}");
+    // Pinned, because this is a fact about a checked-in file rather than about a build: the artefact records the
+    // pre-U7a rlib named in its own header, where three bodies held the barrier. Regenerating it from a later build
+    // is a deliberate act, and this line is what forces someone to notice that the record changed.
+    assert_eq!(seqcst, 3, "the recorded artefact pre-dates U7a and must report the three sites it measured: {rows:?}");
     // The artefact's TSO count is written as a comment, so no census row may carry a tso form at all.
     assert!(find("fence.tso") == 0, "the recorded artefact must report no fence.tso: {rows:?}");
     assert!(
@@ -502,8 +565,18 @@ fn disasm_recorded_artifact_agrees_on_claims_not_counts_sam() {
     );
 
     // The live build must agree on the claims, even where totals differ.
+    //
+    // The claim both builds share is shape, not arithmetic: the artefact's own census is a one-section-per-copy
+    // record of the gate's barrier, and so is this build's. Equality of the two totals was asserted here, and that
+    // is exactly the comparison this test's doc says not to make, since the artefact came from a different
+    // compilation. U7a is what turned the contradiction into a failure: the artefact still reports 3 and the live
+    // build reports 6, both correct for their own build.
     let d = live();
-    assert_eq!(d.count_kind(FenceKind::RwRw), seqcst, "the three-site claim must hold in both builds");
+    assert!(d.count_kind(FenceKind::RwRw) >= seqcst, "the live build lost SeqCst sites the artefact had: {seqcst} vs {}", d.count_kind(FenceKind::RwRw));
+    assert!(
+        d.fences.iter().filter(|f| f.decoded == FenceKind::RwRw).all(|f| carries_gate_section(&f.section)),
+        "the live build's rw,rw fences are not all attributed to gate/arena sections"
+    );
     assert_eq!(d.count_kind(FenceKind::Tso), 0, "neither build may carry a fence.tso");
 
     // The artefact's exclusion rule, stated in its own comment, is the rule this engine implements.
@@ -521,7 +594,10 @@ fn disasm_recorded_artifact_agrees_on_claims_not_counts_sam() {
         "the artefact's Owner3new label has no section of its own; if that changes, its note needs re-reading"
     );
     println!(
-        "recorded artefact came from {recorded}.rlib; SeqCst {seqcst} matches live; recorded totals {rows:?} are \n      not compared, since they are a property of that build"
+        "recorded artefact came from {recorded}.rlib; recorded SeqCst {seqcst} vs live {}; the raw totals are not \
+         equal because the artefact pre-dates U7a's gated arena entry points, and both are correct for their own \
+         build\n      recorded totals {rows:?}",
+        d.count_kind(FenceKind::RwRw)
     );
 }
 
@@ -693,6 +769,59 @@ fn scan_recorded_or_live() -> Result<Dis, String> {
         return disasm::scan_recorded(&text, None);
     }
     disasm::scan(None)
+}
+
+/// Which crate sources declare the barrier, excluding test modules.
+///
+/// Read from the tree rather than from the binary, because the point being asserted is a design property of the
+/// gate: two hand-written `fence(Ordering::SeqCst)` expressions, the owner's barrier and the borrower's
+/// fall-through. Production code is the region before each file's first column-0 `#[cfg(test)]`, which is the
+/// convention every module in `fibmalloc-core/src` follows, and `*_test.rs` files are separate modules declared
+/// under `cfg(test)` in `lib.rs`, so they are skipped by name.
+fn seqcst_source_sites() -> Vec<String> {
+    let root = fibmalloc_sam_tools::repo::root().expect("repository not found: set FIBMALLOC_REPO");
+    let src = root.join("fibmalloc-core/src");
+    let mut out = Vec::new();
+    let mut files: Vec<_> = std::fs::read_dir(&src)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", src.display()))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("rs") && !p.to_string_lossy().contains("_test.rs"))
+        .collect();
+    files.sort();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        for (i, l) in text.lines().enumerate() {
+            // Column-0 `#[cfg(test)]` opens a module that the shipped crate does not build.
+            if l.starts_with("#[cfg(test)]") {
+                break;
+            }
+            // Prose about the barrier quotes the same spelling, so only code counts. gate.rs:286 is such a line.
+            // `//` also covers `///` and `//!`, and no production source in this crate uses a `/* */` block
+            // comment, which is why no multi-line-comment state machine is needed here.
+            let t = l.trim_start();
+            if t.starts_with("//") || t.contains("/*") {
+                continue;
+            }
+            // Matched as two substrings rather than one literal path, so the count does not depend on how the
+            // call is spelled: the crate currently writes `core::sync::atomic::fence(Ordering::SeqCst)` with the
+            // path inline, and an added `use ...atomic::fence` would make the same call `fence(Ordering::SeqCst)`.
+            if l.contains("fence(") && l.contains("Ordering::SeqCst") {
+                out.push(format!("{}:{}", f.file_name().unwrap().to_string_lossy(), i + 1));
+            }
+        }
+    }
+    out
+}
+
+/// Is this section a body that legitimately holds a copy of the gate's barrier?
+///
+/// `gate` for the accessors themselves, `arena` for the gated entry points the inliner copies `Gate::acquire`
+/// into. The anchor is the module segment that follows the crate name in the mangled section, so it matches
+/// `14fibmalloc_core4gate` / `14fibmalloc_core5arena` and not an incidental `5arena` further along the name, which
+/// is what a bare substring test would accept: `4runsNtB6_13StackMagazine5evictNCNvMs4_NtB8_5arena...` names a runs
+/// function that merely mentions an arena type in its signature.
+fn carries_gate_section(section: &str) -> bool {
+    section.contains("14fibmalloc_core4gate") || section.contains("14fibmalloc_core5arena")
 }
 
 /// The artefact the census reads, named so a verdict can be traced to a build.
