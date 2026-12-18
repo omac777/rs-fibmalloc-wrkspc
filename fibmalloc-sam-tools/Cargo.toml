@@ -12,12 +12,6 @@ repository = "https://github.com/omac777/rs-fibmalloc-wrkspc"
 authors.workspace = true
 
 [dependencies]
-# The tools audit the library they belong to, and the topology gate reads the library's own type layout
-# (`FIB_UNITS`, `NODE_COUNT`, `FibLayout`, `FibShape`) rather than restating it. Depending on the crate is what
-# keeps that honest: a constant that moves in the library changes the gate's expectation instead of silently
-# leaving a stale literal behind.
-fibmalloc-core = { path = "../rs-fibmalloc/fibmalloc-core" }
-
 # Directory walking for the name index. This is the reason the tools are a separate crate: an index over the
 # repository needs a walk, and a walk belongs in a tool, never in an allocator.
 walkdir = "2"
@@ -27,3 +21,14 @@ walkdir = "2"
 # dependency graph of a crate that must ship with `libc` alone.
 regex = "1"
 nom = "8"
+
+[dev-dependencies]
+# The tools audit the library they belong to, and the topology gate reads the library's own type layout
+# (`FIB_UNITS`, `NODE_COUNT`, `FibLayout`, `FibShape`) rather than restating it. Depending on the crate is what
+# keeps that honest: a constant that moves in the library changes the gate's expectation instead of silently
+# leaving a stale literal behind.
+#
+# Declared under `dev-dependencies` because `topology_gate_sam.rs` is the only importer; no `src/` module names the
+# crate. Leaving it in `[dependencies]` made cargo report the library's own dependency as unused, which is a warning
+# the same crate cannot carry once a gate lints it with `-D warnings`.
+fibmalloc-core = { path = "../rs-fibmalloc/fibmalloc-core" }

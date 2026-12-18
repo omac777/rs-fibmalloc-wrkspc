@@ -1,0 +1,10 @@
+warning: unresolved link to `64`
+warning: public documentation for `small` links to private item `Self::take_slot`
+warning: public documentation for `small` links to private item `Self::vacate_slot`
+warning: public documentation for `cache_whole` links to private item `Self::cache_slot`
+warning: public documentation for `drop_direct` links to private item `Self::account`
+warning: public documentation for `dedicated` links to private item `metadata`
+warning: public documentation for `release` links to private item `Self::release_run_for`
+warning: public documentation for `release` links to private item `Self::purge`
+warning: public documentation for `release` links to private item `Self::owner_token`
+warning: `fibmalloc-core` (lib doc) generated 9 warnings

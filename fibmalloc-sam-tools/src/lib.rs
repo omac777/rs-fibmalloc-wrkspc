@@ -30,6 +30,9 @@
 //! * [`repo`] - where the tree under audit is, and where its build artefacts are. The engines use this rather
 //!   than each walking upwards from the working directory, because the repository is now a sibling of this
 //!   crate instead of an ancestor, and four copies of that rule is four ways to get it wrong.
+//! * [`runner`] - the gate runner's decisions, as pure functions over the text a stage writes. Split out because
+//!   the decisions are the capability being ported from `scripts/run-gates-sam.sh`, and they can be checked
+//!   against the logs a real shell run left behind without running a build.
 //!
 //! The gate tests in `tests/` are the assertions. This crate is the machinery they assert about, so that the
 //! CLI binary and the gates cannot disagree about what a citation is.
@@ -40,4 +43,5 @@ pub mod disasm;
 pub mod mutate;
 pub mod mutate_rounds;
 pub mod repo;
+pub mod runner;
 pub mod topology;
