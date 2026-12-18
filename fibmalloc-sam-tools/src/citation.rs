@@ -105,7 +105,7 @@ pub struct Coord {
     pub role: Role,
     /// Byte span of the digits inside the citing line's text, when this coordinate came from parsing. A repair
     /// rewrites the number in place using this span rather than searching the line for it: a cluster such as
-    /// `arena.rs:4116-4122` contains both numbers, a commit hash can share digits with either, and a search
+    /// `arena.rs:4141-4147` contains both numbers, a commit hash can share digits with either, and a search
     /// that edits the wrong occurrence is the half-applied repair this module was written to prevent. `None`
     /// means the coordinate was constructed rather than parsed (a probe from `--show`, a test fixture) and so
     /// has no place in any file to write back to.
@@ -1031,7 +1031,7 @@ struct Sep {
 /// silently drop the end of every one of them - the same class of blindness this tool exists to remove.
 /// Matching is over characters, not bytes. The byte-wise version tested `b[i] == b'-'`, and an en dash is the
 /// three bytes `E2 80 93`: it matched no separator, was not a `:`, so the loop stopped and this returned `None`.
-/// A cluster written as `arena.rs:918`-`:929` with an en dash therefore truncated to its first coordinate and
+/// A cluster written as `arena.rs:943`-`:954` with an en dash therefore truncated to its first coordinate and
 /// drift compared one number instead of two, reporting clean. UTF-8 is the norm in every file this tool reads,
 /// so the separator set has to decode rather than inspect bytes. The cost is taking `text` beside `b`, which the
 /// caller already has.

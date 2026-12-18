@@ -700,7 +700,7 @@ fn atom_pattern() -> &'static str {
 ///   unwanted ones in a separate `awk` step against the `exts` list. Here the alternation is in the pattern, and
 ///   `\b` stands where that filter was, so the net effect on token selection is the same.
 /// * The name class keeps the original's rejection of `.` and `/` inside a name, which is precisely why it split
-///   `fibmalloc-core/src/arena.rs:815` into `arena.rs:815`. That loss is part of what is being measured, so it must
+///   `fibmalloc-core/src/arena.rs:840` into `arena.rs:840`. That loss is part of what is being measured, so it must
 ///   not be improved away here.
 ///
 /// What is *not* changed is the point: `(:[0-9]+)?` holds at most one coordinate, so a span end was never parsed and

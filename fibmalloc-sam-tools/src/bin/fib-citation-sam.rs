@@ -278,7 +278,7 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
 /// Print the plan, and write it only when `apply` says so.
 ///
 /// Grouped by site coordinate rather than printed one edit per line, because several numbers can share a line
-/// (`arena.rs:2648–:2650`) and a reviewer checking a repair wants to see the whole sentence move at once.
+/// (`arena.rs:2673–:2675`) and a reviewer checking a repair wants to see the whole sentence move at once.
 /// Skips are counted by reason, not listed: "43 moved, 28 left because the line is new" is the assertion a
 /// human can check. A repair that moved fewer numbers than the drift report found, with no reason attached,
 /// would be the vacuous-green failure this tool exists to prevent.
