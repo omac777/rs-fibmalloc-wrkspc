@@ -165,7 +165,7 @@ fn ident_char(c: char) -> bool {
 /// Parse one line as a function signature that opens a body.
 ///
 /// Returns `None` for prose and comments. That is what stops a doc comment quoting a signature, which
-/// `arena.rs:3898-3907` does for `temporal_key`, from being mistaken for the item itself.
+/// `arena.rs:4168-4177` does for `temporal_key`, from being mistaken for the item itself.
 pub fn parse_fn_sig(line: &str) -> Option<FnSig> {
     let (rest, ws) = run(space0, line).ok()?;
     let (rest, vis) = opt_lit("pub(crate)")(rest).ok()?;

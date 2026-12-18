@@ -105,7 +105,7 @@ pub struct Coord {
     pub role: Role,
     /// Byte span of the digits inside the citing line's text, when this coordinate came from parsing. A repair
     /// rewrites the number in place using this span rather than searching the line for it: a cluster such as
-    /// `arena.rs:3846-3852` contains both numbers, a commit hash can share digits with either, and a search
+    /// `arena.rs:4116-4122` contains both numbers, a commit hash can share digits with either, and a search
     /// that edits the wrong occurrence is the half-applied repair this module was written to prevent. `None`
     /// means the coordinate was constructed rather than parsed (a probe from `--show`, a test fixture) and so
     /// has no place in any file to write back to.
