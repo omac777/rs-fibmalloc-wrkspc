@@ -19,7 +19,30 @@ CLANGCXX = "clang++"
 # `rustflags` array here rather than merging with it, and a link-time change carried in RUSTFLAGS would
 # invalidate the fingerprint of every dependency unit.
 linker = "clang"
+#
+# Board ISA. rustc's riscv64gc default is `generic-rv64`, which advertises only
+# a c d f m relax zaamo zalrsc zca zicsr zifencei zmmul. The CP100 cores are RVA22U64 and
+# implement Zba/Zbb/Zbc/Zbs plus the CMO extensions and Zihintpause, so the default target forbids
+# the very instructions this allocator's bit scans want. Measured on fibmalloc-core release asm:
+# 8,515 instruction lines and 0 Zbb/Zba/Zbs mnemonics by default, vs 7,728 lines and 463 of them
+# with the list below (-9.2% instructions; mul-family fallbacks 45 -> 33, as ctz/cpop/clz replace
+# the multiply-shift sequences).
+#
+# Spelled as an explicit feature list rather than `-C target-cpu=native` even though native enables
+# the same set, because native also drags in zicntr/zihpm and emits a zicfiss warning, and because
+# the list states the ISA assumption instead of inheriting whatever host it was built on. RV64GCBH is
+# the raw-extension shorthand, not the profile: H is privileged and unusable from user space, while
+# the Zicbo*/Zihintpause members of RVA22U64 are user-space and are listed here. Not added: ztso
+# (absent from /proc/cpuinfo, so no RVTSO relaxation is permitted) and zacas (so AtomicU128 stays
+# unavailable). Deliberately excluded: zkn/zknc/zkr, real on this silicon but irrelevant to fibmalloc.
+#
+# NOTE: this file and rs-fibmalloc/.cargo/config.toml are tracked copies and cargo reads only the one
+# at the invocation directory or an ancestor, so both must carry identical rustflags. The prose above
+# them need not match verbatim; only the flag arrays are load-bearing.
+# Measured evidence for the ISA list, including which extensions were executed on the board and which
+# could not be probed at all, is in rs-fibmalloc/docs-sam/riscv-isa-capability-sam.md.
 rustflags = [
     "-C", "link-arg=-B/home/fedora/.cargo/bin",
     "-C", "link-arg=-fuse-ld=wild",
+    "-C", "target-feature=+zba,+zbb,+zbc,+zbs,+zicbom,+zicboz,+zicbop,+zihintpause",
 ]
