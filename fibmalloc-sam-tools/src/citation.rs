@@ -1721,8 +1721,8 @@ pub fn drift_target<'a>(cite: &Citation, root: &Path, cands: &'a [PathBuf]) -> D
 /// Check one citation against every file its name could denote.
 ///
 /// The whole function is written as "report only what is true of all candidates", because an ambiguous basename
-/// is normal here: `README.md:229` might mean upstream's or ours, and a finding that is only true of one of them
-/// is not a defect, it is the tool having guessed. A fabricated coordinate fails against every candidate, so
+/// is normal here: a bare `README.md` might mean upstream's or ours, and a finding that is only true of one of
+/// them is not a defect, it is the tool having guessed. A fabricated coordinate fails against every candidate, so
 /// this rule keeps the signal and drops the noise.
 fn check(
     repo: &Repo,
