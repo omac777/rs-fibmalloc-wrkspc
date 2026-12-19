@@ -1564,7 +1564,7 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
 // Process level: what `run-gates-sam.sh` actually consumes from `fib-bare-sam`.
 //
 // Everything above drives the library. That is not the interface the runner uses: it execs the program, merges
-// the two streams into a log (`run-gates-sam.sh:495`), reads `tail -1` for `N citation(s)` and
+// the two streams into a log (`run-gates-sam.sh:547`), reads `tail -1` for `N citation(s)` and
 // `N file(s) scanned` by exact pattern, greps for a line beginning `RANGE_FAIL`, and branches on the exit code
 // (0 ok, 2 loud skip, otherwise violation). A library test cannot observe an exit code, a stream assignment, or
 // the summary's *wording*, all of which are the contract. So those are asserted here by spawning the binary.
@@ -1718,38 +1718,55 @@ fn parse_log(text: &str) -> Oracle {
     }
 }
 
-/// The retired checker's own path inside the swept tree. The shell logged it as one of the 44 files it scanned
-/// (`scripts/check-bare-citations-sam.sh`, 10 citations, range_fail 0), so deleting it drops the port's sweep to
-/// 43 files and removes those 10 from any citation total. The oracle itself stays frozen: it is the shell's
-/// recorded answer, the whole point of the durable proof. The assertions below therefore subtract the file's
-/// contribution *only once it is absent*, so one helper is exact against the live shell during the parity window
-/// and still true after `git rm`, rather than encoding 44 and 6257 as if the tree were immutable.
-const RETIRED_SCRIPT: &str = "scripts/check-bare-citations-sam.sh";
+/// A checker the shell swept that has since been retired from the tree. The shell logged each of these as one of
+/// the 44 files it scanned (`scripts/check-bare-citations-sam.sh`: 10 citations, range_fail 0;
+/// `scripts/check-topology-footprint-sam.sh`: 0 citations, range_fail 0), so deleting one drops the port's sweep by
+/// a file and removes its citations from any total. The oracle itself stays frozen: it is the shell's recorded
+/// answer, the whole point of the durable proof. The assertions below therefore subtract each retired file's
+/// contribution *only once it is absent*, so one helper is exact against the live shell during a parity window and
+/// still true after `git rm`, rather than encoding 44 and 6257 as if the tree were immutable.
+///
+/// This is a list, not a constant, because retirement is a sequence: the bare checker went first, the footprint
+/// checker next, and a single-name expectation silently breaks on the second deletion.
+const RETIRED_SCRIPTS: &[&str] = &[
+    "scripts/check-bare-citations-sam.sh",
+    "scripts/check-topology-footprint-sam.sh",
+];
 
 /// Presence-aware parity expectation derived from the frozen oracle:
-/// `(files_to_expect, citation_floor, oracle rows the port must still match)`. When the script is present nothing
-/// is dropped, so this asserts byte-for-byte the shell's own sweep; when it is gone its one file and its own 10
-/// citations are removed from the comparison, and every other file is still checked against the shell's number.
+/// `(files_to_expect, citation_floor, oracle rows the port must still match)`. A file still in the tree is kept in
+/// the comparison untouched; a retired one is dropped from the count, the citation floor, and the per-file rows.
+/// So while every script is present this asserts byte-for-byte the shell's own sweep, and each deletion removes
+/// exactly that file's contribution and nothing else.
 fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, usize, usize)>) {
-    if r.root().join(RETIRED_SCRIPT).exists() {
+    let is_retired = |name: &str| RETIRED_SCRIPTS.contains(&name) && !r.root().join(name).exists();
+    if !oracle.files.iter().any(|(n, _, _)| is_retired(n)) {
         return (oracle.agg.0, oracle.agg.1, oracle.files.clone());
     }
     let mut rows = Vec::with_capacity(oracle.files.len());
     let mut dropped_cites = 0usize;
-    let mut dropped = false;
+    let mut dropped = 0usize;
     for (name, c, f) in &oracle.files {
-        if name == RETIRED_SCRIPT {
+        if is_retired(name) {
             dropped_cites += c;
-            dropped = true;
+            dropped += 1;
             continue;
         }
         rows.push((name.clone(), *c, *f));
     }
     assert!(
-        dropped,
-        "the oracle must still name the retired script it swept; a capture that never had it proves nothing"
+        dropped > 0,
+        "the oracle must still name every retired script it swept; a capture that never had them proves nothing"
     );
-    (oracle.agg.0 - 1, oracle.agg.1 - dropped_cites, rows)
+    assert_eq!(
+        dropped,
+        RETIRED_SCRIPTS
+            .iter()
+            .filter(|s| !r.root().join(s).exists())
+            .count(),
+        "every script absent from the tree must appear in the shell's capture, or the capture predates the port and cannot be the parity oracle"
+    );
+    (oracle.agg.0 - dropped, oracle.agg.1 - dropped_cites, rows)
 }
 
 /// The decisive parity gate: the binary's default sweep satisfies the runner contract and matches the shell

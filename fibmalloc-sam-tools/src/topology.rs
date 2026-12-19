@@ -664,3 +664,39 @@ pub fn scan_default_rlib(explicit: Option<&Path>, expects: &[Expect]) -> Result<
     let p = default_rlib(explicit)?;
     scan_path(&p, expects)
 }
+
+/// The four pinned topology tables, each with its independent literal size and stated basis.
+///
+/// The sizes are hand-derived from the structure field layout (the arithmetic is spelled out in the gate test and
+/// in `topology.rs`'s own documentation), NOT read back from `size_of`. That makes them the second, independent
+/// expectation the module asks for: a structure that changes size fails a check rather than silently moving the
+/// goalposts, and for `LAYOUTS` a silent change would corrupt the deferred ELF inspector's fixed stride.
+///
+/// The command-line tool and the gate test both call this one list, so the two cannot disagree about which tables
+/// are pinned or how many bytes each must hold. That shared definition is why the list lives in the module rather
+/// than in either caller: the retired shell kept its own `WANT` map, and a table added on one side and missed on
+/// the other is exactly the divergence the port exists to end.
+pub fn default_expects() -> Vec<Expect> {
+    vec![
+        Expect {
+            name: "TOPOLOGY",
+            size: 10_300,
+            basis: "sizeof(FibShape), matching sizeof(__fib_shape)",
+        },
+        Expect {
+            name: "LAYOUTS",
+            size: 280,
+            basis: "4 * sizeof(FibLayout), the inspector's fixed stride",
+        },
+        Expect {
+            name: "RANKS",
+            size: 512,
+            basis: "FIB_UNITS + 1",
+        },
+        Expect {
+            name: "YIELDS",
+            size: 338,
+            basis: "13 * 13 * 2",
+        },
+    ]
+}

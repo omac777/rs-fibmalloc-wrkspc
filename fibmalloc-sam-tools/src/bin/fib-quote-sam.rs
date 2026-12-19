@@ -60,7 +60,7 @@ Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mism
 /// The shell's preamble (`check-citations-sam.sh`), written to stderr.
 ///
 /// It belongs on stderr because that is where the shell puts it, and the shell puts it there because a run is
-/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:412` does exactly that. Moving a line between
+/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:464` does exactly that. Moving a line between
 /// streams therefore changes the merged log while leaving stdout identical, which is a real divergence for any
 /// consumer that greps the log to learn which tree was audited. The value is canonicalised because the shell's
 /// own search does `readlink -f`, so it prints the resolved directory rather than whatever relative spelling the
@@ -84,7 +84,7 @@ fn announce_upstream(repo: &Repo) -> Result<(), String> {
 const SELFTEST_FIXTURE: &str = "scripts/quote-selftest-sam.md";
 
 /// The success line, copied from `check-citations-sam.sh`. It is the whole of the selftest's stdout, and
-/// `run-gates-sam.sh:379` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
+/// `run-gates-sam.sh:431` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
 const SELFTEST_OK: &str = "selftest: ok, QUOTE_MISMATCH reports fabrications (bare and inside expressions), \
                            tolerates correct, nearby, and real macros";
 

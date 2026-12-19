@@ -606,3 +606,237 @@ fn topology_fixture_matches_real_archive_framing_sam() {
         );
     }
 }
+
+// --------------------------------------------- the shell's single-object scan vs the whole-archive scan
+
+/// Build a minimal, but byte-correct, ELF64 object carrying exactly the named sections at the given sizes. The
+/// header, the shstrtab, and the section header table are laid out where `parse_elf_sections` reads them: e_shoff
+/// at 0x28, e_shentsize at 0x3a, e_shnum at 0x3c, e_shstrndx at 0x3e, and per entry sh_name at 0, sh_type at 4,
+/// sh_offset at 0x18, sh_size at 0x20. The section *payloads* are not needed for a footprint verdict, only the
+/// declared sizes, so the objects stay tiny and the test is deterministic rather than build dependent.
+fn elf64_with_sections(sections: &[(&str, u64)]) -> Vec<u8> {
+    // Null section first (index 0, empty name), then the caller's sections, then `.shstrtab` itself.
+    let names: Vec<&str> = std::iter::once("")
+        .chain(sections.iter().map(|(n, _)| *n))
+        .chain(std::iter::once(".shstrtab"))
+        .collect();
+    let mut shstr = vec![0u8]; // offset 0 is the null section's empty name
+    let mut name_off = vec![0usize; names.len()];
+    for (i, n) in names.iter().enumerate().skip(1) {
+        name_off[i] = shstr.len();
+        shstr.extend_from_slice(n.as_bytes());
+        shstr.push(0);
+    }
+
+    let ehdr = 64usize;
+    let shstr_off = ehdr;
+    let table_off = ehdr + shstr.len();
+    let sh_num = names.len();
+
+    let mut out = vec![0u8; table_off + 64 * sh_num];
+    out[0..4].copy_from_slice(b"\x7fELF");
+    out[4] = 2; // ELFCLASS64
+    out[5] = 1; // little endian
+    out[ehdr..ehdr + shstr.len()].copy_from_slice(&shstr);
+    out[0x28..0x30].copy_from_slice(&(table_off as u64).to_le_bytes()); // e_shoff
+    out[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes()); // e_shentsize
+    out[0x3c..0x3e].copy_from_slice(&(sh_num as u16).to_le_bytes()); // e_shnum
+    out[0x3e..0x40].copy_from_slice(&((sh_num - 1) as u16).to_le_bytes()); // e_shstrndx
+
+    for (i, name) in names.iter().enumerate() {
+        let h = table_off + 64 * i;
+        let (kind, size) = if i == 0 {
+            (0u32, 0u64) // SHT_NULL
+        } else if *name == ".shstrtab" {
+            (3u32, shstr.len() as u64) // SHT_STRTAB, at the real offset/size
+        } else {
+            let declared = sections
+                .iter()
+                .find(|(n, _)| *n == *name)
+                .map(|(_, s)| *s)
+                .unwrap_or(0);
+            (1u32, declared) // SHT_PROGBITS
+        };
+        out[h..h + 4].copy_from_slice(&(name_off[i] as u32).to_le_bytes()); // sh_name
+        out[h + 4..h + 8].copy_from_slice(&kind.to_le_bytes()); // sh_type
+        let off = if name == &".shstrtab" { shstr_off } else { 0 };
+        out[h + 0x18..h + 0x20].copy_from_slice(&(off as u64).to_le_bytes()); // sh_offset
+        out[h + 0x20..h + 0x28].copy_from_slice(&size.to_le_bytes()); // sh_size
+    }
+    out
+}
+
+/// The defect the retired shell script had, reproduced as ground truth rather than asserted about the shell. In
+/// this build every topology table is emitted into the *second* codegen unit, so an archive shaped like the real
+/// one carries them only in `-cgu.1.rcgu.o`. The shell extracted the rlib and then read the section headers of
+/// exactly one object, the first `*-cgu.0.rcgu.o` it found, so it saw none of the four tables and reported a
+/// footprint failure that was false: the tables were present, just not where it looked.
+///
+/// Proving this synthetically (not against the live shell, which is gone once retired) is what keeps the parity
+/// durable: it pins the algorithmic difference between scanning one member and scanning the whole archive, which
+/// is the only reason the port changes the verdict from FAIL to ok on an unchanged build.
+#[test]
+fn topology_single_object_scan_misses_tables_the_whole_archive_finds_sam() {
+    let expects = expects();
+    // cgu.0 holds ordinary rodata that is NOT a topology table; cgu.1 holds all four pinned tables, named the way
+    // a mangled Rust static is (`.rodata.<len><IDENT>`) so holds_table accepts them.
+    let cgu0 = elf64_with_sections(&[(".text", 4096), (".rodata.somethingelse", 12)]);
+    let mut cgu1_secs: Vec<(String, u64)> = Vec::new();
+    cgu1_secs.push((".text".to_string(), 1));
+    for e in &expects {
+        cgu1_secs.push((format!(".rodata.8{}", e.name), e.size));
+    }
+    let cgu1_refs: Vec<(&str, u64)> = cgu1_secs.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+    let cgu1 = elf64_with_sections(&cgu1_refs);
+
+    // The whole-archive image the engine would be handed: both objects.
+    let whole = fixture_archive(&[
+        ("lib.rmeta", b"meta"),
+        ("x-cgu.0.rcgu.o", &cgu0),
+        ("x-cgu.1.rcgu.o", &cgu1),
+    ]);
+    let r = topology::scan_archive(&whole, &expects).expect("whole archive must scan");
+    assert!(
+        r.is_clean(&expects),
+        "scanning every object must find all four tables exactly once at the right size:\n{}",
+        r.describe(&expects)
+    );
+    assert_eq!(r.objects, 2, "both codegen objects must be read");
+    // And every table's single copy is attributed to the cgu.1 object, i.e. not where the shell looked.
+    for e in &expects {
+        let t = r.table(e.name).unwrap();
+        assert_eq!(t.copies[0].object, "x-cgu.1.rcgu.o", "{} in cgu.1", e.name);
+    }
+
+    // Reproduce the shell's error: scan ONLY the cgu.0 object, as if the archive were just that member. Every
+    // table is then missing, which is the false failure the whole-archive port corrects. is_vacuous distinguishes
+    // "looked and found nothing in a one-object archive" from a real clean pass.
+    let shell_like = fixture_archive(&[("x-cgu.0.rcgu.o", &cgu0)]);
+    let bad =
+        topology::scan_archive(&shell_like, &expects).expect("single-object archive must scan");
+    let mut miss = bad.missing();
+    miss.sort_unstable();
+    let mut want: Vec<&str> = expects.iter().map(|e| e.name).collect();
+    want.sort_unstable();
+    assert_eq!(
+        miss,
+        want,
+        "a cgu.0-only scan must report all four as missing, which is the shell's false zero:\n{}",
+        bad.describe(&expects)
+    );
+    assert!(
+        bad.is_vacuous(),
+        "finding no table in a one-object archive is the vacuous case the port must not call clean"
+    );
+    // The whole-archive scan is NOT vacuous, so the same engine turns the shell's FAIL into ok without the
+    // artifact changing: this single assertion pair is the retirement's justification.
+    assert!(!r.is_vacuous());
+}
+
+/// Duplication is the defect the `static` (rather than `const`) choice exists to prevent, and it can only be seen
+/// by scanning every object: the same table at the expected size in two codegen units is exactly what the
+/// whole-archive scan reports as DUPLICATED, and what a one-object scan would have hidden entirely.
+#[test]
+fn topology_whole_archive_catches_cross_object_duplication_sam() {
+    let expects = expects();
+    let one_table: Vec<(String, u64)> = expects
+        .iter()
+        .map(|e| (format!(".rodata.8{}", e.name), e.size))
+        .collect();
+    let dup_refs: Vec<(&str, u64)> = one_table.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+    let obj = elf64_with_sections(&dup_refs);
+    let dup = fixture_archive(&[("a-cgu.0.rcgu.o", &obj), ("b-cgu.1.rcgu.o", &obj)]);
+    let r = topology::scan_archive(&dup, &expects).expect("dup archive must scan");
+    let mut d = r.duplicated();
+    d.sort_unstable();
+    assert_eq!(
+        d.len(),
+        expects.len(),
+        "every table emitted into two objects must be reported duplicated:\n{}",
+        r.describe(&expects)
+    );
+    assert!(
+        !r.is_clean(&expects),
+        "cross-object duplication must not read as a clean footprint:\n{}",
+        r.describe(&expects)
+    );
+}
+
+// ------------------------------------------------------------- process level: what the runner consumes
+
+/// The interface `run-gates-sam.sh` actually uses is a process, not a function: it execs the binary, merges both
+/// streams into a log, and branches on the exit code alone (0 ok, nonzero violation). A library test cannot
+/// observe an exit code or the process's stdout wording, so this execs `fib-topology-sam` against the real
+/// artefact and asserts the verdict end to end.
+#[test]
+fn topology_cli_process_gate_sam() {
+    let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fib-topology-sam"));
+    let rlib = rlib();
+    // Pass the artefact explicitly so the process gate tests exactly the rlib this test suite resolved, rather
+    // than re-running discovery which could pick a different profile. FIBMALLOC_REPO is still set because the
+    // library reads it before falling back to CARGO_MANIFEST_DIR's sibling.
+    let out = std::process::Command::new(&bin)
+        .env(
+            "FIBMALLOC_REPO",
+            topology::workspace_root().expect("a workspace root"),
+        )
+        .arg(&rlib)
+        .output()
+        .expect("spawn fib-topology-sam");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the real release rlib is a clean footprint, so the process must exit 0.\nstdout:{stdout}\nstderr:{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The retired script's column header survives, and each table reads as emitted once at its size.
+    assert!(
+        stdout.contains("TABLE"),
+        "keep the retired script's header:\n{stdout}"
+    );
+    for e in expects() {
+        assert!(
+            stdout.contains(&format!("{:<10}", e.name)) && stdout.contains("ok"),
+            "{} must appear with an ok verdict:\n{stdout}",
+            e.name
+        );
+        assert!(
+            stdout.contains(&format!("expect {}", e.size)),
+            "{}'s row must state its expected size {}:\n{stdout}",
+            e.name,
+            e.size
+        );
+    }
+    assert!(
+        stdout.contains("4/4 tables emitted once at expected size"),
+        "the summary must read as a clean 4/4:\n{stdout}"
+    );
+}
+
+/// A named artefact that does not exist must be a loud could-not-run (exit 2), never a silent success. This is
+/// the same class the gate test already checks at the library level, asserted through the process so the CLI's
+/// own exit-code mapping is covered.
+#[test]
+fn topology_cli_process_missing_rlib_is_exit_two_sam() {
+    let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fib-topology-sam"));
+    let out = std::process::Command::new(&bin)
+        .arg("/nonexistent/fib-nope-sam.rlib")
+        .output()
+        .expect("spawn fib-topology-sam");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "an explicitly named missing rlib must exit 2 (could not run), not 0 or 1: stderr {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        combined.contains("no fallback was tried"),
+        "a named artefact must say it refused to substitute another build:\n{combined}"
+    );
+}

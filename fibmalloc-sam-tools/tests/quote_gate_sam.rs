@@ -989,7 +989,7 @@ fn sort_unique_matches_live_sort_over_the_corpus_sam() {
 
 #[test]
 fn summary_numbers_round_trip_names_to_values_sam() {
-    // The runner extracts two of these six numbers by name (`run-gates-sam.sh:415-418`). A formatter that
+    // The runner extracts two of these six numbers by name (`run-gates-sam.sh:467-470`). A formatter that
     // emitted the right numbers under the wrong names would keep every count-based gate green while telling the
     // reader the opposite of the truth, so the parse is checked against a line whose values are all distinct.
     let rep = Report {
@@ -1534,7 +1534,7 @@ fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
     );
     assert!(nums[0] >= FULL_MIN_CITATIONS, "citation floor: {summary}");
 
-    // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:415-418`), because a wording
+    // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:467-470`), because a wording
     // change that keeps the fields but breaks the grep is exactly what a library-level test cannot see.
     let re_cites = regex::Regex::new("[0-9]+ citations").expect("valid");
     let re_nums = regex::Regex::new("[0-9]+").expect("valid");
@@ -1584,7 +1584,7 @@ fn cli_out_of_range_exits_1_with_the_shell_failure_line_sam() {
     // a silent pass. A document citing past the end of a real file, with no backticked span anywhere, gives
     // `out_of_range=1` alongside `quote_spans=0`: vacuous by the screen's own rule, and a violation besides. The
     // shell reports the violation, then `exit $((oor > 0))`, and so must the
-    // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:441` reports as "SKIPPED,
+    // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:493` reports as "SKIPPED,
     // NO citation was checked" and clears to success: a real defect, reported as a no-op.
     //
     // The fixture is the same one the shell was measured against by hand: shell rc 1, stdout two lines, stderr

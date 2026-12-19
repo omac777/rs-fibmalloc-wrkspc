@@ -1272,7 +1272,7 @@ pub fn is_vacuous(rep: &Report) -> Option<String> {
 /// (`:277`), so the order decides a verdict whenever a name resolves to more than one file, and it also decides
 /// the order verdict lines print in. Replacing it with byte order was measured to move verdict lines and to
 /// reorder a substantial fraction of the lines that cite more than one file on this tree, which breaks the
-/// byte-exact comparison against the log `scripts/run-gates-sam.sh:412` captures.
+/// byte-exact comparison against the log `scripts/run-gates-sam.sh:464` captures.
 ///
 /// So the order is taken from the same environment `sort` reads. glibc uses two regimes here, both measured on
 /// this machine:
