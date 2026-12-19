@@ -113,7 +113,7 @@ All of it reproduces on the CLI, measured this session:
 - stdout and stderr are byte-identical when kept in separate streams, which is the property the merged
   `2>&1` capture in the runner depends on.
 - So a wired selftest can be `fib-quote-sam --full scripts/quote-selftest-sam.md` with the same greps, or better,
-  the assertions already in `fixture_parity_sam` (`quote_gate_sam.rs:1030`) plus a `--selftest` flag on the CLI.
+  the assertions already in `fixture_parity_sam` (`quote_gate_sam.rs:1035`) plus a `--selftest` flag on the CLI.
 
 ## Why the earlier on-disk result had to be ignored, kept for the lesson
 
@@ -128,9 +128,14 @@ poisoned by its own previous run; the new CLI tests all go through `scratch(tag)
 
 The shell returns 2 only for: upstream tree absent (`:105`), empty doc list (`:216-219`), missing selftest fixture
 (`:115`), `mktemp` failure (`:222`). Otherwise `exit $((oor > 0))` (`:422`), with `FATAL_QUOTES=1` turning mismatches
-into exit 1 (`:418-421`).
+into exit 1 (`:418-421`). Coordinates below are as of pushed HEAD `b845412`. Note that the drift gate cannot keep
+this file honest. Its scan set is `SCAN_DIRS` (`docs-sam`, `fibmalloc-core/src`, `probes-sam`, `scripts`) plus
+`ROOT_SCAN_FILES` (`README.md`) under the `FIBMALLOC_REPO` root, plus the sibling tools crate's `src` directory, so
+the handoff is not scanned at all, and `fibmalloc-sam-tools/tests` is not either. A coordinate written here points
+at code that grows, and it goes stale silently; two of them had by the time this note was added. Re-derive rather
+than trust: `grep -n "fn selftest" fib-quote-sam.rs`.
 
-The port adds `quote::is_vacuous` (`fib-quote-sam.rs:124-127`, rule at `quote.rs` `pub fn is_vacuous`): exit 2 when
+The port adds `quote::is_vacuous` (`fib-quote-sam.rs:267`, rule at `quote.rs:1259`): exit 2 when
 `citations == 0` or `spans == 0`, even on a non-empty doc list. That is stricter than the shell and was added because
 this check has gone green while matching nothing three times (`check-citations-sam.sh:208-219` records it). The
 consequence to handle before wiring: screening a document that legitimately contains no citation makes the CLI exit 2
