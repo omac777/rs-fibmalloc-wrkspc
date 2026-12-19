@@ -146,10 +146,14 @@ already pushed/public - do not rewrite pushed history to fix that.
 
 ## Remotes
 
-- Library: `https://github.com/omac777/rs-fibmalloc` (public, existed). HEAD `798419b`, 31 commits ahead of
-  `origin/master` as of this handoff; pushed with this change.
-- Outer workspace: `https://github.com/omac777/rs-fibmalloc-wrkspc` (public). Was remote-less; created and pushed
-  with this change. The submodule URL in `.gitmodules` still points at the library repo, which is correct.
+- Library: `https://github.com/omac777/rs-fibmalloc` (public, existed). Both repos are pushed and no longer
+  ahead of their remotes as of the G12 work (HEAD `0a8ec30`; was `798419b` at the earlier handoff, which is
+  when "31 commits ahead" was measured).
+- Outer workspace: `https://github.com/omac777/rs-fibmalloc-wrkspc` (public). Was remote-less; created and
+  pushed. It records gitlink `0a8ec30`, which is reachable on the library remote. The submodule URL in
+  `.gitmodules` still points at the library repo, which is correct. Push the library first on any future
+  change: the workspace records a gitlink, so a clone needs the submodule commit reachable on its remote
+  before the workspace commit that names it means anything.
 
 ## Committed state (final)
 
