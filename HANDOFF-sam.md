@@ -26,6 +26,29 @@ library is listed as a member even though it is also the root package of its own
 
 ## Verified state at handoff
 
+- Runner `scripts/run-gates-sam.sh` (release) is the entry point, not the retired shell. Its gate stages:
+  `gate_tests` 245 pass / 0 fail (the full 246 minus `gate_drift_against_head_sam`, excluded by design);
+  `gate_clippy` cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal. Whole run ends
+  `GATES: FAILED` on `doc=1` and `features=1` only - both pre-existing and outside the G12 lane.
+- Tools crate, unskipped: 246 pass / 0 fail / 1 ignored across seven binaries - bare 38, citation 27 (+1
+  ignored), disasm 13, mutate 82, quote 47, runner 23, topology 16. Combined with the library release run
+  (376 + 11 + 11) that is 644 pass / 0 fail / 1 ignored.
+- `gate_fmt` drift is pre-existing, 14 hunks, 13 in `src/runner.rs` and 1 in `src/repo.rs`. `tests/runner_gate_sam.rs`
+  is rustfmt-clean. It stays a separate commit by design; `fmt` has always been reported-not-fatal.
+- Citation audit after the G12 commits: 72 files, 2854 coords, `hard=0`, drift 957 compared / 0 changed.
+
+## G12 (closed this session)
+
+No gate used to run the Rust suites, so the topology/footprint retirement was enforced only by someone
+remembering to `cargo test` in the tools crate. `run-gates-sam.sh` now runs `gate_tests`, `gate_clippy`, and
+`gate_fmt` itself; `Verdicts` mirrors them with `gate_clippy`, `gate_clippy_ran`, `gate_fmt`, and `all_passed()`
+requires `gate_clippy_ran == 1` so a stage that did not execute cannot report a pass. New summary fields are
+appended after the existing ones, which keeps positional parsers at stable offsets. Full write-up:
+`rs-fibmalloc/docs-sam/fibmalloc-harness-port-sam.md` (G12 marked done; section 4.6 for the guard bug found
+while doing it).
+
+## Verified state before G12 (retained for the record)
+
 - Gates (release, after `mitts build --release`): citation 19 pass / 0 fail / 1 ignored; bare 33; disasm 13;
   topology 12; mutate 82. All green.
 - `mitts tree -p fibmalloc-core`: `libc v0.2.191` and nothing else. Invariant holds.
@@ -78,27 +101,32 @@ Use `mitts`, not raw `cargo`. `-p` from the workspace root reaches both members.
    clippy-driver on anything. Judge a lint by the summary's *linted vs cached* count, not by exit status or the
    absence of a `warning:` line. `--no-cache` forces all units. `touch` does NOT invalidate: cache keys are content
    hashes, so a touch with unchanged bytes is a 100% cache hit. This bit me once in this very phase.
-2. **Profiles read from the workspace root only.** The outer `Cargo.toml` repeats `[profile.release]
+   The same reasoning is why `gate_clippy` uses a throwaway target dir: a warm dir prints no `Checking` lines and
+   would lint nothing while looking clean. The stage treats zero units as a violation.
+2. **`grep -c` prints its own `0` and still exits non-zero on no match.** `n=$(grep -c pat f || echo 0)` therefore
+   yields `"0\n0"`, which breaks `[ "$n" -eq 0 ]` in exactly the zero-match case the guard was written for. Use
+   `|| true` then `${n:-0}`. This was live in two vacuity guards; see harness doc 4.6.
+3. **Profiles read from the workspace root only.** The outer `Cargo.toml` repeats `[profile.release]
    debug = "line-tables-only"` and `[workspace.package]` on purpose. Drop them and the disasm and mutate gates
    quietly lose the ability to map an address to a source line - they degrade rather than fail. Same for the copied
    `.cargo/config.toml`.
-3. **Repo resolution is strict.** `repo::root()` requires a dir containing BOTH `fibmalloc-core/src` AND `docs-sam`.
+4. **Repo resolution is strict.** `repo::root()` requires a dir containing BOTH `fibmalloc-core/src` AND `docs-sam`.
    That excludes the outer workspace root. Order: `FIBMALLOC_REPO` env, then `CARGO_MANIFEST_DIR/../rs-fibmalloc`,
    then walk up from cwd.
-4. **Target dir is found from the running exe**, not the repo root: `CARGO_TARGET_DIR`, else `current_exe()` walking
+5. **Target dir is found from the running exe**, not the repo root: `CARGO_TARGET_DIR`, else `current_exe()` walking
    up out of `release/deps`, else repo-root `target`. Needed because after the split cargo writes to the outer
    `target/`, not `rs-fibmalloc/target/`.
-5. **Gate tests are NOT scanned for citations; engine sources ARE.** `tests/*_gate_sam.rs` intentionally contain
+6. **Gate tests are NOT scanned for citations; engine sources ARE.** `tests/*_gate_sam.rs` intentionally contain
    false coordinates (they prove the gate catches a broken citation), so they stay outside the corpus. `src/*.rs`
    engines are inside it. Do not weaken that split.
-6. **Library `README.md` is cited by line number; keep those edits line-count neutral.** It is 515 lines, so it
+7. **Library `README.md` is cited by line number; keep those edits line-count neutral.** It is 515 lines, so it
    no longer stays below the upstream coordinates (`docs-sam/fibmalloc-arena-config-sam.md` cites `README.md:214`,
    `:219`, `:223`, `:229`, `:231` meaning *upstream's* README, which is 404 lines). Length no longer disambiguates
    those; each is pinned by an `(upstream)` marker plus an anchor taken from the upstream text itself. Never
    insert mid-file: that shifts line numbers and re-attributes a citation so the audit passes while checking
    the wrong thing. The markers do mean a coordinate resolves to `DriftTarget::OutsideRepo` rather than to our
    file, so a neutral edit is a precaution, not the mechanism - do not test that inference by skipping it.
-7. **Gate test headers carry stale prose.** `disasm_gate_sam.rs` and `topology_gate_sam.rs` still say the engine is
+8. **Gate test headers carry stale prose.** `disasm_gate_sam.rs` and `topology_gate_sam.rs` still say the engine is
    "pulled in by path rather than through the library." Post-split they `use fibmalloc_sam_tools::...`. Harmless
    (not scanned) but wrong; fix if you touch those files.
 
