@@ -33,21 +33,26 @@ const FIXTURE_MISMATCHES: usize = 3;
 const FIXTURE_CITATIONS: usize = 8;
 
 /// The shell's measured verdict over the whole tree, as of the capture in
-/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=445 quote_mismatch=104`.
+/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=446 quote_mismatch=104`.
 ///
-/// Only the two quote-screen counters are kept as absolutes. They are properties of the code being quoted,
-/// not of how much prose cites it, and they are the numbers that would move if the screen's reach changed.
-/// `citations`, `unvendored`, and `absent` are deliberately *not* pinned: they are citation *inventory*, and
-/// writing one more sentence that cites a file moves them. Measured: adding a section to the port document
-/// took the run from `3357 citations / absent=122` to `3372 / 129` while `quote_spans` and `quote_mismatch`
-/// stayed exactly where they were.
-const FULL_SPANS: usize = 445;
+/// Only `quote_mismatch` is kept as an absolute. It counts the screen's verdicts, which are a property of the
+/// code being quoted, so it is the number that would move if the screen's reach or accuracy changed. The earlier
+/// claim that `quote_spans` belonged in that group was wrong, and the correction was produced by this session
+/// rather than by argument: writing a paragraph of prose into the port document that contained one extra
+/// backticked symbol moved the run from `3379 citations / quote_spans=445` to `3382 / 446` with `quote_mismatch`
+/// unchanged. A span is any backticked run that looks like a symbol, and prose is full of them, so the span
+/// count tracks how much text is written, not how much code is screened. Pinning it makes an ordinary
+/// documentation edit fail the suite with no defect anywhere, which is the failure mode the earlier section
+/// cited as the reason to avoid absolute totals.
 const FULL_MISMATCHES: usize = 104;
 
-/// Floors rather than equalities, so that growth is allowed and a screen going blind is not. `citations`
-/// cannot fall below the span count, because every span was found inside a citation.
+/// The span count as of the same capture. Asserted as a floor with a stated tolerance rather than an equality:
+/// it catches a screen that stops extracting spans (a reach change, the real risk) while allowing prose to grow.
+const FULL_MIN_SPANS: usize = 445;
+
+/// Floors rather than equalities, so that growth is allowed and a screen going blind is not. `citations` cannot
+/// fall below the span count, because every span was found inside a citation.
 const FULL_MIN_CITATIONS: usize = 3300;
-const FULL_MIN_SPANS: usize = 400;
 
 /// The three fixture verdicts, verbatim from the shell. Pinned as text because the message shape is what a
 /// reader greps for, and because it is the only place the two render branches (spanned and unspanned) are both
@@ -974,7 +979,7 @@ fn sort_unique_matches_live_sort_over_the_corpus_sam() {
 
 #[test]
 fn summary_numbers_round_trip_names_to_values_sam() {
-    // The runner extracts two of these six numbers by name (`run-gates-sam.sh:292-295`). A formatter that
+    // The runner extracts two of these six numbers by name (`run-gates-sam.sh:415-418`). A formatter that
     // emitted the right numbers under the wrong names would keep every count-based gate green while telling the
     // reader the opposite of the truth, so the parse is checked against a line whose values are all distinct.
     let rep = Report {
@@ -1075,13 +1080,20 @@ fn full_tree_parity_sam() {
         "the quote screen examined nothing: {}",
         rep.summary()
     );
-    // The two durable counters.
-    assert_eq!(
-        rep.spans, FULL_SPANS,
-        "the screen's reach changed: it compares this many spans, and the mismatch count below is only \
-         meaningful against this denominator"
-    );
+    // The durable counter. `quote_mismatch` is the count of verdicts the screen renders, so it moves when the
+    // screen's behaviour moves and not when prose grows.
     assert_eq!(rep.mismatch, FULL_MISMATCHES);
+    // Reach: the screen must still be extracting at least as many spans as the capture measured. Not an
+    // equality, because a span is any backticked run that resembles a symbol, and prose adds them freely. The
+    // pairing invariant below (spans >= mismatch) is what stops a floor alone from passing a screen that had
+    // simply stopped comparing.
+    assert!(
+        rep.spans >= FULL_MIN_SPANS,
+        "the screen's reach fell to {} spans, below the {} the capture measured; either extraction regressed or \
+         a large removal of quoted symbols was intended",
+        rep.spans,
+        FULL_MIN_SPANS
+    );
     // Inventory counters: floors, not equalities. A drop below these means the screen stopped finding what \
     // the tree contains rather than that the tree got shorter.
     assert!(
@@ -1179,9 +1191,12 @@ fn full_tree_output_matches_captured_shell_log_sam() {
         summary_numbers(want.lines().next_back().expect("summary line")).expect(
             "captured summary is not shaped like the shell's: it is from a different checker, or corrupt",
         );
-    assert_eq!(
-        rep.spans, want_sum[4],
-        "the capture disagrees about how many spans the screen compares"
+    assert!(
+        rep.spans >= want_sum[4],
+        "the screen now compares fewer spans than the shell captured, which is a reach regression rather than \
+         prose growth: capture {}, now {}",
+        want_sum[4],
+        rep.spans
     );
     assert_eq!(
         rep.mismatch, want_sum[5],
@@ -1680,10 +1695,13 @@ fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
         "the tree gained an out-of-range citation, so exit 0 is no longer expected: {summary}"
     );
     assert_eq!(nums[5], FULL_MISMATCHES, "quote_mismatch moved: {summary}");
-    assert_eq!(nums[4], FULL_SPANS, "quote_spans moved: {summary}");
+    assert!(
+        nums[4] >= FULL_MIN_SPANS,
+        "quote_spans fell below the measured reach: {summary}"
+    );
     assert!(nums[0] >= FULL_MIN_CITATIONS, "citation floor: {summary}");
 
-    // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:291-294`), because a wording
+    // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:415-418`), because a wording
     // change that keeps the fields but breaks the grep is exactly what a library-level test cannot see.
     let re_cites = regex::Regex::new("[0-9]+ citations").expect("valid");
     let re_nums = regex::Regex::new("[0-9]+").expect("valid");
@@ -1733,7 +1751,7 @@ fn cli_out_of_range_exits_1_with_the_shell_failure_line_sam() {
     // a silent pass. A document citing past the end of a real file, with no backticked span anywhere, gives
     // `out_of_range=1` alongside `quote_spans=0`: vacuous by the screen's own rule, and a violation besides. The
     // shell reports the violation (`check-citations-sam.sh:413-416`, then `exit $((oor > 0))`), and so must the
-    // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:301` reports as "SKIPPED,
+    // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:441` reports as "SKIPPED,
     // NO citation was checked" and clears to success: a real defect, reported as a no-op.
     //
     // The fixture is the same one the shell was measured against by hand: shell rc 1, stdout two lines, stderr
@@ -2049,5 +2067,157 @@ fn cli_citation_free_doc_is_a_skip_where_the_shell_passes_sam() {
         "the span was compared and failed to match, which is informational: {:?}",
         cited.stdout
     );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cli_selftest_matches_the_shell_selftest_byte_for_byte_sam() {
+    // The runner now execs `--selftest` in place of `SELFTEST=1 check-citations-sam.sh` and prints `tail -1` of
+    // the merged log, so the flag has to produce the shell's bytes and exit code, not merely pass an assertion.
+    // Compared as a real `2>&1` capture rather than as two separate streams, because the property the runner
+    // depends on is the order the merged file has: stderr is unbuffered and the header is written first, while
+    // stdout is flushed at exit, so the ok line lands last. Concatenating the two captures in either order would
+    // prove equality of content while saying nothing about that order, and `tail -1` is order-sensitive.
+    let r = Repo::discover().expect("repository not found");
+    let script = r.root().join("scripts/check-citations-sam.sh");
+    if !script.is_file() {
+        eprintln!(
+            "shell oracle absent; the retirement target has been deleted, so there is nothing to compare"
+        );
+        return;
+    }
+    let dir = scratch("selftest-cmp");
+    let sh = dir.join("sh.log");
+    let cli = dir.join("cli.log");
+    // Run through bash with the runner's own redirection, so the file holds what `> log 2>&1` produces rather
+    // than a reconstruction of it.
+    let shell_rc = std::process::Command::new("bash")
+        .current_dir(r.root())
+        .env("SELFTEST", "1")
+        .arg("-c")
+        .arg(format!(
+            "bash '{}' > '{}' 2>&1",
+            script.display(),
+            sh.display()
+        ))
+        .status()
+        .expect("run shell selftest")
+        .code()
+        .unwrap_or(-1);
+    let cli_rc = std::process::Command::new("bash")
+        .current_dir(r.root())
+        .arg("-c")
+        .arg(format!(
+            "'{}' --selftest > '{}' 2>&1",
+            quote_bin().display(),
+            cli.display()
+        ))
+        .status()
+        .expect("run cli selftest")
+        .code()
+        .unwrap_or(-1);
+    let sh_bytes = fs::read(&sh).expect("read shell log");
+    let cli_bytes = fs::read(&cli).expect("read cli log");
+    assert_eq!(
+        cli_rc, shell_rc,
+        "same exit code, or the runner's branch changes meaning"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&cli_bytes),
+        String::from_utf8_lossy(&sh_bytes),
+        "the merged log is byte-identical, header line first"
+    );
+    let last = sh_bytes
+        .split(|b| *b == b'\n')
+        .rfind(|l| !l.is_empty())
+        .expect("non-empty log");
+    assert!(
+        last.starts_with(b"selftest: ok, QUOTE_MISMATCH reports fabrications"),
+        "the line `run-gates-sam.sh` prints as the stage's verdict is the last one: {:?}",
+        String::from_utf8_lossy(last)
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cli_selftest_fails_when_the_fixture_cannot_match_sam() {
+    // A selftest that cannot notice a broken screen is not a selftest, so this is the negative control. The
+    // fixture cites upstream headers by line number, so the planted defect is an upstream tree that still holds
+    // those file names and enough lines to keep every citation in range, but none of the identifiers the fixture
+    // quotes. Nothing goes out of range and nothing goes absent: the quote verdicts themselves move, which is
+    // precisely what the stage exists to catch, and the gate must report it as a failure rather than a pass or a
+    // skip.
+    let dir = scratch("selftest-bad");
+    write(&dir.join("fibmalloc-core/src/tiny.rs"), "line one\n");
+    // 400 filler lines put line 236, 172 and 41 in range with no identifier on them.
+    let filler = format!("{}int not_the_fixture_symbol();\n", "// pad\n".repeat(400));
+    write(&dir.join("upstream/arena.hpp"), &filler);
+    write(&dir.join("upstream/fib_region.hpp"), &filler);
+    write(&dir.join("upstream/config.hpp"), &filler);
+    write(
+        &dir.join("scripts/quote-selftest-sam.md"),
+        include_str!("../../rs-fibmalloc/scripts/quote-selftest-sam.md"),
+    );
+    let out = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(&dir)
+            .env("FIBMALLOC_REPO", &dir)
+            .env("UPSTREAM", dir.join("upstream"))
+            .arg("--selftest");
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    assert_eq!(
+        out.status,
+        1,
+        "moved verdicts must fail the stage, not skip it: {:?}",
+        (&out.stdout, &out.stderr)
+    );
+    assert!(
+        out.stderr
+            .contains("selftest: FAILED, expected quote_spans=6 quote_mismatch=3"),
+        "the failure names the moved expectation, after the upstream header that always leads stderr: {:?}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("  got: "),
+        "and prints what it measured, so the log is triageable: {:?}",
+        out.stderr
+    );
+    // Nothing reaches stdout, so the runner's `tail -1` of the merged log is the failure line rather than an ok
+    // line that happens to have been printed last.
+    assert_eq!(out.stdout, "", "a failed selftest prints no ok line");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cli_selftest_missing_fixture_is_a_skip_not_a_pass_sam() {
+    // `check-citations-sam.sh:115` exits 2 when the fixture file is gone. The stage cannot have run, so it must
+    // not look like a pass, and it must be distinguishable from a violation: rc 2 with the fixture path in the
+    // message is what the runner's upstream branch would need, and here it is what tells a reader to restore the
+    // file rather than to fix the screen.
+    let dir = scratch("selftest-nofix");
+    write(&dir.join("fibmalloc-core/src/tiny.rs"), "line one\n");
+    write(&dir.join("upstream/placeholder.hpp"), "nothing here\n");
+    write(&dir.join("docs-sam/t.md"), "see `tiny.rs:1`\n");
+    let out = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(&dir)
+            .env("FIBMALLOC_REPO", &dir)
+            .env("UPSTREAM", dir.join("upstream"))
+            .arg("--selftest");
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    assert_eq!(
+        out.status,
+        2,
+        "a missing fixture is a skip: {:?}",
+        (&out.stdout, &out.stderr)
+    );
+    assert!(
+        out.stderr.contains("selftest: missing fixture"),
+        "and says which file: {:?}",
+        out.stderr
+    );
+    assert_eq!(out.stdout, "");
     fs::remove_dir_all(&dir).expect("cleanup");
 }

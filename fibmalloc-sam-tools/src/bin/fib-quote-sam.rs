@@ -25,6 +25,15 @@
 //! consulted first, a run that actually found an out-of-range citation alongside no quote spans is reported to the
 //! caller as a harmless skip. Exit 1 also prints the shell's `check-citations: FAILED` line verbatim, on stderr,
 //! because the runner's log is captured with `2>&1` and a reader greps that text.
+//!
+//! # Selftest
+//!
+//! `--selftest` screens the checked-in fixture and asserts the exact verdicts it must produce, reproducing
+//! `check-citations-sam.sh`'s `SELFTEST=1` branch. It exists because a screen that silently stopped matching
+//! anything would report a clean tree, and the counters alone cannot tell that apart from a corpus that simply has
+//! no faults left. The expected numbers are properties of the fixture's text, worked out by reading it, so a drift
+//! means either the screen changed what it accepts or upstream moved under the fixture. `--selftest` ignores the
+//! other flags and any `DOC` argument, and exits before the normal corpus is considered.
 
 use fibmalloc_sam_tools::citation::Repo;
 use fibmalloc_sam_tools::quote;
@@ -41,16 +50,17 @@ fib-quote-sam - check that backticked quotations appear where their citations po
   --show            print the cited line for every citation, for triaging a report
   --fatal           exit 1 when any quote mismatch is found (default: report and exit 0)
   --full            emit every verdict line, not just the summary
+  --selftest        assert the fixture's expected verdicts; takes no other arguments
   -h, --help        this text
 
 Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mismatches with --fatal),
-      2 when nothing could be screened.
+      2 when nothing could be screened, 1 for a --selftest assertion failure.
 ";
 
 /// The shell's preamble (`check-citations-sam.sh:105-106`), written to stderr.
 ///
 /// It belongs on stderr because that is where the shell puts it, and the shell puts it there because a run is
-/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:289` does exactly that. Moving a line between
+/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:412` does exactly that. Moving a line between
 /// streams therefore changes the merged log while leaving stdout identical, which is a real divergence for any
 /// consumer that greps the log to learn which tree was audited. The value is canonicalised because the shell's
 /// own search does `readlink -f`, so it prints the resolved directory rather than whatever relative spelling the
@@ -69,10 +79,104 @@ fn announce_upstream(repo: &Repo) -> Result<(), String> {
     }
 }
 
+/// The fixture the selftest screens, relative to the repository root. Same path the shell hard-codes
+/// (`check-citations-sam.sh:114`), because the two must agree on what is being tested.
+const SELFTEST_FIXTURE: &str = "scripts/quote-selftest-sam.md";
+
+/// The success line, copied from `check-citations-sam.sh:146`. It is the whole of the selftest's stdout, and
+/// `run-gates-sam.sh:379` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
+const SELFTEST_OK: &str = "selftest: ok, QUOTE_MISMATCH reports fabrications (bare and inside expressions), \
+                           tolerates correct, nearby, and real macros";
+
+/// Counters the fixture must produce: six quote spans, of which exactly three mismatch. Derived from the fixture's
+/// text before running it, and recorded at `check-citations-sam.sh:117-124`.
+const EXPECT_SPANS: usize = 6;
+const EXPECT_MISMATCH: usize = 3;
+
+/// Report one failed assertion in the shell's wording and stop, which is what its `|| { ...; exit 1; }` arms do.
+/// The verdict lines are included because a selftest that only says "FAILED" cannot be triaged from the log.
+fn selftest_fail(why: &str, summary: &str, verdicts: &[String]) -> ExitCode {
+    eprintln!("selftest: FAILED, {why}");
+    eprintln!("  got: {summary}");
+    for v in verdicts {
+        if v.starts_with("QUOTE_MISMATCH") {
+            eprintln!("  {v}");
+        }
+    }
+    ExitCode::FAILURE
+}
+
+/// The port's `SELFTEST=1`: screen the fixture and assert the six documented expectations, so a regression that
+/// makes the screen match nothing is caught rather than celebrated.
+///
+/// Asserted over the rendered `--full` verdict stream rather than the counters alone, because four of the six
+/// checks are about *which* symbols were reported. A screen that mismatched three unrelated identifiers on other
+/// lines would hit the same counts, which is exactly the case the shell's comment at `:125-126` calls out.
+fn selftest(repo: &Repo) -> ExitCode {
+    let fixture = repo.root().join(SELFTEST_FIXTURE);
+    if !fixture.is_file() {
+        // The shell exits 2 for this (`check-citations-sam.sh:115`): a missing fixture means the stage did not
+        // run, which is a skip, not a pass.
+        eprintln!("selftest: missing fixture {}", fixture.display());
+        return ExitCode::from(2);
+    }
+    let rep = quote::screen_with(repo, std::slice::from_ref(&fixture), false);
+    let verdicts: Vec<String> = rep.events.iter().map(quote::Event::render).collect();
+    let summary = rep.summary();
+    let mismatch_lines: Vec<&str> = verdicts
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with("QUOTE_MISMATCH"))
+        .collect();
+    let reported = |sym: &str| mismatch_lines.iter().any(|l| l.contains(sym));
+
+    if rep.spans != EXPECT_SPANS || rep.mismatch != EXPECT_MISMATCH {
+        return selftest_fail(
+            &format!(
+                "expected quote_spans={EXPECT_SPANS} quote_mismatch={EXPECT_MISMATCH} \
+                 from {SELFTEST_FIXTURE}"
+            ),
+            &summary,
+            &verdicts,
+        );
+    }
+    // The specific names, so a count that happens to add up from the wrong lines still fails. Three must be
+    // reported: the fabricated symbol, the fabricated macro inside an expression, and nothing else carries them.
+    for sym in ["__fib_totally_made_up", "MADV_POPULATE_WRITE"] {
+        if !reported(sym) {
+            return selftest_fail(
+                &match sym {
+                    "MADV_POPULATE_WRITE" => {
+                        "fabricated macro inside an expression was not compared".to_string()
+                    }
+                    _ => "fabricated symbol was not reported".to_string(),
+                },
+                &summary,
+                &verdicts,
+            );
+        }
+    }
+    // And three must not be: a correct citation, one allowed by proximity, and a real macro that genuinely sits
+    // on the cited line. Reporting any of these means the screen has stopped tolerating what it used to.
+    for sym in ["__fib_class_demand", "__fib_radix", "ABC_DOCTOR"] {
+        if reported(sym) {
+            let why = match sym {
+                "__fib_class_demand" => "a correct citation was reported",
+                "__fib_radix" => "the proximity allowance did not apply",
+                _ => "a real macro inside an expression was reported",
+            };
+            return selftest_fail(why, &summary, &verdicts);
+        }
+    }
+    println!("{SELFTEST_OK}");
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let mut show = false;
     let mut fatal = false;
     let mut full = false;
+    let mut selftest_mode = false;
     let mut docs: Vec<PathBuf> = Vec::new();
     for a in std::env::args().skip(1) {
         match a.as_str() {
@@ -83,6 +187,7 @@ fn main() -> ExitCode {
             "--show" => show = true,
             "--fatal" => fatal = true,
             "--full" => full = true,
+            "--selftest" => selftest_mode = true,
             other if other.starts_with('-') => {
                 eprintln!("unknown option: {other}");
                 eprint!("{USAGE}");
@@ -103,6 +208,11 @@ fn main() -> ExitCode {
     if let Err(msg) = announce_upstream(&repo) {
         eprintln!("{msg}");
         return ExitCode::from(2);
+    }
+    // Before the corpus is chosen, and ignoring `docs`: the shell's selftest branch also runs first and exits, and
+    // the merged log it leaves is exactly the header plus its one verdict line.
+    if selftest_mode {
+        return selftest(&repo);
     }
     if docs.is_empty() {
         docs = quote::default_docs(&repo);

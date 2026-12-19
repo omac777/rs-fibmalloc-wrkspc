@@ -151,7 +151,7 @@ fn anchors_exclude_citation_shapes_and_figures_sam() {
     // contain. 105 of 541 anchor misses were that, all of them unfalsifiable.
     for span in [
         "`arena.rs:29-35`",
-        "`scripts/run-gates-sam.sh:307-312`",
+        "`scripts/run-gates-sam.sh:452-457`",
         "`fibmalloc.h:243-249`",
         "`arena.rs:29 - 35`",
     ] {
