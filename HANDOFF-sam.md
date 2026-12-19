@@ -27,9 +27,11 @@ library is listed as a member even though it is also the root package of its own
 ## Verified state at handoff
 
 - Runner `scripts/run-gates-sam.sh` (release) is the entry point, not the retired shell. Its gate stages:
-  `gate_tests` 245 pass / 0 fail (the full 246 minus `gate_drift_against_head_sam`, excluded by design);
-  `gate_clippy` cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal. Whole run ends
-  `GATES: FAILED` on `doc=1` and `features=1` only - both pre-existing and outside the G12 lane.
+  `gate_tests` 245 pass / 0 fail across 7/7 gate binaries (the full 246 minus `gate_drift_against_head_sam`,
+  excluded by design; the stage passes `--no-fail-fast` and refuses a run that started fewer than seven
+  binaries, because cargo otherwise stops at the first failing target and silently skips the rest); `gate_clippy`
+  cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal. Whole run ends `GATES: FAILED` on
+  `doc=1` and `features=1` only - both pre-existing and outside the G12 lane.
 - Tools crate, unskipped: 246 pass / 0 fail / 1 ignored across seven binaries - bare 38, citation 27 (+1
   ignored), disasm 13, mutate 82, quote 47, runner 23, topology 16. Combined with the library release run
   (376 + 11 + 11) that is 644 pass / 0 fail / 1 ignored.
@@ -44,8 +46,8 @@ remembering to `cargo test` in the tools crate. `run-gates-sam.sh` now runs `gat
 `gate_fmt` itself; `Verdicts` mirrors them with `gate_clippy`, `gate_clippy_ran`, `gate_fmt`, and `all_passed()`
 requires `gate_clippy_ran == 1` so a stage that did not execute cannot report a pass. New summary fields are
 appended after the existing ones, which keeps positional parsers at stable offsets. Full write-up:
-`rs-fibmalloc/docs-sam/fibmalloc-harness-port-sam.md` (G12 marked done; section 4.6 for the guard bug found
-while doing it).
+`rs-fibmalloc/docs-sam/fibmalloc-harness-port-sam.md` (G12 marked done; section 4.6 for the inert guard, 4.7
+for the fail-fast masking found by the very first run of the new stage).
 
 ## Verified state before G12 (retained for the record)
 
