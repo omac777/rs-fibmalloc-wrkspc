@@ -193,7 +193,10 @@ pub fn read_pins(root: &Path) -> Pins {
 ///
 /// Counted over bytes rather than decoded lines: a file that is not valid UTF-8 still has a newline count, and
 /// treating an undecodable file as missing would report drift for a pin that had not moved.
-fn newline_count(path: &Path) -> Option<usize> {
+///
+/// Crate-visible because the quote screen clamps its proximity window to this number, exactly as the shell
+/// clamps `hi` to `wc -l`.
+pub fn newline_count(path: &Path) -> Option<usize> {
     let bytes = std::fs::read(path).ok()?;
     Some(bytes.iter().filter(|b| **b == b'\n').count())
 }

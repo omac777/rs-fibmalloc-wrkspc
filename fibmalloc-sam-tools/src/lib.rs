@@ -22,6 +22,8 @@
 //!
 //! * [`citation`] - the audit engine: parse coordinates from the corpus, resolve them to files, range-check
 //!   them, and diff line content against a git baseline.
+//! * [`quote`] - the quote screen: the content check that the range check cannot make, verifying that a
+//!   backticked identifier beside a single-line citation actually appears on or near that line.
 //! * [`bare`] - the bare-citation sweep: what a citation written without a path qualifier could mean, and how
 //!   often the answer is ambiguous.
 //! * [`disasm`] - disassembly reading: fence decoding and the ordering census the gate asserts against.
@@ -42,6 +44,7 @@ pub mod citation;
 pub mod disasm;
 pub mod mutate;
 pub mod mutate_rounds;
+pub mod quote;
 pub mod repo;
 pub mod runner;
 pub mod topology;

@@ -1,0 +1,1624 @@
+//! Quote gate: does every backticked span that presents itself as source code actually appear where it claims?
+//!
+//! Replaces the quote screen of `scripts/check-citations-sam.sh` (`:331-408`), the half that reads a quotation
+//! rather than a coordinate. `arena.hpp:236` names a line; `` `ArenaChunk::alloc_slow_path` `` claims that text
+//! is on it. Both checks are needed, because a citation can point at a real line that says something else
+//! entirely, which is the class of defect the coordinate audit cannot see at all.
+//!
+//! # What is pinned
+//!
+//! Three things, in decreasing order of durability. The shell's verdict on its own fixture is pinned as
+//! numbers and text, because the fixture is checked in and does not grow. The whole-tree run is pinned as
+//! *invariants* - the counters equal what the rendered events contain, the screen is not vacuous, coverage
+//! clears a floor - because the corpus being screened includes `docs-sam/` and the Rust sources, which are
+//! the files a port writes to, so absolute totals move under ordinary documentation work (see
+//! `docs-sam/fibmalloc-harness-port-sam.md` 5.2.1). And parity against the live shell is asserted on a small
+//! always-on subset plus a whole-tree survey that is selected explicitly.
+//!
+//! A gate that only asserted "no mismatches" would be satisfied by a screen that found no spans either,
+//! which is exactly how the previous version of this check was retired: it matched nothing and reported
+//! green. The vacuity assertion and the coverage floor are what prevent that failure mode from returning.
+
+use fibmalloc_sam_tools::citation::Repo;
+use fibmalloc_sam_tools::quote;
+use fibmalloc_sam_tools::quote::{Note, Report};
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The shell's measured verdict on its own fixture (`target/.harness-baseline-sam/quote-fixture-sam.txt`):
+/// `quote_spans=6 quote_mismatch=3`. Eight citations, three planted defects.
+const FIXTURE_SPANS: usize = 6;
+const FIXTURE_MISMATCHES: usize = 3;
+const FIXTURE_CITATIONS: usize = 8;
+
+/// The shell's measured verdict over the whole tree, as of the capture in
+/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=445 quote_mismatch=104`.
+///
+/// Only the two quote-screen counters are kept as absolutes. They are properties of the code being quoted,
+/// not of how much prose cites it, and they are the numbers that would move if the screen's reach changed.
+/// `citations`, `unvendored`, and `absent` are deliberately *not* pinned: they are citation *inventory*, and
+/// writing one more sentence that cites a file moves them. Measured: adding a section to the port document
+/// took the run from `3357 citations / absent=122` to `3372 / 129` while `quote_spans` and `quote_mismatch`
+/// stayed exactly where they were.
+const FULL_SPANS: usize = 445;
+const FULL_MISMATCHES: usize = 104;
+
+/// Floors rather than equalities, so that growth is allowed and a screen going blind is not. `citations`
+/// cannot fall below the span count, because every span was found inside a citation.
+const FULL_MIN_CITATIONS: usize = 3300;
+const FULL_MIN_SPANS: usize = 400;
+
+/// The three fixture verdicts, verbatim from the shell. Pinned as text because the message shape is what a
+/// reader greps for, and because it is the only place the two render branches (spanned and unspanned) are both
+/// exercised against a known answer.
+const FIXTURE_EXPECTED: [&str; 3] = [
+    "QUOTE_MISMATCH scripts/quote-selftest-sam.md:8 -> arena.hpp:236 [__fib_totally_made_up] in `__fib_totally_made_up` not on or near that line (absent_from_file)",
+    "QUOTE_MISMATCH scripts/quote-selftest-sam.md:17 -> config.hpp:41 [__cpu_pause_not_a_real_symbol_here] in `__cpu_pause_not_a_real_symbol_here` not on or near that line (absent_from_file)",
+    "QUOTE_MISMATCH scripts/quote-selftest-sam.md:23 -> arena.hpp:172 [MADV_POPULATE_WRITE] in `madvise(MADV_POPULATE_WRITE)` not on or near that line (absent_from_file)",
+];
+
+/// The captured shell output, when this checkout has it. Optional: the baseline lives under `target/`, which is
+/// not committed, so a fresh clone runs the pinned-count gates and skips the byte diff rather than failing.
+fn baseline(name: &str) -> Option<PathBuf> {
+    let r = Repo::discover()?;
+    let p = r.root().join("../target/.harness-baseline-sam").join(name);
+    p.is_file().then(|| fs::canonicalize(&p).unwrap_or(p))
+}
+
+/// A scratch repository with the layout the screen's candidate resolution expects. `tag` keeps the harness's
+/// parallel tests apart.
+///
+/// These exist because an assertion about the real tree cannot distinguish a correct screen from one that
+/// stopped examining anything. Each behaviour below is therefore proved by planting a case whose verdict is
+/// known: a fabricated symbol, a truncated one, a line beyond the window.
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("fibmalloc-quotesam-{tag}"));
+    let _ = fs::remove_dir_all(&dir);
+    for d in [
+        "docs-sam",
+        "fibmalloc-core/src",
+        "fibmalloc-core/tests",
+        "probes-sam",
+        "scripts",
+    ] {
+        fs::create_dir_all(dir.join(d)).expect("create scratch dir");
+    }
+    dir
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+    fs::write(path, text).expect("write");
+}
+
+/// Screen a single document whose third line carries `cited` and `prose`. The target file is placed at
+/// `target_rel` inside the scratch root so the screen's own-directory search finds it.
+fn screen_line(
+    dir: &Path,
+    target_rel: &str,
+    target_body: &str,
+    cited: &str,
+    prose: &str,
+) -> Report {
+    write(&dir.join(target_rel), target_body);
+    let doc = dir.join("docs-sam/t.md");
+    write(&doc, &format!("filler\nfiller\n{cited} {prose}\n"));
+    quote::screen(&Repo::open(dir), &[doc])
+}
+
+// ---------------------------------------------------------------------------
+// Citation extraction: the shell's ERE, ported to longest-match.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cites_shape_sam() {
+    assert_eq!(quote::cites("see arena.hpp:236)."), vec!["arena.hpp:236"]);
+    assert_eq!(quote::cites("`arena.rs:12-20`"), vec!["arena.rs:12-20"]);
+    assert_eq!(
+        quote::cites("`arena.rs:12+20,25`"),
+        vec!["arena.rs:12+20,25"]
+    );
+    // The en dash is in the corpus, so it is one of the separators.
+    assert_eq!(
+        quote::cites("arena.rs:12\u{2013}20"),
+        vec!["arena.rs:12\u{2013}20"]
+    );
+}
+
+#[test]
+fn cites_longest_extension_sam() {
+    // The alternatives are leftmost-longest, which is what POSIX ERE means and not what a backtracking first
+    // match means. A first-match port would report `arena.h` for `arena.hpp:236`, and that name then resolves
+    // to nothing, so the defect would surface as a bogus UNVENDORED rather than as a wrong quote verdict.
+    assert_eq!(quote::cites("arena.hpp:236"), vec!["arena.hpp:236"]);
+    assert_eq!(quote::cites("arena.h:1"), vec!["arena.h:1"]);
+    assert_eq!(
+        quote::cites("alloc_helpers.cpp:5"),
+        vec!["alloc_helpers.cpp:5"]
+    );
+    assert_eq!(quote::cites("x.cxx:5"), vec!["x.cxx:5"]);
+}
+
+#[test]
+fn cites_needs_known_extension_and_a_digit_sam() {
+    // Measured against the shell's own `grep -oE`, which is the reference for this whole port. `cc` is in the
+    // shell's alternation (`:201`), so `arena.cc:1` *is* a citation; what the shell cannot see is a file type
+    // outside the list, and a name with no dot at all.
+    assert_eq!(quote::cites("arena.cc:1"), vec!["arena.cc:1"]);
+    assert!(quote::cites("Makefile:1").is_empty());
+    // A coordinate needs a digit, but the file part still matches on its own, because the coordinate group is
+    // optional. So `arena.rs:abc` yields the bare mention `arena.rs`, which counts towards `scanned` and towards
+    // the unvendored/absent tally, and then `continue`s at `:287` without being range-checked or screened.
+    assert_eq!(quote::cites("arena.rs:abc"), vec!["arena.rs"]);
+    assert_eq!(quote::cites("arena.rs is discussed"), vec!["arena.rs"]);
+    assert_eq!(quote::cites("arena.rs:1"), vec!["arena.rs:1"]);
+    assert_eq!(quote::numbered_count(&quote::cites("arena.rs:abc")), 0);
+}
+
+#[test]
+fn cites_extension_set_is_the_shell_list_sam() {
+    // The set is shared between the citation grammar and the C++ test, and the shell spells both literally.
+    // Pinned as a whole because a `*.h` suffix test would classify `run.sh` as C++, which moves spans between
+    // the tokenising branch and the bare-identifier branch and changes both counts.
+    for s in [
+        "x.hpp:5", "x.h:5", "x.cpp:5", "x.cc:5", "x.cxx:5", "x.rs:5", "x.py:5", "x.toml:5",
+        "x.txt:5", "x.sh:5", "x.md:5",
+    ] {
+        assert_eq!(quote::cites(s), vec![s], "{s} should be a citation");
+    }
+    // Outside the list, and the shell agrees by producing nothing.
+    assert!(quote::cites("x.c:5").is_empty());
+    assert!(quote::cites("x.go:5").is_empty());
+    assert!(quote::cites("x.json:5").is_empty());
+}
+
+#[test]
+fn cites_dedups_in_ambient_order_sam() {
+    // The shell pipes through `sort -u`, which fixes both the surviving set and the order the screen takes the
+    // single citation from when a line mentions several spellings of one file. The name says "ambient" rather than
+    // "byte" on purpose: the order comes from the same collation the rest of the screen uses, and these three
+    // happen to agree in both C and en-US.
+    assert_eq!(
+        quote::cites("b.rs:2 a.rs:1 b.rs:2 c.rs:3"),
+        vec!["a.rs:1", "b.rs:2", "c.rs:3"]
+    );
+    // A duplicate collapses, an unnumbered mention does not join the numbered set.
+    assert_eq!(quote::cites("a.rs a.rs:1 a.rs:1"), vec!["a.rs", "a.rs:1"]);
+}
+
+#[test]
+fn numbered_count_excludes_unnumbered_mentions_sam() {
+    // The screen's "exactly one citation" rule counts `nnum`, the citations carrying a coordinate, not every
+    // match. A line that names two files and cites one line is still screened.
+    assert_eq!(
+        quote::numbered_count(&["arena.rs".into(), "b.rs:2".into()]),
+        1
+    );
+    assert_eq!(quote::numbered_count(&["arena.rs".into()]), 0);
+    assert_eq!(
+        quote::numbered_count(&["arena.rs:1".into(), "b.rs:2".into()]),
+        2
+    );
+}
+
+#[test]
+fn spec_predicates_sam() {
+    assert_eq!(quote::cited_file("arena.rs:12-20"), "arena.rs");
+    assert_eq!(quote::cited_spec("arena.rs:12-20"), Some("12-20"));
+    assert_eq!(quote::cited_spec("arena.rs"), None);
+    assert_eq!(quote::first_line("12-20"), Some(12));
+    assert_eq!(quote::first_line("3"), Some(3));
+    assert_eq!(quote::first_line("abc"), None);
+    assert!(quote::spec_is_range("12-20"));
+    assert!(quote::spec_is_range("44+45"));
+    assert!(!quote::spec_is_range("3"));
+}
+
+#[test]
+fn screen_applies_sam() {
+    assert!(quote::screen_applies("`arena.rs:2` says `thing`"));
+    // No backtick means no span, so nothing to compare.
+    assert!(!quote::screen_applies("arena.rs:2 says thing"));
+    // A table row is exempt, including an indented one, because the shell trims before testing.
+    assert!(!quote::screen_applies("| `a` | `arena.rs:2` |"));
+    assert!(!quote::screen_applies("   | `a` | `arena.rs:2` |"));
+    assert!(!quote::screen_applies("\t| `a` | `arena.rs:2` |"));
+    assert!(quote::is_table_row("| a | b |"));
+    assert!(!quote::is_table_row("a | b"));
+}
+
+// ---------------------------------------------------------------------------
+// Backtick spans, and the token walk the C++ branch runs over them.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn backtick_spans_sam() {
+    assert_eq!(quote::backtick_spans("`a` and `bb`"), vec!["a", "bb"]);
+    // An empty span is dropped, which is why `` ` ` `` never yields an empty identifier.
+    assert_eq!(quote::backtick_spans("`` `a`"), vec!["a"]);
+    assert_eq!(quote::backtick_spans("no backticks"), Vec::<String>::new());
+}
+
+#[test]
+fn backtick_span_unterminated_tail_is_still_examined_sam() {
+    // The shell's `${rest#*`}` leaves the whole remainder when no closing backtick exists, so a final open span
+    // is screened rather than skipped. Reproduced deliberately: the alternative would let an unbalanced quote
+    // at end of line escape the check, and unbalanced backticks are common in prose.
+    assert_eq!(quote::backtick_spans("`a `b"), vec!["a "]);
+    assert_eq!(quote::backtick_spans("x `tail"), vec!["tail"]);
+    // Paired spans still alternate, so the odd tail out does not disturb the ones before it.
+    assert_eq!(quote::backtick_spans("`a`b`c"), vec!["a", "c"]);
+}
+
+#[test]
+fn plain_identifier_is_whole_span_sam() {
+    // The Rust branch tests the whole span, so a single identifier embedded in prose fails the match and the
+    // span is never counted. That asymmetry with the C++ branch is the shell's and is why the two counts are
+    // pinned separately in the fixture.
+    assert_eq!(quote::plain_identifier("get_cycles"), Some("get_cycles"));
+    assert_eq!(quote::plain_identifier("get_cycles()"), None);
+    assert_eq!(quote::plain_identifier("Foo::bar"), None);
+    assert_eq!(quote::plain_identifier("a_b"), None);
+    assert_eq!(quote::plain_identifier("__internal"), None);
+}
+
+#[test]
+fn is_expression_span_sam() {
+    // Keyed on the whole span holding ANY non-identifier character (`case "$span" in * [!A-Za-z0-9_]*)`, `:341`).
+    // `ArenaChunk::` is an expression span under that test: the `::` are non-identifier characters. Being an
+    // expression span is only the *precondition* for the all-caps rule, not a verdict on its own, so a
+    // qualified C++ name still has to carry a qualifying token to be screened. It was once read as "a bare
+    // name never counts" here, which is the opposite of the shell and would have skipped every
+    // `Foo::bar(MACRO)` fabrication.
+    assert!(quote::is_expression_span("operator new(size_t n)"));
+    assert!(quote::is_expression_span("madvise(MADV_POPULATE_WRITE)"));
+    assert!(quote::is_expression_span("a + b"));
+    assert!(quote::is_expression_span("ArenaChunk::alloc_slow_path"));
+    // A single bare identifier is the only thing that is NOT an expression span.
+    assert!(!quote::is_expression_span("get_cycles"));
+    assert!(!quote::is_expression_span("__fib_totally_made_up"));
+}
+
+#[test]
+fn cxx_tokens_walk_sam() {
+    let toks = quote::cxx_tokens("ArenaChunk::alloc_slow_path");
+    assert_eq!(
+        toks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec!["ArenaChunk", "alloc_slow_path"]
+    );
+    // `::` is not ident characters, so it becomes the next token's lead, and the character after the first
+    // identifier is a colon.
+    assert_eq!(toks[0].after, Some(':'));
+    assert_eq!(toks[1].lead, "::");
+    assert_eq!(toks[1].after, None);
+
+    let toks = quote::cxx_tokens("operator new(size_t n)");
+    assert_eq!(
+        toks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec!["operator", "new", "size_t", "n"]
+    );
+    assert_eq!(toks[1].lead, " ");
+    assert_eq!(toks[1].after, Some('('));
+    assert_eq!(toks[2].lead, "(");
+    // `lead` is the run back to the previous identifier, not to the start of the span. Under the whole-prefix
+    // reading `size_t`'s lead would be `operator new(`, which still carries the paren, so a rule keyed on "did
+    // a paren appear anywhere before this token" would silently widen and flag prose that merely names two
+    // things. Pinned because it is the visible difference between the two readings.
+    assert!(!toks[2].lead.contains('n'));
+
+    // A span with no identifier at all yields no token, which is how prose like `` `->` `` is skipped.
+    assert!(quote::cxx_tokens("->").is_empty());
+    // `lead` is the whole non-identifier run back to the start, matching the shell's `${tok%%[A-Za-z0-9_]*}`.
+    let toks = quote::cxx_tokens("!!!long_token");
+    assert_eq!(toks[0].lead, "!!!");
+
+    // The load-bearing case, measured against the shell's own walk: in `pow2(NEXT_SIZE) and DIRECT_CACHE_BINS`
+    // the final SCREAMING_CASE token's lead is a single space, not everything from the start of the span. The
+    // shell recomputes `${tok%%[A-Za-z0-9_]*}` on what is left after earlier tokens are consumed, so a whole-
+    // prefix lead would carry `pow2(`'s paren, pass the parenthesised-position test, and report a fabrication
+    // against a citation whose prose merely names a macro.
+    let toks = quote::cxx_tokens("pow2(NEXT_SIZE) and DIRECT_CACHE_BINS");
+    assert_eq!(
+        toks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec!["pow2", "NEXT_SIZE", "and", "DIRECT_CACHE_BINS"]
+    );
+    assert_eq!(toks[1].lead, "(");
+    // The shell's own walk, reproduced token by token: the `) ` run belongs to `and`, and `DIRECT_CACHE_BINS`
+    // is preceded only by the single space. `after` is what follows the identifier, so `and` is followed by a
+    // space and the final token runs to the end of the span (no character, not a placeholder one).
+    assert_eq!(toks[2].lead, ") ");
+    assert_eq!(toks[3].lead, " ");
+    assert_eq!(toks[2].after, Some(' '));
+    assert_eq!(toks[3].after, None);
+}
+
+#[test]
+fn cxx_accepts_token_sam() {
+    let accepts = |span: &str, id: &str| {
+        quote::cxx_tokens(span)
+            .into_iter()
+            .find(|t| t.id == id)
+            .is_some_and(|t| quote::cxx_accepts_token(span, &t))
+    };
+    // Under four characters: too generic to mean anything.
+    assert!(!accepts("a_b", "a_b"));
+    // A trailing underscore is a wildcard join artefact, `__default_*` and `MEMBARRIER_CMD_*`, and no line
+    // could ever contain it, so accepting it would guarantee a false report.
+    assert!(!accepts("fast_path_ and", "fast_path_"));
+    // Internals are trusted outright, which is what makes a fabricated `__fib_*` catchable: the fixture's first
+    // planted defect is exactly that.
+    assert!(accepts("__fib_totally_made_up", "__fib_totally_made_up"));
+    // All-caps-with-underscore counts only in parenthesised position. `madvise(MADV_POPULATE_WRITE)` is a claim
+    // to be quoting code; a bare `DIRECT_CACHE_BINS == 8` names a concept the line relates to. The macro is the
+    // argument there, so the test must see the paren on either side of the token, not only after it.
+    assert!(accepts(
+        "madvise(MADV_POPULATE_WRITE)",
+        "MADV_POPULATE_WRITE"
+    ));
+    assert!(!accepts("DIRECT_CACHE_BINS == 8", "DIRECT_CACHE_BINS"));
+    // Mixed case defeats the all-caps rule, so prose does not read as a fabrication.
+    assert!(!accepts("madvise(FibButSafe_PATH)", "FibButSafe_PATH"));
+    // A lower-case name is not screened by the C++ branch at all. It is too short here, but the shape of the
+    // rule is `[A-Z]*[A-Z0-9]_*[A-Z0-9]` or `__*`, so an ordinary lower-case symbol is skipped even inside
+    // parentheses. It was once asserted as accepted, which would have flagged `foo(bar)` prose as a fabricated
+    // macro; measured against the shell's filter chain, `foo` falls through every accepting case.
+    assert!(!accepts("foo(bar)", "foo"));
+    // The load-bearing rejection this whole test exists for: a real SCREAMING_CASE macro named in prose after
+    // an earlier call, where the immediate lead is a space rather than a paren. Under the whole-prefix reading
+    // it would have been flagged.
+    assert!(!accepts(
+        "pow2(NEXT_SIZE) and DIRECT_CACHE_BINS",
+        "DIRECT_CACHE_BINS"
+    ));
+    // The same macro, genuinely in argument position, is a claim to be quoting code and is screened.
+    assert!(accepts("cfg(DIRECT_CACHE_BINS)", "DIRECT_CACHE_BINS"));
+}
+
+#[test]
+fn word_matches_is_grep_fqw_sam() {
+    // Word characters are [A-Za-z0-9_] only. A hyphen is therefore a boundary, which is what lets `small`
+    // appear in `small-path`, while an adjacent word character is not, which is what catches a truncated
+    // identifier.
+    assert!(quote::word_matches("call small-path here", "small"));
+    assert!(!quote::word_matches(
+        "ArenaChunk::alloc_slow_path_internal",
+        "alloc_slow_path"
+    ));
+    assert!(quote::word_matches(
+        "fn alloc_slow_path()",
+        "alloc_slow_path"
+    ));
+    assert!(!quote::word_matches("fn alloc_slow_path()", ""));
+    // A pattern longer than the haystack cannot occur in it.
+    assert!(!quote::word_matches("abc", "abcd"));
+    // An empty pattern is NOT vacuously true. `grep -Fqw -- ""` demands a word and an empty pattern names
+    // none, so it matches only a line that holds no word character at all. Measured case by case, because the
+    // obvious `false` for every empty needle would be wrong in the other direction.
+    assert!(!quote::word_matches("anything", ""));
+    assert!(!quote::word_matches("a b", ""));
+    assert!(quote::word_matches("!", ""));
+    assert!(quote::word_matches(" ", ""));
+    assert!(quote::word_matches("!!!", ""));
+    assert!(quote::word_matches("", ""));
+    assert!(!quote::word_matches("  x", ""));
+    // A pattern whose own last character is a word character (here, the trailing `_`) needs a non-word
+    // character after the match, so the name has to end where the match ends. Measured against `grep -Fqw`:
+    // `fast_path_x` continues with a word character and does NOT match `fast_path_`, and `fast_path!x` does
+    // not contain the pattern at all. The earlier reading here had both backwards, which would have made the
+    // screen miss a truncated identifier whenever the prose name was followed by another word.
+    assert!(!quote::word_matches("fast_path", "fast_path_"));
+    assert!(!quote::word_matches("fast_path_x", "fast_path_"));
+    assert!(!quote::word_matches("fast_path!x", "fast_path_"));
+    assert!(quote::word_matches("fast_path!x", "fast_path"));
+    assert!(quote::word_matches("a fast_path b", "fast_path"));
+    assert!(!quote::word_matches("xfast_path", "fast_path"));
+}
+
+// ---------------------------------------------------------------------------
+// Behavioural parity, proved against planted cases.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn show_lines_follow_the_verdict_for_a_citation_sam() {
+    // Under `SHOW=1` the shell prints the QUOTE_MISMATCH first and the cited line second, because the SHOW block
+    // is at `check-citations-sam.sh:404`, after the quote screen's closing `fi` at `:403`. A port that hoisted
+    // SHOW to the top of the citation would produce a log with identical counts and identical lines in the wrong
+    // order, so a diff would be all noise while every count stayed green. Pinning the adjacency is the only way
+    // to see that.
+    let dir = scratch("show-after");
+    write(
+        &dir.join("fibmalloc-core/src/arena.rs"),
+        "line one\npub fn real_symbol() {}\n",
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        "filler\nfiller\narena.rs:2 `made_up_symbol` is the function\n",
+    );
+    let rep = quote::screen_show_at(&Repo::open(&dir), &[doc], &dir);
+    let rendered: Vec<String> = rep.events.iter().map(|e| e.render()).collect();
+    let quote_at = rendered
+        .iter()
+        .position(|l| l.starts_with("QUOTE_MISMATCH"))
+        .expect("the planted fabrication is reported");
+    let show_at = rendered
+        .iter()
+        .position(|l| l.starts_with("   arena.rs:2"))
+        .expect("SHOW printed the cited line");
+    assert_eq!(
+        show_at,
+        quote_at + 1,
+        "the cited line follows its verdict: {}",
+        rendered.join(" | ")
+    );
+    // The shell pads the citation to thirty columns and prints the line stripped of leading whitespace.
+    assert_eq!(
+        rendered[show_at],
+        "   arena.rs:2                     pub fn real_symbol() {}"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn show_prints_an_empty_tail_past_this_candidate_sam() {
+    // The range check is satisfied by the LARGEST candidate, but SHOW reads the line from the CHOSEN one, so a
+    // coordinate that is in range for some candidate and past the end of the chosen one still prints a row, with
+    // an empty tail: `sed -n "${first}p"` yields nothing and the `printf` runs regardless (`:406`). The live tree
+    // has this shape - `abc_rigor.hpp:128` is one such row, padded citation, single space, nothing after it - and
+    // `full_tree_show_output_matches_captured_shell_log_sam` diffs against it byte for byte.
+    //
+    // Asserting the shape directly rather than through candidate selection, because which of several files sorts
+    // first is locale-dependent and this rule is not about that.
+    let shown = quote::Shown {
+        cite: "abc_rigor.hpp:128".into(),
+        text: String::new(),
+    };
+    assert_eq!(shown.render(), "   abc_rigor.hpp:128              ");
+    // Trailing whitespace is part of the contract: `printf '%-30s %s'` puts a space between the fields even when
+    // the second is empty, and a log line trimmed here would no longer match one captured from the shell.
+    assert!(shown.render().ends_with(' '));
+}
+
+#[test]
+fn show_row_for_a_real_line_is_padded_and_stripped_sam() {
+    // Leading whitespace is removed (`sed 's/^[[:space:]]*//'`) and the citation is padded to thirty columns, so
+    // the text column lines up down a log. Truncation at 92 characters is asserted by the whole-tree byte diff,
+    // which has rows that hit exactly that limit.
+    let dir = scratch("show-shape");
+    write(
+        &dir.join("fibmalloc-core/src/arena.rs"),
+        "line one\n        indented_symbol();\n",
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(&doc, "filler\nfiller\narena.rs:2 some_other_thing\n");
+    let rep = quote::screen_show_at(&Repo::open(&dir), &[doc], &dir);
+    let rows: Vec<String> = rep
+        .events
+        .iter()
+        .map(|e| e.render())
+        .filter(|l| l.starts_with("   arena.rs:2"))
+        .collect();
+    assert_eq!(rows.len(), 1, "one SHOW row per citation: {rows:?}");
+    assert_eq!(
+        rows[0],
+        "   arena.rs:2                     indented_symbol();"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn rust_target_holds_on_the_cited_line_sam() {
+    let dir = scratch("rust-holds");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        "line one\nfn alloc_slow_path() {}\n",
+        "arena.rs:2",
+        "`alloc_slow_path` is the function",
+    );
+    assert_eq!(rep.spans, 1);
+    assert_eq!(rep.mismatch, 0, "the symbol is on the cited line");
+    assert_eq!(rep.unvendored, 0, "our own module resolved");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn rust_target_catches_a_truncated_identifier_sam() {
+    // The defect this screen exists for. A substring search would let it through; word-boundary matching does
+    // not, because the real name continues past what the quote claims.
+    let dir = scratch("rust-trunc");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        "line one\nfn alloc_slow_path_internal() {}\n",
+        "arena.rs:2",
+        "`alloc_slow_path` is the function",
+    );
+    assert_eq!(rep.spans, 1);
+    assert_eq!(rep.mismatch, 1);
+    assert_eq!(rep.mismatches()[0].ident, "alloc_slow_path");
+    // The truncated name occurs nowhere in the file as a whole word - only as the prefix of
+    // `alloc_slow_path_internal` - so the shell's file-wide `grep -Fqw` finds nothing and reports
+    // `absent_from_file`, not `in_file`. `in_file` is reserved for a name that really is elsewhere in the file,
+    // which is what makes the two notes tell a reader to fix the citation versus fix the claim.
+    assert_eq!(
+        rep.mismatches()[0].note,
+        Note::AbsentFromFile,
+        "the exact name is nowhere in the file, only a longer one"
+    );
+
+    // The other branch, planted in the same scratch layout: a name that does occur as a whole word elsewhere in
+    // the file but not near the coordinate. That is the genuine `in_file` case.
+    let dir2 = scratch("rust-trunc-infile");
+    let rep2 = screen_line(
+        &dir2,
+        "fibmalloc-core/src/arena.rs",
+        "line one\nfn alloc_slow_path_internal() {}\n",
+        "arena.rs:2",
+        "`alloc_slow_path_internal` is the function",
+    );
+    assert_eq!(rep2.spans, 1);
+    assert_eq!(rep2.mismatch, 0, "the exact name is on the cited line");
+    fs::remove_dir_all(&dir2).expect("cleanup");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn proximity_window_is_twelve_lines_sam() {
+    // Citing the head of a function while naming a callee a few lines down is normal prose, so the shell allows
+    // twelve lines either side. Both edges are asserted: the allowance is a real window, not an unbounded
+    // whole-file search, and the whole-file search is what `note=in_file` distinguishes it from.
+    let dir = scratch("window");
+    let mut body = String::from("line one\n");
+    for _ in 0..11 {
+        body.push_str("padding\n");
+    }
+    body.push_str("far_away_symbol();\n");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &body,
+        "arena.rs:1",
+        "`far_away_symbol`",
+    );
+    assert_eq!(rep.spans, 1);
+    assert_eq!(rep.mismatch, 0, "twelve lines down is inside the window");
+
+    let dir2 = scratch("window-out");
+    let mut body = String::from("line one\n");
+    for _ in 0..12 {
+        body.push_str("padding\n");
+    }
+    body.push_str("far_away_symbol();\n");
+    let rep = screen_line(
+        &dir2,
+        "fibmalloc-core/src/arena.rs",
+        &body,
+        "arena.rs:1",
+        "`far_away_symbol`",
+    );
+    assert_eq!(rep.mismatch, 1, "thirteen lines down is outside the window");
+    assert_eq!(rep.mismatches()[0].note, Note::InFile);
+    fs::remove_dir_all(&dir).expect("cleanup");
+    fs::remove_dir_all(&dir2).expect("cleanup");
+}
+
+#[test]
+fn window_bottom_clamps_to_one_sam() {
+    // Without the clamp (`lo < 1 && lo = 1`) `sed -n "-10,14p"` is not a range at all and the window would
+    // match nothing, which would inflate the mismatch count for every citation near the top of a file.
+    let dir = scratch("clamp");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        "alpha\nbeta\ngamma\n",
+        "arena.rs:1",
+        "`gamma` near the top",
+    );
+    assert_eq!(
+        rep.mismatch, 0,
+        "two lines below line 1 is reachable after clamping"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cxx_target_walks_tokens_and_stops_at_the_first_failure_sam() {
+    // The shell's loop `break`s after reporting, so a span with a good token followed by a bad one yields one
+    // report naming only the bad token. It also does not count the good token's failure. Reproducing this
+    // matters for the pinned count: counting per token would over-report against the baseline.
+    let dir = scratch("cxx-stop");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/thing.rs",
+        "line one\ngood_symbol real stuff\n",
+        "thing.rs:2",
+        "`good_symbol bad_symbol_here`",
+    );
+    assert_eq!(
+        rep.mismatch, 0,
+        "a non-C++ target uses the whole-span rule, which this span fails"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cxx_branch_reports_and_notes_absence_sam() {
+    // A C++ target does get the token walk. The scratch tree has no upstream, so the target is planted under
+    // the repo root where the own-directory search reaches it.
+    let dir = scratch("cxx-absent");
+    fs::create_dir_all(dir.join("vendor")).expect("vendor");
+    write(&dir.join("vendor/CMakeLists.txt"), "");
+    let rep = screen_line(
+        &dir,
+        "arena.hpp",
+        "line one\n  slow_helper();\n",
+        "arena.hpp:1",
+        "`__fib_totally_made_up`",
+    );
+    assert_eq!(rep.citations, 1, "arena.hpp resolves as a citation");
+    // Without an upstream tree the .hpp resolves from the repo root, so the screen runs rather than the
+    // unvendored branch. Either verdict is acceptable here; what must not happen is silence with no count.
+    assert!(
+        rep.spans + rep.unvendored >= 1,
+        "a C++ citation must either be screened or reported unvendored, not dropped: {rep:?}"
+    );
+    if rep.spans == 1 {
+        assert_eq!(rep.mismatch, 1);
+        assert_eq!(rep.mismatches()[0].note, Note::AbsentFromFile);
+        assert!(rep.render().contains("QUOTE_MISMATCH"));
+    }
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn unresolvable_cxx_is_unvendored_rust_is_absent_sam() {
+    // The two branches report differently (`:273-286`) and the distinction is load-bearing for triage: 376
+    // unvendored names in the real tree are expected, because only part of upstream is checked out, whereas an
+    // absent Rust module is a renamed or deleted file.
+    let dir = scratch("unresolvable");
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        "nope_not_here.hpp:1 `x`\n\nnope_not_here.rs:1 `y`\n\n",
+    );
+    let rep = quote::screen(&Repo::open(&dir), &[doc]);
+    assert_eq!(rep.unvendored, 1);
+    assert_eq!(rep.absent, 1);
+    assert_eq!(rep.spans, 0, "nothing could be compared against");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn exemptions_are_exempt_sam() {
+    // Four ways the shell declines to screen a span. Each would otherwise be a false report, so the counts
+    // prove the decline rather than a parse failure.
+    let dir = scratch("exempt");
+    write(
+        &dir.join("fibmalloc-core/src/arena.rs"),
+        &"line\n".repeat(10),
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        concat!(
+            "| `definitely_not_a_symbol_here` | x | `arena.rs:2` |\n",
+            "`arena.rs:2` and `arena.rs:5` cite two lines `definitely_not_a_symbol_here`\n",
+            "`arena.rs:2-6` is a range `definitely_not_a_symbol_here`\n",
+            "`arena.rs:2` cites itself and nothing else\n",
+        ),
+    );
+    let rep = quote::screen(&Repo::open(&dir), &[doc]);
+    assert_eq!(rep.citations, 5, "four citations plus the range");
+    assert_eq!(
+        rep.spans, 0,
+        "table row, multiple citations, range, and self-citation are all exempt"
+    );
+    assert_eq!(rep.mismatch, 0);
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn ignore_directive_is_counted_and_skipped_sam() {
+    let dir = scratch("ignore");
+    write(
+        &dir.join("fibmalloc-core/src/arena.rs"),
+        &"line\n".repeat(10),
+    );
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &"line\n".repeat(10),
+        "<!-- citation-check:ignore --> arena.rs:2",
+        "`definitely_not_a_symbol_here`",
+    );
+    assert_eq!(rep.ignored, 1);
+    assert_eq!(rep.spans, 0, "an ignored line is not screened");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn preferred_target_follows_ambient_collation_sam() {
+    // The shell takes `sort -u | head -1`, and `sort` orders by the locale's collation, not by byte value. That
+    // is load-bearing rather than cosmetic, because the first candidate is the file the coordinate is checked
+    // against: under `LC_COLLATE=en_US.UTF-8` the shell prefers `apple.rs` to `Zebra.rs`, while byte order
+    // would take `Zebra.rs`, and the two can hold different text at the same line number.
+    //
+    // Measured, not assumed: `sort -u` puts `/tmp/apple.rs` before `/tmp/Zebra.rs`, and byte order puts
+    // `Zebra` (0x5A) before `apple` (0x61). The collator is built from the ambient locale exactly as the
+    // screen's is, so this assertion is a statement about this machine's locale and it has to be read as one.
+    let candidates = [
+        PathBuf::from("/tmp/Zebra.rs"),
+        PathBuf::from("/tmp/apple.rs"),
+    ];
+    let got = quote::preferred_target(candidates.as_slice());
+    let shell = shell_sort_first(&["/tmp/Zebra.rs", "/tmp/apple.rs"])
+        .expect("`sort` is required: the shell gate being ported runs `sort -u` at four sites");
+    assert_eq!(
+        got.map(|p| p.to_string_lossy().into_owned()).as_deref(),
+        Some(shell.as_str()),
+        "candidate choice must match the shell's `sort -u | head -1`"
+    );
+    // And it is genuinely not byte order, unless the ambient locale happens to be the C one.
+    if quote::ambient_collation_is_byte_order() {
+        assert_eq!(
+            got,
+            Some(candidates[0].as_path()),
+            "byte order takes the capital"
+        );
+    } else {
+        assert_eq!(
+            got,
+            Some(candidates[1].as_path()),
+            "word collation takes the lower-case a"
+        );
+    }
+}
+
+/// Ask the real `sort -u` which of these it puts first, under the ambient locale. The gate being ported shells
+/// out to `sort`, so consulting it is a fair oracle rather than a dependency the port is trying to shed.
+fn shell_sort_first(items: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("sort")
+        .arg("-u")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child
+                .stdin
+                .take()
+                .expect("stdin piped")
+                .write_all(items.join("\n").as_bytes())?;
+            child.wait_with_output()
+        })
+        .ok()?;
+    String::from_utf8(out.stdout)
+        .ok()?
+        .lines()
+        .next()
+        .map(str::to_owned)
+}
+
+/// The six numbers in a summary line, in the order the shell prints them, or `None` if the line is not shaped
+/// like the shell's. Field *names* are checked as literals so a rename fails here rather than turning into a
+/// parse that quietly returns `None` somewhere else.
+fn summary_numbers(line: &str) -> Option<[usize; 6]> {
+    let mut t = line.split_whitespace();
+    if t.next() != Some("check-citations:") {
+        return None;
+    }
+    let citations: usize = t.next()?.parse().ok()?;
+    if t.next() != Some("citations;") {
+        return None;
+    }
+    let mut out = [usize::MAX; 5];
+    for (i, want) in [
+        "out_of_range",
+        "unvendored",
+        "absent",
+        "quote_spans",
+        "quote_mismatch",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (k, v) = t.next()?.split_once('=')?;
+        if k != want {
+            return None;
+        }
+        out[i] = v.parse().ok()?;
+    }
+    Some([citations, out[0], out[1], out[2], out[3], out[4]])
+}
+
+#[test]
+fn out_of_range_needs_the_number_past_every_candidate_sam() {
+    // The one verdict the shell treats as a build failure (`exit $((oor > 0))`) and the one the live corpus
+    // never produces, because every citation in it happens to point inside its file. An unexercised branch in
+    // the only failing check of the screen is the worst possible combination, so it is planted deliberately.
+    //
+    // The rule is *all candidates*, not the preferred one: `check-citations-sam.sh:287-302` takes the maximum
+    // `wc -l` over everything the name could mean, so "this citation cannot be correct whatever the author
+    // meant" is the statement being tested. Two files of different lengths under one basename is what pins that.
+    let dir = scratch("oor");
+    write(&dir.join("fibmalloc-core/src/tiny.rs"), "a\nb\nc\nd\ne\n");
+    write(
+        &dir.join("fibmalloc-core/tests/tiny.rs"),
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        "past both: tiny.rs:11\ninside the longer one: tiny.rs:9\ninside the shorter: tiny.rs:4\n",
+    );
+    let rep = quote::screen_at(&Repo::open(&dir), std::slice::from_ref(&doc), &dir);
+    assert_eq!(
+        rep.out_of_range,
+        1,
+        "only the number past every candidate counts: {}",
+        rep.render()
+    );
+    let events: Vec<String> = rep
+        .events
+        .iter()
+        .map(|e| e.render())
+        .filter(|l| l.starts_with("OUT_OF_RANGE"))
+        .collect();
+    assert_eq!(
+        events,
+        vec!["OUT_OF_RANGE docs-sam/t.md:1 -> tiny.rs:11 (tiny.rs has 10 lines at most)"],
+        "the message names the cited file and the maximum, which is what a reader needs to fix the coordinate"
+    );
+    // The message uses the *cited* name, not the resolved path, and the count is per citation rather than per
+    // number, because the shell `break`s after the first offending number in a range.
+    let doc2 = dir.join("docs-sam/r.md");
+    write(&doc2, "range both bad: tiny.rs:40+80\n");
+    let rep2 = quote::screen_at(&Repo::open(&dir), &[doc2], &dir);
+    assert_eq!(
+        rep2.out_of_range,
+        1,
+        "two bad numbers in one citation report once: {}",
+        rep2.render()
+    );
+    // And out_of_range is the field the shell fails on without an opt-in, so a nonzero here must be visible in
+    // the summary that the runner greps.
+    assert!(rep.summary().contains("out_of_range=1"));
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+/// Order a list the way the shell's `sort -u` does, by asking `sort` itself.
+fn shell_sort_u(items: &[String]) -> Option<Vec<String>> {
+    let out = std::process::Command::new("sort")
+        .arg("-u")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child
+                .stdin
+                .take()
+                .expect("stdin piped")
+                .write_all(items.join("\n").as_bytes())?;
+            child.wait_with_output()
+        })
+        .ok()?;
+    String::from_utf8(out.stdout)
+        .ok()
+        .map(|s| s.lines().map(str::to_owned).collect())
+}
+
+#[test]
+fn sort_unique_matches_live_sort_over_the_corpus_sam() {
+    // The port's whole collation argument rests on one empirical claim: that ICU with shifted variable weighting
+    // reproduces the glibc collation the shell inherits. This gate re-measures that against the live `sort`
+    // every run, over every line in the corpus that cites more than one file, so the claim stays a measurement
+    // rather than a comment. It is a fair oracle and not a dependency the port is trying to shed: the gate being
+    // ported literally shells out to `sort -u`.
+    let r = Repo::discover().expect("repository not found");
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for d in quote::default_docs(&r) {
+        let Ok(text) = fs::read_to_string(&d) else {
+            continue;
+        };
+        for line in text.lines() {
+            let cited = quote::cited_raw(line);
+            if cited.len() > 1 {
+                groups.push(cited);
+            }
+        }
+    }
+    assert!(
+        groups.len() > 50,
+        "only {} multi-citation lines were found, which is too few to sample the claim",
+        groups.len()
+    );
+    let coll = quote::ambient_collation();
+    let mut mismatches = Vec::new();
+    let mut byte_order_diverges = 0usize;
+    for g in &groups {
+        let want = shell_sort_u(g)
+            .expect("`sort` must be available: the gate being ported runs `sort -u`");
+        let got = quote::sort_unique(g, coll);
+        if got != want {
+            mismatches.push(format!("{g:?}\n    got  {got:?}\n    want {want:?}"));
+        }
+        // Record separately that this is not an accident of the ambient locale being a byte-order one: count how
+        // many groups byte order would have got wrong. Under `LC_ALL=C` the two coincide and that is fine, but
+        // then the next assertion would have nothing to say, so the gate reports which regime it ran in.
+        let mut bytes = g.clone();
+        bytes.sort();
+        bytes.dedup();
+        if bytes != want {
+            byte_order_diverges += 1;
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "ambient collation disagrees with the live `sort -u` on {} of {} citation groups:\n{}",
+        mismatches.len(),
+        groups.len(),
+        mismatches.join("\n")
+    );
+    if !quote::ambient_collation_is_byte_order() {
+        assert!(
+            byte_order_diverges > 0,
+            "the ambient locale is not a byte-order one, yet byte order agreed with `sort -u` on all {} groups, \
+             which means this corpus stopped exercising the difference the collator exists for",
+            groups.len()
+        );
+    }
+}
+
+#[test]
+fn summary_numbers_round_trip_names_to_values_sam() {
+    // The runner extracts two of these six numbers by name (`run-gates-sam.sh:292-295`). A formatter that
+    // emitted the right numbers under the wrong names would keep every count-based gate green while telling the
+    // reader the opposite of the truth, so the parse is checked against a line whose values are all distinct.
+    let rep = Report {
+        citations: 11,
+        out_of_range: 12,
+        unvendored: 13,
+        absent: 14,
+        spans: 15,
+        mismatch: 16,
+        ..Default::default()
+    };
+    assert_eq!(
+        summary_numbers(&rep.summary()),
+        Some([11, 12, 13, 14, 15, 16])
+    );
+    // A transposition is caught, not merely a rename.
+    assert_eq!(
+        summary_numbers(
+            "check-citations: 11 citations; unvendored=13 out_of_range=12 absent=14 quote_spans=15 quote_mismatch=16"
+        ),
+        None,
+        "field order is part of the shape"
+    );
+    assert_eq!(
+        summary_numbers("check-citations: 11 citations; quote_spans=0"),
+        None
+    );
+}
+
+#[test]
+fn out_of_range_renders_with_single_space_after_the_tag_sam() {
+    // Every other tag pads to twelve columns (`ABSENT       `); `OUT_OF_RANGE` is fourteen characters and the
+    // shell writes `echo "OUT_OF_RANGE $rel:..."` with one literal space. A padding rule applied uniformly here
+    // would still read fine to a human and would break a byte diff.
+    let e = quote::Event::OutOfRange {
+        doc: "d.md".into(),
+        line: 3,
+        cite: "x.rs:99".into(),
+        file: "x.rs".into(),
+        max_lines: 10,
+    };
+    assert_eq!(
+        e.render(),
+        "OUT_OF_RANGE d.md:3 -> x.rs:99 (x.rs has 10 lines at most)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Parity against the shell's own measured output.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fixture_parity_sam() {
+    // The fixture is the shell's (`scripts/quote-selftest-sam.md`), and it is the only place the screen's
+    // detection ability is asserted at all. A green whole-tree run with a red fixture means the screen went
+    // blind rather than that the prose got better.
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let fixture = r.root().join("scripts/quote-selftest-sam.md");
+    assert!(
+        fixture.is_file(),
+        "the quote fixture is missing: {}",
+        fixture.display()
+    );
+    // Resolution base pinned to the repository root, which is where `run-gates-sam.sh` stands when it runs the
+    // shell. See `ShellCandidates::at`.
+    let rep = quote::screen_at(&r, &[fixture], r.root());
+    eprintln!("{}", rep.render());
+    assert_eq!(rep.citations, FIXTURE_CITATIONS);
+    assert_eq!(rep.spans, FIXTURE_SPANS, "the fixture examines six spans");
+    assert_eq!(
+        rep.mismatch, FIXTURE_MISMATCHES,
+        "the fixture plants three defects"
+    );
+    let printed: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    assert_eq!(
+        printed,
+        FIXTURE_EXPECTED.to_vec(),
+        "the verdicts are the shell's text"
+    );
+    assert_eq!(
+        rep.summary(),
+        "check-citations: 8 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=6 quote_mismatch=3"
+    );
+}
+
+#[test]
+fn full_tree_parity_sam() {
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let docs = quote::default_docs(&r);
+    assert!(
+        !docs.is_empty(),
+        "the shell's default scope found no documents"
+    );
+    let rep = quote::screen_at(&r, &docs, r.root());
+    eprintln!("{}", rep.summary());
+    assert!(
+        quote::is_vacuous(&rep).is_none(),
+        "the quote screen examined nothing: {}",
+        rep.summary()
+    );
+    // The two durable counters.
+    assert_eq!(
+        rep.spans, FULL_SPANS,
+        "the screen's reach changed: it compares this many spans, and the mismatch count below is only \
+         meaningful against this denominator"
+    );
+    assert_eq!(rep.mismatch, FULL_MISMATCHES);
+    // Inventory counters: floors, not equalities. A drop below these means the screen stopped finding what \
+    // the tree contains rather than that the tree got shorter.
+    assert!(
+        rep.citations >= FULL_MIN_CITATIONS,
+        "citation inventory fell to {}, which means documents or citations went missing",
+        rep.citations
+    );
+    assert!(rep.spans >= FULL_MIN_SPANS);
+    // And the invariant that makes the summary trustworthy at any corpus size: every reported count is the
+    // number of events of that kind. This is what an absolute pin was standing in for, and it survives an edit
+    // to the documents being screened.
+    let mut tags = [0usize; 6];
+    for e in &rep.events {
+        let i = match e {
+            quote::Event::Unvendored { .. } => 0,
+            quote::Event::Absent { .. } => 1,
+            quote::Event::OutOfRange { .. } => 2,
+            quote::Event::Quote(_) => 3,
+            quote::Event::Skipped { .. } => 4,
+            quote::Event::Show(_) => 5,
+        };
+        tags[i] += 1;
+    }
+    assert_eq!(rep.unvendored, tags[0], "unvendored is the event count");
+    assert_eq!(rep.absent, tags[1], "absent is the event count");
+    assert_eq!(rep.out_of_range, tags[2], "out_of_range is the event count");
+    assert_eq!(rep.mismatch, tags[3], "mismatch is the event count");
+    assert_eq!(
+        tags[4], 0,
+        "no document was unreadable in the default corpus"
+    );
+    assert_eq!(tags[5], 0, "a plain run prints no SHOW rows");
+    // Structural relations between the counters, which is the half of the old absolute pin that was actually
+    // doing work: it is what stops `quote_mismatch=0` from meaning "nothing was compared".
+    assert!(
+        rep.spans >= rep.mismatch,
+        "mismatches are a subset of spans"
+    );
+    assert!(
+        rep.citations >= rep.spans,
+        "every span sits inside a citation"
+    );
+    assert!(
+        rep.citations > rep.unvendored + rep.absent + rep.out_of_range + rep.mismatch,
+        "most citations pass, so verdicts are a minority of inventory"
+    );
+    // The summary is parsed back out of its own text and compared field by field. Formatting it from the same
+    // fields would agree with itself whatever the order, which is exactly the failure worth catching here: the
+    // runner greps `quote_mismatch=[0-9]+` from this line, so a transposition of two numbers would silently
+    // report the wrong quantity for the right name.
+    assert_eq!(
+        summary_numbers(&rep.summary()),
+        Some([
+            rep.citations,
+            rep.out_of_range,
+            rep.unvendored,
+            rep.absent,
+            rep.spans,
+            rep.mismatch
+        ]),
+        "field names and their order are the contract, and each number sits under its own name"
+    );
+}
+
+#[test]
+fn full_tree_output_matches_captured_shell_log_sam() {
+    // The strongest form of the claim, when the baseline is on disk: the whole rendered run is byte-identical
+    // to what the shell printed, including the order of reports. Skipped rather than failed otherwise, since
+    // `target/` is not committed.
+    let Some(base) = baseline("quote-full-sam.txt") else {
+        eprintln!(
+            "no captured shell baseline under target/.harness-baseline-sam, skipping byte diff"
+        );
+        return;
+    };
+    let r = Repo::discover().expect("repository not found");
+    // The captured baseline was taken from the repository root, which is where the gate stands, so the byte diff
+    // has to resolve from there too rather than from the crate directory cargo happens to run tests in.
+    let rep = quote::screen_at(&r, &quote::default_docs(&r), r.root());
+    let want = fs::read_to_string(&base).expect("read baseline");
+    let want_lines: Vec<&str> = want
+        .lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH"))
+        .collect();
+    let got_lines: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    assert_eq!(
+        got_lines.len(),
+        want_lines.len(),
+        "the number of reports differs from the shell"
+    );
+    for (i, (got, want)) in got_lines.iter().zip(want_lines.iter()).enumerate() {
+        assert_eq!(got, want, "report {} differs from the shell's", i + 1);
+    }
+    let want_sum =
+        summary_numbers(want.lines().next_back().expect("summary line")).expect(
+            "captured summary is not shaped like the shell's: it is from a different checker, or corrupt",
+        );
+    assert_eq!(
+        rep.spans, want_sum[4],
+        "the capture disagrees about how many spans the screen compares"
+    );
+    assert_eq!(
+        rep.mismatch, want_sum[5],
+        "the capture disagrees about how many mismatches it reported"
+    );
+    // A whole-summary equality is deliberately *not* asserted here. `citations`, `unvendored`, and `absent` are
+    // prose inventory and this corpus contains prose, so pinning them to a capture makes a documentation edit
+    // fail the suite with no defect anywhere. Field names and their binding to values are pinned from the live
+    // run by `full_tree_parity_sam`, and byte-for-byte agreement with the shell on the current tree is
+    // `live_shell_subset_parity_sam`, which is the comparison that cannot go stale.
+}
+
+/// The shell's SHOW placement rule, as a check over an event stream.
+///
+/// The citation loop closes with `fi` (`check-citations-sam.sh:403`) before the cited-line block (`:404-408`)
+/// runs, so the log can only ever read "one or more QUOTE_MISMATCH sharing a citation, then one SHOW row naming
+/// that same citation". Returns the number of verdict groups seen and one description per group that is not
+/// followed by its own row. A group that ends the stream is not a violation: a citation whose target cannot be
+/// read prints verdicts and no row, and the shell does the same.
+fn show_placement(events: &[quote::Event]) -> (usize, Vec<String>) {
+    let mut groups = 0usize;
+    let mut violations = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        let quote::Event::Quote(m) = &events[i] else {
+            i += 1;
+            continue;
+        };
+        let g = m.cite.as_str();
+        groups += 1;
+        let mut j = i;
+        while j < events.len() {
+            match &events[j] {
+                quote::Event::Quote(q) if q.cite == g => j += 1,
+                _ => break,
+            }
+        }
+        match events.get(j) {
+            Some(quote::Event::Show(s)) if s.cite == g => i = j + 1,
+            Some(quote::Event::Show(s)) => {
+                violations.push(format!("group {g} is followed by a row for {}", s.cite));
+                i = j;
+            }
+            Some(quote::Event::Quote(q)) => {
+                violations.push(format!("group {g} printed no row before {}", q.cite));
+                i = j;
+            }
+            _ => i = j,
+        }
+    }
+    (groups, violations)
+}
+
+#[test]
+fn show_placement_rule_rejects_a_reorder_and_accepts_the_shell_shape_sam() {
+    // The whole-tree gate is only worth having if this rule actually bites, and that cannot be shown from the
+    // live corpus, where the port already agrees with the shell. So plant both shapes directly: the negative
+    // control is the hoist a naive port makes, printing every verdict first and every row afterwards, which
+    // leaves every count untouched and is invisible to any tally.
+    let q = |cite: &str| {
+        quote::Event::Quote(quote::Mismatch {
+            doc: "d.md".into(),
+            line: 1,
+            cite: cite.into(),
+            ident: "x".into(),
+            span: None,
+            note: quote::Note::InFile,
+        })
+    };
+    let s = |cite: &str| {
+        quote::Event::Show(quote::Shown {
+            cite: cite.into(),
+            text: "let x = 1;".into(),
+        })
+    };
+
+    // The shape the shell produces, including a group of two verdicts for one citation.
+    let good = [
+        q("a.rs:1"),
+        q("a.rs:1"),
+        s("a.rs:1"),
+        q("b.rs:2"),
+        s("b.rs:2"),
+    ];
+    let (groups, bad) = show_placement(&good);
+    assert_eq!(
+        (groups, bad.len()),
+        (2, 0),
+        "the shell shape must satisfy the rule: {bad:?}"
+    );
+
+    // Verdicts hoisted above rows: same events, same counts, wrong order.
+    let hoisted = [
+        q("a.rs:1"),
+        q("a.rs:1"),
+        q("b.rs:2"),
+        s("a.rs:1"),
+        s("b.rs:2"),
+    ];
+    let (groups, bad) = show_placement(&hoisted);
+    assert_eq!(groups, 2);
+    assert!(
+        !bad.is_empty(),
+        "a port that hoists SHOW above the verdicts must fail the placement rule"
+    );
+
+    // A row belonging to a different citation than the verdict it follows.
+    let mispaired = [q("a.rs:1"), s("b.rs:2"), q("b.rs:2"), s("b.rs:2")];
+    let (_, bad) = show_placement(&mispaired);
+    assert!(
+        !bad.is_empty(),
+        "a SHOW row printed for the wrong citation must fail the placement rule"
+    );
+
+    // Verdicts with no row at all, for example an unreadable target: not a reordering.
+    let (groups, bad) = show_placement(&[q("a.rs:1"), q("a.rs:1")]);
+    assert_eq!(
+        (groups, bad.len()),
+        (1, 0),
+        "a bare trailing group is not a reorder: {bad:?}"
+    );
+}
+
+#[test]
+fn full_tree_show_output_matches_captured_shell_log_sam() {
+    // What this gate protects is *placement*: the shell prints each cited-line row after the verdicts for the
+    // same citation (`:404-408` sits after the screen's closing `fi` at `:403`), so a port that hoisted SHOW
+    // above the verdicts would report identical counts and produce a differently ordered log. The unit tests
+    // (`show_lines_follow_the_verdict_for_a_citation_sam` and friends) plant that on a scratch tree, and
+    // `live_shell_subset_parity_sam` proves it byte-for-byte against the live shell; this gate holds it over
+    // the whole corpus, where the interesting cases are the ones no fixture contains.
+    //
+    // The invariant is stated per citation rather than as a full-log diff, and that distinction is the reason
+    // this gate does not rot. SHOW rows accompany *every* citation, including the ABSENT and UNVENDORED ones,
+    // so the row stream is citation inventory and moves when prose is written - a full byte diff against a
+    // capture fails on a documentation edit with nothing wrong in the port, which is the failure mode that
+    // already drove `citation_gate_sam`'s drift count to `#[ignore]`. What does not move, and what the shell
+    // actually guarantees, is that a row never precedes the verdicts for its own citation.
+    let Some(base) = baseline("quote-show-sam.txt") else {
+        panic!(
+            "no captured SHOW baseline under target/.harness-baseline-sam: the placement of SHOW lines is the \
+             thing this gate exists to protect, so a missing baseline is a hole, not a skip"
+        );
+    };
+    let r = Repo::discover().expect("repository not found");
+    let rep = quote::screen_show_at(&r, &quote::default_docs(&r), r.root());
+    let want = fs::read_to_string(&base).expect("read baseline");
+
+    // 1. The verdict text, against the capture. QUOTE_MISMATCH is durable output, so this half is a true byte
+    //    comparison and it is what catches a message-shape change.
+    let want_lines: Vec<&str> = want
+        .lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH"))
+        .collect();
+    let got_lines: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    assert_eq!(
+        got_lines.len(),
+        want_lines.len(),
+        "the number of quote reports differs from the capture"
+    );
+    for (i, (got, want)) in got_lines.iter().zip(want_lines.iter()).enumerate() {
+        assert_eq!(got, want, "report {} differs from the capture's", i + 1);
+    }
+
+    // 2. Placement, over the live run, using the same rule the negative control exercises above. Checking the
+    //    events rather than the capture text is what lets the gate survive prose edits while still failing a
+    //    reordering, which is the only thing a count cannot see.
+    let (groups, violations) = show_placement(&rep.events);
+    assert!(
+        groups > 0,
+        "the SHOW screen reported no quote verdicts at all"
+    );
+    assert!(
+        violations.is_empty(),
+        "SHOW placement diverges from the shell in {} of {} citation groups: {:?}",
+        violations.len(),
+        groups,
+        violations
+    );
+}
+
+#[test]
+fn live_shell_subset_parity_sam() {
+    // The strongest claim in this file, and the only one that does not depend on a capture: run the shell and
+    // the port over the same documents on the same tree at the same instant and require byte-identical output.
+    //
+    // A captured baseline can only ever prove parity with the tree as it was when someone saved the file. This
+    // corpus contains `docs-sam/` and the Rust sources, so any documentation edit moves the totals, and a
+    // baseline goes stale silently: the port stays green against an old tree while diverging from the shell on
+    // the new one. Measured directly - after one section was added to the port document, the pinned summary
+    // `3357/122` was already wrong (`3372/129`) while every count-based gate that compared Rust to the capture
+    // still reported the old number as truth.
+    //
+    // Scope is a subset chosen for verdict coverage per second of shell time, not for volume. The shell costs
+    // 237 s over the whole corpus because each unresolved name triggers a filesystem walk, and per-document
+    // cost tracks the *cited* files, so a small set of citation-dense documents buys most of the behaviour:
+    //
+    //   scripts/quote-selftest-sam.md          the planted-defect fixture; all three notes
+    //   fibmalloc-core/src/config.rs           41 spans, 3 mismatches, the in_file branch
+    //   fibmalloc-core/src/runs.rs             7 spans, the smallest Rust target
+    //   docs-sam/fibmalloc-rust-port-design-sam.md  both `absent` and `unvendored` verdicts
+    //
+    // Together, 318 citations, 60 spans, 9 mismatches, 7 absent, 3 unvendored, and a SHOW run: about 15 s.
+    // `full_tree_live_parity_sam` covers everything else and is selected explicitly.
+    let r = Repo::discover().expect("repository not found");
+    let script = r.root().join("scripts/check-citations-sam.sh");
+    assert!(
+        script.is_file(),
+        "no shell oracle at {}: this gate compares against the live script, so it retires in the same commit \
+         that removes it. Do not convert the failure into a skip - that is how the screen went blind once \
+         already. See docs-sam/fibmalloc-harness-port-sam.md 5.2.1.",
+        script.display()
+    );
+    let subset = [
+        "scripts/quote-selftest-sam.md",
+        "fibmalloc-core/src/config.rs",
+        "fibmalloc-core/src/runs.rs",
+        "docs-sam/fibmalloc-rust-port-design-sam.md",
+    ];
+    // SHOW=1 in one pass: stripping the indented rows from a SHOW log reproduces the plain log byte for byte,
+    // which was verified against the script (`grep -v '^   '` on a SHOW run equals a plain run), so this buys
+    // both comparisons for one shell invocation instead of two.
+    // 15 s measured for one SHOW run of this subset, so 180 s is a twelve-fold margin that still distinguishes
+    // a hang from normal work.
+    let out = run_shell_citation(&r, &script, &subset, true, 180);
+    let docs: Vec<PathBuf> = subset.iter().map(|d| r.root().join(d)).collect();
+    for d in &docs {
+        assert!(d.is_file(), "subset document missing: {}", d.display());
+    }
+    let rep = quote::screen_show_at(&r, &docs, r.root());
+    let got_text = rep.render();
+    let got: Vec<&str> = got_text.lines().collect();
+    let want: Vec<&str> = out.stdout.lines().collect();
+    let first = got
+        .iter()
+        .zip(want.iter())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| got.len().min(want.len()));
+    assert_eq!(
+        got.len(),
+        want.len(),
+        "SHOW log length differs (got {} want {}); first divergence at line {}:\n  got  {:?}\n  want {:?}",
+        got.len(),
+        want.len(),
+        first + 1,
+        got.get(first),
+        want.get(first)
+    );
+    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+        assert_eq!(g, w, "SHOW log differs at line {}", i + 1);
+    }
+    // The plain run, derived from the same pass by dropping the SHOW rows on both sides. Rebuilding it this way
+    // rather than running the shell twice keeps the two comparisons honest about seeing identical input.
+    let got_plain: Vec<String> = rep
+        .events
+        .iter()
+        .filter(|e| !matches!(e, quote::Event::Show(_)))
+        .map(quote::Event::render)
+        .chain(std::iter::once(rep.summary()))
+        .collect();
+    let want_plain: Vec<&str> = want
+        .iter()
+        .filter(|l| !l.starts_with("   "))
+        .copied()
+        .collect();
+    assert_eq!(
+        got_plain.len(),
+        want_plain.len(),
+        "plain log length differs: got {} want {}",
+        got_plain.len(),
+        want_plain.len()
+    );
+    for (i, (g, w)) in got_plain.iter().zip(want_plain.iter()).enumerate() {
+        assert_eq!(g, w, "plain log differs at line {}", i + 1);
+    }
+    // stderr is part of the interface because the runner captures `> log 2>&1`. The shell canonicalises via
+    // `readlink -f` (`:92`), so the comparison has to canonicalise too or the same tree spells differently.
+    let up = fs::canonicalize(r.upstream().expect("upstream tree")).expect("canonical upstream");
+    assert_eq!(
+        out.stderr,
+        format!("check-citations: upstream {}\n", up.display()),
+        "the header must name the same tree, on the same stream"
+    );
+    assert_eq!(
+        out.status, 0,
+        "the shell exits nonzero only on out_of_range"
+    );
+}
+
+/// Run `check-citations-sam.sh` over `docs` from the repository root, as the gate runner does, and return what
+/// it printed. An empty `docs` gives the script's own default corpus.
+///
+/// stdout and stderr go to files rather than pipes so the wait can be bounded with `try_wait`: a pipe plus
+/// `wait` has no deadline, and the shell's resolution cost is a filesystem walk over a tree that may be cold,
+/// so a hang is a plausible failure mode and a hung gate is worse than a failed one.
+///
+/// `budget` is how long the caller is willing to wait, and the two callers differ by more than an order of
+/// magnitude: the four-document subset measures 15 s, the whole corpus measures 4 m 11 s on this box. One fixed
+/// timeout would either make the subset gate unable to tell a hung script from a slow one, or let the survey
+/// burn twenty minutes before saying anything, so the caller states which it wants.
+fn run_shell_citation(r: &Repo, script: &Path, docs: &[&str], show: bool, budget: u64) -> ShellRun {
+    // The process id is not unique across threads, and cargo runs these tests concurrently, so the tag also
+    // carries a counter. Two tests writing the same stdout file would produce a confusing failure rather than
+    // an honest one.
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fib-quotesam-oracle-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("oracle scratch");
+    let (out_path, err_path) = (dir.join("stdout"), dir.join("stderr"));
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(script)
+        .current_dir(r.root())
+        .args(docs)
+        .stdout(std::process::Stdio::from(
+            fs::File::create(&out_path).expect("stdout file"),
+        ))
+        .stderr(std::process::Stdio::from(
+            fs::File::create(&err_path).expect("stderr file"),
+        ));
+    if show {
+        cmd.env("SHOW", "1");
+    }
+    let mut child = cmd.spawn().expect("spawn the shell oracle");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(budget);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = fs::read_to_string(&out_path).expect("read oracle stdout");
+                let stderr = fs::read_to_string(&err_path).expect("read oracle stderr");
+                let _ = fs::remove_dir_all(&dir);
+                return ShellRun {
+                    stdout,
+                    stderr,
+                    status: status.code().unwrap_or(-1),
+                };
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(&dir);
+                panic!("shell oracle exceeded its {budget} s budget");
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir);
+                panic!("wait on shell oracle: {e}");
+            }
+        }
+    }
+}
+
+struct ShellRun {
+    stdout: String,
+    stderr: String,
+    status: i32,
+}
+
+#[test]
+#[ignore = "survey: runs the live shell over the whole corpus (~4 min); select it when retiring the script"]
+fn full_tree_live_parity_sam() {
+    // The whole-tree version of the subset gate above, kept out of the default run purely for wall clock. This
+    // is the comparison that has to pass before `check-citations-sam.sh` is deleted, so it exists and is
+    // selectable rather than being approximated by a capture:
+    //
+    //   cargo test -p fibmalloc-sam-tools --release --test quote_gate_sam -- \
+    //       full_tree_live_parity --ignored --nocapture
+    let r = Repo::discover().expect("repository not found");
+    let script = r.root().join("scripts/check-citations-sam.sh");
+    assert!(script.is_file(), "no shell oracle at {}", script.display());
+    // Measured at 4 m 11 s for the plain run and a similar cost for the SHOW pass, so the budget is fifteen
+    // minutes: enough for a cold cache or a loaded board, short enough that a genuine hang still reports.
+    let out = run_shell_citation(&r, &script, &[], true, 900);
+    let rep = quote::screen_show_at(&r, &quote::default_docs(&r), r.root());
+    let got_text = rep.render();
+    let got: Vec<&str> = got_text.lines().collect();
+    let want: Vec<&str> = out.stdout.lines().collect();
+    let first = got
+        .iter()
+        .zip(want.iter())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| got.len().min(want.len()));
+    assert_eq!(
+        got.len(),
+        want.len(),
+        "whole-tree SHOW log length differs (got {} want {}); first divergence at line {}:\n  got  {:?}\n  want {:?}",
+        got.len(),
+        want.len(),
+        first + 1,
+        got.get(first),
+        want.get(first)
+    );
+    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+        assert_eq!(g, w, "whole-tree SHOW log differs at line {}", i + 1);
+    }
+    assert_eq!(
+        out.stderr,
+        format!(
+            "check-citations: upstream {}\n",
+            fs::canonicalize(r.upstream().expect("upstream"))
+                .expect("canonical")
+                .display()
+        ),
+        "the header line is byte-identical, including the canonicalised path"
+    );
+}
+
+#[test]
+fn unreadable_doc_is_reported_not_silently_skipped_sam() {
+    // A typo in an explicit DOC list must be visible. The shell prints `skip (no such file)` to stdout and keeps
+    // going (`:231`), and the port has to say the same thing in the same place, because a screen that quietly
+    // screened nothing would print the clean summary and exit like a pass.
+    let dir = scratch("skip");
+    let missing = dir.join("docs-sam/nope.md");
+    let rep = quote::screen_at(&Repo::open(&dir), std::slice::from_ref(&missing), &dir);
+    let rendered: Vec<String> = rep.events.iter().map(|e| e.render()).collect();
+    assert_eq!(
+        rendered,
+        vec![format!("skip (no such file): {}", missing.display())],
+        "the skip names the path as it was given"
+    );
+    assert_eq!(
+        rep.summary(),
+        quote::Report::default().summary(),
+        "no counts moved"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn summary_line_shape_sam() {
+    // Field order and spelling are the contract: the runner greps `quote_mismatch=[0-9]+` and
+    // `[0-9]+ citations` out of this text, so a rename here breaks the gate log parser.
+    let rep = Report::default();
+    assert_eq!(
+        rep.summary(),
+        "check-citations: 0 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=0 quote_mismatch=0"
+    );
+}

@@ -1,0 +1,1384 @@
+//! The quote screen, ported from `scripts/check-citations-sam.sh`.
+//!
+//! # What this screen is
+//!
+//! The citation audit proves a cited line *number* is in range. It cannot prove the line still says what the
+//! prose quotes, and that gap was paid for: a commit kept every citation in range while deleting the assertion
+//! those citations quoted, and the pipeline stayed green. The quote screen is the content check that closes it.
+//! For the one case where a backticked span and a single-line citation clearly belong together, it requires the
+//! span's identifier to appear on the cited line, or within twelve lines of it, or the run reports
+//! `QUOTE_MISMATCH`.
+//!
+//! # Why it is deliberately narrow
+//!
+//! A backtick beside a citation is a claim to be quoting code; a backtick beside a *range*, or beside two or
+//! more numbered citations, is not, because then it is guesswork which coordinate the identifier came from. So
+//! the screen runs only when the line holds exactly one numbered citation and that citation names one line. The
+//! original comments at `check-citations-sam.sh:303-307` and `:321-333` state the measurements behind each
+//! restriction, and those measurements are reproduced here rather than tidied away:
+//!
+//! * Table rows are skipped, because a cell's identifier is not a quotation of the row's single coordinate. The
+//!   shell trims leading whitespace rather than matching an indentation wildcard, so that a prose line which
+//!   merely contains a pipe is not also skipped. [`screen_applies`] keeps that distinction.
+//! * C++ targets tokenise the span; Rust targets do not. Widening tokenisation to Rust took the tree from 128
+//!   spans / 24 mismatches to 324 / 82, and almost all of it was junk: `runs.rs` yielded the token `runs`,
+//!   `config::PAGE_SIZE` yielded `config`, `CLASS_SMALL/MEDIUM/LARGE` yielded `MEDIUM`. [`cxx_tokens`] and
+//!   [`plain_identifier`] are the two rules.
+//! * One report per span: the first accepted token that cannot be found is reported and the span is done. But a
+//!   token that *is* found lets the walk continue, so a span can raise several symbol claims before one fails.
+//!
+//! # Parity, and the places this differs from the shell
+//!
+//! The shell extracts citations with `grep -oE`, which is POSIX leftmost-longest. A greedy-backtracking parser
+//! is leftmost-*first*, and the two differ whenever a shorter spelling is reachable from the same start:
+//! `foo.cxx` matches `foo.cc` if `cc` is tried before `cxx`, and `a.txt.bak` matches `a.txt`. [`cites`]
+//! enumerates every parse and keeps the longest, so it agrees with `grep -oE` by construction rather than by
+//! luck; the divergence is pinned by test.
+//!
+//! Two differences from the shell are deliberate, each pinned in `tests/quote_gate_sam.rs`:
+//!
+//! * The shell reads lines with `while IFS= read -r`, which keeps a carriage return as content; the port splits
+//!   on `\n` the same way, so CRLF documents agree rather than needing a translation.
+//! * The shell's candidate search for a bare name has no depth bound on the upstream subdirectories and a
+//!   `-maxdepth 2` bound on ours; [`ShellCandidates`] reproduces those bounds literally rather than sharing
+//!   `citation::Repo::candidates`, whose search is deliberately broader (it indexes the whole upstream tree and
+//!   the tooling crate). Two tools that disagree about what a citation could mean would produce two sets of
+//!   verdicts from one tree, so the screen's resolution is stated here and compared against the script's.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::citation::Repo;
+use crate::runner::newline_count;
+use icu_collator::options::AlternateHandling;
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale::Locale;
+
+/// How far from the cited line an identifier may sit and still count. Citing a member line while naming the
+/// enclosing struct is normal prose; the shell's window is twelve lines each way (`:373-374`).
+pub const QUOTE_WINDOW: i64 = 12;
+
+/// The extensions `cite_re` accepts at the end of a filename. Order is irrelevant here because [`cites`] keeps
+/// the longest parse rather than the first one tried, which is exactly where a shell-side alternation would
+/// have to be ordered carefully.
+const EXTENSIONS: &[&str] = &[
+    "hpp", "h", "cpp", "cc", "cxx", "rs", "py", "toml", "txt", "sh", "md",
+];
+
+/// The extensions whose target gets the wider tokenising rule (the shell's `is_cxx`, `:227`).
+const CXX_EXTENSIONS: &[&str] = &["hpp", "h", "cpp", "cc", "cxx"];
+
+/// Separators that continue one citation's coordinate spec, so `:12-20` is a single citation naming several
+/// lines. The en dash is included because the docs were written with typographic ranges.
+const SEPARATORS: &[char] = &['+', '-', ',', '–'];
+
+fn is_name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-'
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn is_word_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+fn ascii_upper_or_digit(c: u8) -> bool {
+    c.is_ascii_uppercase() || c.is_ascii_digit()
+}
+
+/// Length of the leading run of ASCII digits, in bytes (which for digits is also the character count).
+fn digit_run(i: &str) -> usize {
+    i.as_bytes()
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .count()
+}
+
+/// Length of the leading run of name characters.
+fn name_run_len(i: &str) -> usize {
+    i.char_indices()
+        .find(|(_, c)| !is_name_char(*c))
+        .map_or(i.len(), |(n, _)| n)
+}
+
+/// The byte length of the longest extension spelled at the start of `i`, or `None` if there is none. Trying
+/// every extension and keeping the longest is what makes this POSIX: a shell alternation would silently prefer
+/// `cc` over `cxx` for the same input.
+fn extension_len(i: &str) -> Option<usize> {
+    EXTENSIONS
+        .iter()
+        .filter_map(|e| i.starts_with(e).then_some(e.len()))
+        .max()
+}
+
+/// The byte length of `(:NNN(sep NNN)*)` at the start of `i`, which may be zero when no coordinate follows.
+/// Greedy over separators, which is what POSIX longest means for a `*` repetition.
+fn coord_len(i: &str) -> usize {
+    let Some(after_colon) = i.strip_prefix(':') else {
+        return 0;
+    };
+    let n = digit_run(after_colon);
+    if n == 0 {
+        return 0;
+    }
+    let mut consumed = 1 + n;
+    let mut s = &after_colon[n..];
+    loop {
+        let mut advanced = 0usize;
+        for sep in SEPARATORS {
+            let mut chars = s.chars();
+            if chars.next() == Some(*sep) {
+                let head = sep.len_utf8();
+                let tail = &s[head..];
+                let n = digit_run(tail);
+                if n > 0 {
+                    advanced = head + n;
+                    break;
+                }
+            }
+        }
+        if advanced == 0 {
+            return consumed;
+        }
+        consumed += advanced;
+        s = &s[advanced..];
+    }
+}
+
+/// The byte length of the longest citation starting exactly at byte `start`.
+///
+/// `[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*` is a chain of name runs joined by slashes, and the `\.(EXT)` must be
+/// carried by the run the chain ends in. Collecting the chain and then trying its runs deepest-first, and the
+/// dots inside a run rightmost-first, enumerates every parse in descending length order, so the first hit is
+/// the longest. That is how this matches a POSIX matcher without backtracking rules.
+fn longest_cite_at(line: &str, start: usize) -> Option<usize> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut pos = start;
+    loop {
+        let len = name_run_len(&line[pos..]);
+        if len == 0 {
+            break;
+        }
+        let end = pos + len;
+        runs.push((pos, end));
+        if line.as_bytes().get(end) == Some(&b'/') {
+            pos = end + 1;
+            continue;
+        }
+        break;
+    }
+    for (rs, re) in runs.iter().rev() {
+        let seg = &line[*rs..*re];
+        // Rightmost dot first, so the longest extension position wins.
+        let mut dots: Vec<usize> = seg.match_indices('.').map(|(o, _)| o).collect();
+        dots.sort_unstable_by(|a, b| b.cmp(a));
+        for d in dots {
+            // The extension's dot must be preceded by at least one name character *within its own run*, because
+            // the leading `[A-Za-z0-9_.-]+` is what supplies it. A dot at position 0 of a run belongs to the
+            // separator, not the name: `target/.harness-baseline-sam/` is a directory spelling and the shell
+            // matches nothing in it, whereas testing only the first run would let `/.h:1` through as `.h`.
+            if d == 0 {
+                continue;
+            }
+            let Some(ext) = extension_len(&seg[d + 1..]) else {
+                continue;
+            };
+            let abs = *rs + d + 1 + ext;
+            return Some(abs + coord_len(&line[abs..]) - start);
+        }
+    }
+    None
+}
+
+/// Every distinct citation spelling on one line, sorted, deduplicated: the shell's
+/// `grep -oE "$cite_re" | sort -u` (`:243`).
+///
+/// Leftmost-longest, and scanning resumes after each match, so `a.rs:1.rs:2` yields `a.rs:1` and nothing else (citation-check:ignore).
+pub fn cites(line: &str) -> Vec<String> {
+    sort_unique(&cited_raw(line), ambient_collation())
+}
+
+/// The citations on a line in leftmost-longest discovery order, without the shell's sort. Kept separate from
+/// [`cites`] so the extraction grammar can be tested on its own, since a sort that silently reordered would
+/// otherwise hide a parser that missed a match.
+pub fn cited_raw(line: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let b = line.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if !is_name_byte(b[i]) {
+            i += 1;
+            continue;
+        }
+        let Some(len) = longest_cite_at(line, i) else {
+            i += 1;
+            continue;
+        };
+        let m = &line[i..i + len];
+        if !out.iter().any(|c| c == m) {
+            out.push(m.to_string());
+        }
+        i += len;
+    }
+    out
+}
+
+/// How many of these citations name a line number, i.e. the shell's `nnum` (`:250-251`). The screen requires
+/// exactly one, and it is counted over numbered citations only: a line with one `arena.hpp:236` and one
+/// unnumbered `README.md` still qualifies.
+pub fn numbered_count(found: &[String]) -> usize {
+    found
+        .iter()
+        .filter(|c| {
+            let spec = &c[c.find(':').map(|i| i + 1).unwrap_or(c.len())..];
+            spec.chars().next().is_some_and(|d| d.is_ascii_digit())
+        })
+        .count()
+}
+
+/// The path portion of a citation: the shell's `${cite%%:*}` (`:257`).
+pub fn cited_file(cite: &str) -> &str {
+    match cite.find(':') {
+        Some(i) => &cite[..i],
+        None => cite,
+    }
+}
+
+/// The coordinate spec, or `None` when the citation spells no line number (the shell's
+/// `[ "$spec" = "$cite" ] && spec=` then `[ -n "$spec" ] || continue`, `:258-259` and `:286`).
+pub fn cited_spec(cite: &str) -> Option<&str> {
+    let spec = &cite[cite.find(':')? + 1..];
+    (!spec.is_empty()).then_some(spec)
+}
+
+/// True when the spec names more than one line, which disqualifies the citation: the shell skips the screen on
+/// any `*[-,+–]*` match (`:309-310`). A comma is in that set as a literal, so a trailing `,` also counts.
+pub fn spec_is_range(spec: &str) -> bool {
+    spec.chars().any(|c| SEPARATORS.contains(&c))
+}
+
+/// The first number in a spec: the shell's `grep -oE '[0-9]+' | head -1` (`:312`).
+pub fn first_line(spec: &str) -> Option<u32> {
+    let digits: String = spec
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+/// True when a line is a table row. The shell tests the leading-whitespace-trimmed line for a leading pipe
+/// (`:241-242`), so an indented row is still a row while a prose line that merely contains a pipe is not.
+pub fn is_table_row(line: &str) -> bool {
+    line.trim_start().starts_with('|')
+}
+
+/// Whether the quote screen may consider this line at all: it must hold a backtick and must not be a table row.
+pub fn screen_applies(line: &str) -> bool {
+    !is_table_row(line) && line.contains('`')
+}
+
+/// The backticked spans of a line, in order.
+///
+/// Transcribed from the shell's parameter expansion (`:314-319`), whose two asymmetries are the reason this is
+/// a loop rather than a split: `${inner%%BT*}` leaves the *entire remainder* as the span when no closing
+/// backtick exists, so a final unterminated span is still examined; and an empty span is dropped by
+/// `[ -n "$span" ] || continue`, so a doubled backtick yields nothing rather than a zero-length claim.
+pub fn backtick_spans(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    // `inner=${rest#*"$BT"}`: drop through the first backtick. No backtick ends the walk.
+    while let Some(first) = rest.find('`') {
+        let inner = &rest[first + 1..];
+        let (span, next) = match inner.find('`') {
+            // `span=${inner%%BT*}`, `rest=${inner#*"$BT"}`.
+            Some(i) => (&inner[..i], &inner[i + 1..]),
+            // `${inner%%BT*}` matches nothing without a closing backtick, so the span is all of `inner`, and
+            // `${inner#*"$BT"}` likewise leaves `rest` untouched, which ends the walk on the next pass.
+            None => (inner, inner),
+        };
+        if !span.is_empty() {
+            out.push(span);
+        }
+        rest = next;
+    }
+    out
+}
+
+/// The extension of a cited name: the shell's `case "$file" in *.hpp|*.h|...)` tests a dotted suffix, so a
+/// suffix test on the whole string would have to require the dot. `foo.sh` must not read as `*.h`.
+fn extension_of(name: &str) -> Option<&str> {
+    Path::new(name).extension().and_then(|e| e.to_str())
+}
+
+/// The shell's `is_cxx` (`:227`), applied to a *cited name*. The unvendored branch tests what the author wrote
+/// rather than the file that was found, so a citation for `run.sh` is counted as absent, not unvendored.
+fn is_cxx(name: &str) -> bool {
+    extension_of(name).is_some_and(|e| CXX_EXTENSIONS.contains(&e))
+}
+
+/// A token taken from a span, carrying what the shell's filter chain needs to decide about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Token<'a> {
+    /// The run of non-identifier characters immediately before this identifier: the shell's `$lead`.
+    ///
+    /// It is the run, not everything from the start of the span, and that distinction is load-bearing. The shell
+    /// recomputes it as `${tok%%[A-Za-z0-9_]*}` on the string that is left after earlier tokens were consumed, so
+    /// in `pow2(NEXT_SIZE) and DIRECT_CACHE_BINS` the last token's lead is a single space. Taking the whole
+    /// prefix instead would make the parenthesised-position test see the `(` from `pow2(` and report a
+    /// fabrication against a citation whose prose merely names a macro, which is the false positive this screen
+    /// has to avoid in order to stay trusted.
+    pub lead: &'a str,
+    /// The identifier itself.
+    pub id: &'a str,
+    /// The character immediately after the identifier, or `None` at end of span. The shell tests
+    /// `"$lead${tok:0:1}"`, and `${tok:0:1}` of an empty string is empty, so end-of-span contributes no
+    /// character rather than a placeholder one.
+    pub after: Option<char>,
+}
+
+/// Split a span the way the shell's C++ branch does (`:342-348`): skip a run of non-identifier characters, take
+/// an identifier run, repeat. A span with no identifier character left ends the walk.
+pub fn cxx_tokens(span: &str) -> Vec<Token<'_>> {
+    let mut out = Vec::new();
+    let mut tok = span;
+    loop {
+        // `${tok%%[A-Za-z0-9_]*}`: the leading run of non-identifier characters, which is also what the shell
+        // strips with `${tok#"$lead"}`. Measured, because the natural reading of "$lead" as the span's prefix is
+        // wrong for every token after the first.
+        let lead_len = tok
+            .char_indices()
+            .find(|(_, c)| is_ident_char(*c))
+            .map_or(tok.len(), |(i, _)| i);
+        let lead = &tok[..lead_len];
+        tok = &tok[lead_len..];
+        if tok.is_empty() {
+            break;
+        }
+        let id_len = tok
+            .char_indices()
+            .find(|(_, c)| !is_ident_char(*c))
+            .map_or(tok.len(), |(i, _)| i);
+        let (id, rest) = tok.split_at(id_len);
+        out.push(Token {
+            lead,
+            id,
+            after: rest.chars().next(),
+        });
+        tok = rest;
+    }
+    out
+}
+
+/// The shell's `expr_span` (`:340-341`): the span holds punctuation, so it quotes code rather than naming a
+/// thing. That distinction is load-bearing, because our Rust constants are SCREAMING_CASE too and accepting a
+/// bare `FIB_GUARD` against a C++ line flagged prose as a fabrication.
+pub fn is_expression_span(span: &str) -> bool {
+    span.chars().any(|c| !is_ident_char(c))
+}
+
+/// The shell's `[A-Z]*[A-Z0-9]_*[A-Z0-9]`: an ASCII capital first, then a capital-or-digit immediately before
+/// some underscore, then at least one character after that underscore ending in a capital or digit.
+///
+/// ASCII tests reproduce the glob because the ranges are ASCII-strict under the ambient UTF-8 locale, which was
+/// measured here (`case abc in [A-Z]*)` does not match) rather than assumed.
+fn all_caps_with_underscore(id: &str) -> bool {
+    let b = id.as_bytes();
+    let Some((first, rest)) = b.split_first() else {
+        return false;
+    };
+    if !first.is_ascii_uppercase() || rest.is_empty() {
+        return false;
+    }
+    if !ascii_upper_or_digit(*rest.last().unwrap()) {
+        return false;
+    }
+    b.iter()
+        .enumerate()
+        .any(|(i, c)| *c == b'_' && i >= 1 && i + 1 < b.len() && ascii_upper_or_digit(b[i - 1]))
+}
+
+/// Decide whether one token of a span against a C++ target is a symbol claim worth comparing.
+///
+/// The order is the shell's (`:349-370`) and every test carries a reason measured there:
+///
+/// * fewer than four characters: too generic to mean anything;
+/// * ending in `_`: a wildcard's join artefact, since `__default_*` tokenises to `__default_` and
+///   `MEMBARRIER_CMD_*` to `MEMBARRIER_CMD_`, neither of which is a name anyone could find on a line;
+/// * starting `__`: accepted outright, which is what makes a fabricated `__fib_*` symbol catchable;
+/// * all-caps-with-underscore: accepted only in parenthesised position, because writing `madvise(MADV_POPULATE_WRITE)`
+///   is a claim to be quoting code while a bare `DIRECT_CACHE_BINS == 8` names a concept the line relates to;
+/// * anything else: not a symbol claim against C++.
+pub fn cxx_accepts_token(span: &str, t: &Token<'_>) -> bool {
+    if t.id.chars().count() < 4 {
+        return false;
+    }
+    if t.id.ends_with('_') {
+        return false;
+    }
+    if t.id.starts_with("__") {
+        return true;
+    }
+    if !all_caps_with_underscore(t.id) {
+        return false;
+    }
+    // Parenthesised position judged on `lead` plus the following character, as the shell does: the macro that
+    // motivated this rule is an ARGUMENT, so testing only what follows would have missed it.
+    if !is_expression_span(span) {
+        return false;
+    }
+    let mut probe = t.lead.to_string();
+    probe.extend(t.after);
+    if !probe.contains('(') && !probe.contains(')') {
+        return false;
+    }
+    !t.id.bytes().any(|c| c.is_ascii_lowercase())
+}
+
+/// The Rust-target rule, unchanged since before the C++ widening (`:386-389`): the whole span must be a bare
+/// identifier of at least four characters, and not an internal symbol.
+pub fn plain_identifier(span: &str) -> Option<&str> {
+    if span.is_empty() || span.chars().any(|c| !is_ident_char(c)) {
+        return None;
+    }
+    if span.chars().count() < 4 {
+        return None;
+    }
+    if span.starts_with("__") {
+        return None;
+    }
+    Some(span)
+}
+
+/// GNU `grep -Fqw` semantics: a fixed-string occurrence bounded by non-word characters, word constituents being
+/// `[A-Za-z0-9_]` (so underscores count, and `foo_bar` does not match `foo`).
+pub fn word_matches(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    let h = haystack.as_bytes();
+    // An empty pattern is not vacuously true. `grep -Fqw -- ""` needs a *word*, and a word has to have
+    // characters in it, so it matches a line exactly when that line holds no word character at all: measured
+    // over `anything` (no match), `a b` (no match), and `!`, ` `, `!!!`, and the empty line (all match). The
+    // screen cannot reach this with a real identifier, since every accepted token is four characters or more,
+    // but the rule is reproduced rather than left as a silent `true` because this function is also the one a
+    // future caller will trust.
+    if n.is_empty() {
+        return !h.iter().any(|b| is_word_byte(*b));
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).enumerate().any(|(i, w)| {
+        w == n
+            && match i.checked_sub(1) {
+                Some(j) => !is_word_byte(h[j]),
+                None => true,
+            }
+            && match h.get(i + n.len()) {
+                Some(c) => !is_word_byte(*c),
+                None => true,
+            }
+    })
+}
+
+/// Why an identifier was not allowed at that coordinate, reported verbatim as the shell reports it, because a
+/// reader triaging a mismatch needs to know whether to fix the citation or the claim.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// The identifier occurs in the file, just not on or near the cited line.
+    InFile,
+    /// The identifier does not occur in the file at all.
+    AbsentFromFile,
+}
+
+impl Note {
+    pub fn label(self) -> &'static str {
+        match self {
+            Note::InFile => "in_file",
+            Note::AbsentFromFile => "absent_from_file",
+        }
+    }
+}
+
+/// One reported fabrication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The citing document, relative to the repository root, as the shell prints it.
+    pub doc: String,
+    /// The citing line.
+    pub line: u32,
+    /// The citation as written.
+    pub cite: String,
+    /// The identifier that could not be found.
+    pub ident: String,
+    /// The span it came from. `None` for the bare-identifier branch, whose message does not name a span because
+    /// the span and the identifier are the same text (`:397` versus `:379`).
+    pub span: Option<String>,
+    pub note: Note,
+}
+
+impl Mismatch {
+    /// Byte-identical to the shell's `echo`. The two branches spell the message differently and both spellings
+    /// are reproduced, because a downstream grep for `QUOTE_MISMATCH .* in .` distinguishes them.
+    pub fn render(&self) -> String {
+        match &self.span {
+            Some(s) => format!(
+                "QUOTE_MISMATCH {}:{} -> {} [{}] in `{}` not on or near that line ({})",
+                self.doc,
+                self.line,
+                self.cite,
+                self.ident,
+                s,
+                self.note.label()
+            ),
+            None => format!(
+                "QUOTE_MISMATCH {}:{} -> {} [{}] not on or near that line ({})",
+                self.doc,
+                self.line,
+                self.cite,
+                self.ident,
+                self.note.label()
+            ),
+        }
+    }
+}
+
+/// What the screen found over a set of documents.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Spans that raised a checkable symbol claim. This is the denominator that makes `quote_mismatch=0` mean
+    /// something: `quote_spans=0` is a screen that matched nothing, not a clean tree, which is the exact failure
+    /// the self-test was written to catch (`check-citations-sam.sh:61-65`).
+    pub spans: usize,
+    pub mismatch: usize,
+    /// Every line the shell would have printed, in the order it prints them. The four verdict kinds interleave,
+    /// because they come from one pass over one document list, so preserving the interleaving is what makes a
+    /// byte diff against the shell's log meaningful rather than just a count comparison.
+    pub events: Vec<Event>,
+    /// Citation spellings seen, which is the shell's `scanned`.
+    pub citations: usize,
+    /// Citations naming a C++ file that is not in the vendored tree. Informational: the vendoring is partial.
+    pub unvendored: usize,
+    /// Citations naming a file of any other kind that could not be found. Informational for the same reason.
+    pub absent: usize,
+    /// Out-of-range coordinates found by this screen's own pass. The citation audit does a wider range check
+    /// over whole clusters, which finds coordinates this screen's grammar ignores; its count is what the runner
+    /// reports, and this one is what the shell reported, so both exist rather than one standing in for the other.
+    pub out_of_range: usize,
+    /// Lines skipped by `citation-check:ignore`.
+    pub ignored: usize,
+}
+
+/// One citation and the text its coordinate named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// The citation as written.
+    pub cite: String,
+    /// The cited line, whitespace-trimmed and truncated the way the shell truncates it: leading whitespace
+    /// removed via `sed 's/^[[:space:]]*//'` and cut to 92 characters via `cut -c1-92`.
+    pub text: String,
+}
+
+impl Shown {
+    /// The shell's `printf '   %-30s %s\n'`, which pads the citation to thirty columns.
+    pub fn render(&self) -> String {
+        format!("   {:<30} {}", self.cite, self.text)
+    }
+}
+
+/// The shell's presentation of a cited line: trim leading whitespace, then cut to 92 characters.
+fn shown_text(line: &str) -> String {
+    let trimmed = line.trim_start_matches(|c: char| c.is_whitespace());
+    trimmed.chars().take(92).collect()
+}
+
+/// One printed verdict, of the kinds the shell interleaves in one pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A citation naming a C++ file with nothing vendored to match.
+    Unvendored {
+        doc: String,
+        line: u32,
+        cite: String,
+    },
+    /// A citation naming a file of any other kind that could not be found.
+    Absent {
+        doc: String,
+        line: u32,
+        cite: String,
+    },
+    /// A coordinate past the end of every file the cited name could mean.
+    OutOfRange {
+        doc: String,
+        line: u32,
+        cite: String,
+        /// The cited name, as `${cite%%:*}`, which is what the message names.
+        file: String,
+        /// The largest `wc -l` over all candidates, which is the bound the shell tested.
+        max_lines: u32,
+    },
+    Quote(Mismatch),
+    /// A named document that could not be read. The shell prints this to stdout (`:231`) rather than treating it
+    /// as an error, because the default corpus is a `find` result that can race a deletion, and a vanished file is
+    /// a fact about the walk rather than a verdict about the tree. Recorded here so an explicit `DOC...` list with
+    /// a typo in it cannot silently screen nothing.
+    Skipped {
+        doc: String,
+    },
+    /// The cited line itself, for triage. The shell prints these only under `SHOW=1` (`:404-409`) and they
+    /// interleave with the verdicts, because both come from the same pass over the same citation. Carrying them
+    /// as events rather than a side list is what keeps the ordering right without a second traversal.
+    Show(Shown),
+}
+
+impl Event {
+    /// Byte-identical to the shell's `echo` for each kind, including the padding after the verdict word, which
+    /// is what makes the columns line up in a log and therefore part of the interface.
+    pub fn render(&self) -> String {
+        match self {
+            Event::Unvendored { doc, line, cite } => {
+                format!("UNVENDORED   {doc}:{line} -> {cite}")
+            }
+            Event::Absent { doc, line, cite } => format!("ABSENT       {doc}:{line} -> {cite}"),
+            Event::OutOfRange {
+                doc,
+                line,
+                cite,
+                file,
+                max_lines,
+            } => format!(
+                "OUT_OF_RANGE {doc}:{line} -> {cite} ({file} has {max_lines} lines at most)"
+            ),
+            Event::Quote(m) => m.render(),
+            Event::Skipped { doc } => format!("skip (no such file): {doc}"),
+            Event::Show(s) => s.render(),
+        }
+    }
+}
+
+impl Report {
+    /// The quote mismatches, in the order they were found.
+    pub fn mismatches(&self) -> Vec<&Mismatch> {
+        self.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Quote(m) => Some(m),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The shell's summary line (`check-citations-sam.sh:413`). Field names and their order are load-bearing:
+    /// the gate runner greps `quote_mismatch=[0-9]+` and `[0-9]+ citations` out of this exact text.
+    pub fn summary(&self) -> String {
+        format!(
+            "check-citations: {} citations; out_of_range={} unvendored={} absent={} quote_spans={} quote_mismatch={}",
+            self.citations,
+            self.out_of_range,
+            self.unvendored,
+            self.absent,
+            self.spans,
+            self.mismatch
+        )
+    }
+
+    /// Every verdict in the order the shell would print it, then the summary line. This is the text the parity
+    /// gate diffs against the captured shell log, so the interleaving of verdict kinds is part of the contract.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for e in &self.events {
+            out.push_str(&e.render());
+            out.push('\n');
+        }
+        out.push_str(&self.summary());
+        out.push('\n');
+        out
+    }
+}
+
+/// One target file, with both counts the shell uses.
+struct Target {
+    lines: Vec<String>,
+    is_cxx: bool,
+    /// Whole-file text, for the `in_file` versus `absent_from_file` distinction (`:378`).
+    all: String,
+}
+
+impl Target {
+    fn line(&self, n: u32) -> Option<&str> {
+        if n == 0 {
+            return None;
+        }
+        self.lines.get((n as usize) - 1).map(String::as_str)
+    }
+
+    /// The shell's proximity allowance: `sed -n "${lo},${hi}p" | grep -Fqw`, with `lo` clamped up to 1 and `hi`
+    /// clamped down to `$max_lines`.
+    ///
+    /// `bound` is the shell's variable of that name, which is the largest `wc -l` over *every* candidate the
+    /// cited name could mean, not the length of the one file being read. That is a quirk of the script, since
+    /// the sed runs against `$target` alone, but it is the measured behaviour and a shorter bound would report
+    /// mismatches the shell did not.
+    fn contains_near(&self, first: u32, bound: u32, id: &str) -> bool {
+        let lo = (i64::from(first) - QUOTE_WINDOW).max(1);
+        let hi = (i64::from(first) + QUOTE_WINDOW).min(i64::from(bound));
+        (lo..=hi).any(|n| self.line(n as u32).is_some_and(|l| word_matches(l, id)))
+    }
+}
+
+/// The candidate set for one cited name, using the shell's search bounds rather than the audit's.
+///
+/// `resolve_candidates_uncached` (`check-citations-sam.sh:151-177`) is what the verdicts were measured against,
+/// so its directory list and depth bounds are transcribed here: a path-qualified name resolves against the repo
+/// root, the upstream root, and the working directory only; a bare name additionally searches the upstream
+/// subdirectories without a depth bound and our own bases with `-maxdepth 2`. Deliberately *not* a recursive
+/// search of the upstream root itself, because that pulls in build output and duplicates every hit the named
+/// subdirectories already report, which is the script's stated reason and is kept.
+pub struct ShellCandidates<'a> {
+    root: &'a Path,
+    upstream: Option<&'a Path>,
+    cwd: PathBuf,
+    memo: HashMap<String, Vec<PathBuf>>,
+}
+
+impl<'a> ShellCandidates<'a> {
+    /// Resolve against the process's present working directory, which is what the shell does.
+    pub fn new(repo: &'a Repo) -> Self {
+        Self::at(
+            repo,
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        )
+    }
+
+    /// Resolve against an explicitly named working directory.
+    ///
+    /// The shell tests `[ -f "$file" ]` against wherever it happens to be standing, not against its own root,
+    /// so the screen is genuinely CWD-sensitive and the count of `absent` verdicts moves with it. That is
+    /// inherited behaviour, kept rather than quietly normalised away: measured on the live tree, a run from the
+    /// repository root reports `absent=122` and a run from `fibmalloc-sam-tools` reports `absent=119`, the
+    /// difference being three citations that name files of the tooling crate by crate-relative path
+    /// (`tests/runner_gate_sam.rs`, `src/bin/fib-citation-sam.rs`, `src/citation.rs`). `run-gates-sam.sh` does
+    /// `cd "$PROJECT_DIR"` first, so the root figure is the canonical one and gates pin this argument to it.
+    pub fn at(repo: &'a Repo, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            root: repo.root(),
+            upstream: repo.upstream(),
+            cwd: cwd.into(),
+            memo: HashMap::new(),
+        }
+    }
+
+    /// Every file the name could mean, deduplicated. The shell sorts; that only affects print order here, since
+    /// [`preferred_target`] takes the minimum.
+    pub fn get(&mut self, name: &str) -> Vec<PathBuf> {
+        if let Some(hit) = self.memo.get(name) {
+            return hit.clone();
+        }
+        let out = self.search(name);
+        self.memo.insert(name.to_string(), out.clone());
+        out
+    }
+
+    fn search(&self, name: &str) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        if name.contains('/') {
+            push_file(&mut out, self.root.join(name));
+            if let Some(up) = self.upstream {
+                push_file(&mut out, up.join(name));
+            }
+            push_file(&mut out, self.cwd.join(name));
+            return out;
+        }
+        // The upstream bases, in the shell's order (`:165`), with the root itself first and deliberately not
+        // walked recursively: that pulls in build output and duplicates every hit the named subdirectories
+        // already report, which is the script's stated reason and is kept.
+        if let Some(up) = self.upstream {
+            let mut bases: Vec<(PathBuf, bool)> = vec![(up.to_path_buf(), false)];
+            bases.extend(
+                ["src", "tests", "benches", "scripts", "external"].map(|sub| (up.join(sub), true)),
+            );
+            for (base, recurse) in bases {
+                if !base.is_dir() {
+                    continue;
+                }
+                push_file(&mut out, base.join(name));
+                if recurse {
+                    collect_named(&base, name, None, &mut out);
+                }
+            }
+        }
+        // Our own bases are searched whether or not an upstream tree exists. Returning early when it does not
+        // would mean that a checkout without `fibmalloc-upstream-sam` resolved none of our own modules, so
+        // every `arena.rs:NNN` in the docs would read as unvendored and nothing would be screened at all.
+        let src = self.root.join("fibmalloc-core").join("src");
+        let tests = self.root.join("fibmalloc-core").join("tests");
+        for base in [
+            src.clone(),
+            tests,
+            self.root.join("probes-sam"),
+            self.root.join("scripts"),
+            self.root.to_path_buf(),
+        ] {
+            push_file(&mut out, base.join(name));
+            collect_named(&base, name, Some(2), &mut out);
+        }
+        out
+    }
+}
+
+fn push_file(out: &mut Vec<PathBuf>, p: PathBuf) {
+    if p.is_file() && !out.contains(&p) {
+        out.push(p);
+    }
+}
+
+/// Files named exactly `name` under `dir` at depth 1..=max (the shell's `find -name`).
+fn collect_named(dir: &Path, name: &str, max: Option<usize>, out: &mut Vec<PathBuf>) {
+    let mut walker = walkdir::WalkDir::new(dir).follow_links(false);
+    if let Some(m) = max {
+        walker = walker.max_depth(m);
+    }
+    for e in walker.into_iter().filter_map(Result::ok) {
+        if e.file_type().is_file() && e.file_name().to_string_lossy() == name {
+            push_file(out, e.into_path());
+        }
+    }
+}
+
+/// The file the shell would have compared against: its `sort -u | head -1`, using the same collation.
+///
+/// This is the one place ordering changes what is *checked*, not just what is printed, because a name that
+/// resolves to several files is screened against whichever sorts first. Using the ambient collation rather than
+/// byte order keeps the port's verdict identical to the script's on the machine the script's logs were captured
+/// on; [`Collation`] records why a hand-written byte key was measured and rejected.
+pub fn preferred_target(candidates: &[PathBuf]) -> Option<&Path> {
+    match ambient_collation() {
+        Collation::Bytes => candidates
+            .iter()
+            .min_by_key(|p| p.as_os_str().as_encoded_bytes())
+            .map(PathBuf::as_path),
+        Collation::Shifted(c) => candidates
+            .iter()
+            .min_by(|p, q| c.compare(&p.to_string_lossy(), &q.to_string_lossy()))
+            .map(PathBuf::as_path),
+    }
+}
+
+/// The largest `wc -l` over all candidates, which is the bound the shell tested against for both the range
+/// check and the window clamp. Cached per path, since the same dozen files are cited thousands of times.
+fn max_over_candidates(cands: &[PathBuf], bounds: &mut HashMap<PathBuf, u32>) -> u32 {
+    let mut max = 0u32;
+    for c in cands {
+        let n = *bounds
+            .entry(c.clone())
+            .or_insert_with(|| newline_count(c).unwrap_or(0) as u32);
+        if n > max {
+            max = n;
+        }
+    }
+    max
+}
+
+/// The numbers in a spec, in order: `grep -oE '[0-9]+'` over the spec (`:296`).
+fn spec_numbers(spec: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let b = spec.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if !b[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let n = digit_run(&spec[i..]);
+        if let Ok(v) = spec[i..i + n].parse() {
+            out.push(v);
+        }
+        i += n;
+    }
+    out
+}
+
+/// Run the quote screen over `docs` against the tree `repo` describes.
+///
+/// The pass follows the script's own structure: one loop over documents, one over lines, one over the line's
+/// citations, with verdicts appended as they are found. The shell prints as it goes and the four verdict kinds
+/// interleave, so keeping them in one ordered list is what makes a diff against its log meaningful.
+///
+/// `docs` is passed in rather than taken from [`Repo::scan_files`], because the shell's default scope is
+/// narrower than the audit's: `docs-sam/**.md` plus `fibmalloc-core/src/**.rs`, with no `probes-sam`, no
+/// `scripts/`, and no tooling crate. Screening a wider corpus would report mismatches the script never saw,
+/// which reads as a regression in the port when it is a change of scope. [`default_docs`] produces the shell's
+/// list.
+/// Screen `docs`, optionally recording the cited line for every resolvable citation.
+///
+/// `show` corresponds to the shell's `SHOW=1` (`:404-409`). It is a parameter rather than an environment
+/// variable so that a gate run and a triage run cannot silently differ: the shell's verdicts were measured with
+/// the variable unset, and a screen that read the environment would let a stray `SHOW=1` in a caller's shell
+/// change what a gate reported.
+pub fn screen(repo: &Repo, docs: &[PathBuf]) -> Report {
+    screen_with(repo, docs, false)
+}
+
+/// Screen with the resolution base and the `SHOW` flag both stated. See
+/// [`ShellCandidates::at`] for why the base is a parameter: the screen is CWD-sensitive by inheritance from the
+/// shell, and a parity gate has to say which directory it is claiming parity *from*.
+pub fn screen_at(repo: &Repo, docs: &[PathBuf], cwd: impl Into<PathBuf>) -> Report {
+    screen_with_at(repo, docs, false, cwd)
+}
+
+/// `screen_at` with `SHOW` on, for a gate that has to pin both the resolution base and the placement of the
+/// cited-line lines relative to the verdicts.
+pub fn screen_show_at(repo: &Repo, docs: &[PathBuf], cwd: impl Into<PathBuf>) -> Report {
+    screen_with_at(repo, docs, true, cwd)
+}
+
+pub fn screen_with(repo: &Repo, docs: &[PathBuf], show: bool) -> Report {
+    screen_with_at(
+        repo,
+        docs,
+        show,
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    )
+}
+
+fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<PathBuf>) -> Report {
+    let mut rep = Report::default();
+    let mut targets = ShellCandidates::at(repo, cwd);
+    let mut cache: HashMap<PathBuf, Option<Target>> = HashMap::new();
+    let mut bounds: HashMap<PathBuf, u32> = HashMap::new();
+    for doc in docs {
+        let Ok(text) = std::fs::read_to_string(doc) else {
+            // The shell prints `skip (no such file): $doc` and continues (`:231`), using the path exactly as it
+            // was given rather than a root-relative form, so the message is readable however the doc was named.
+            rep.events.push(Event::Skipped {
+                doc: doc.display().to_string(),
+            });
+            continue;
+        };
+        let rel = shell_relative(doc, repo.root());
+        for (lineno, line) in numbered_lines(&text) {
+            if line.contains("citation-check:ignore") {
+                rep.ignored += 1;
+                continue;
+            }
+            let applies = screen_applies(line);
+            let found = cites(line);
+            let nnum = numbered_count(&found);
+            rep.citations += found.len();
+            // One pass per citation, in the shell's order, printing whatever it prints. Citations are few per
+            // line so the interleaving of verdict kinds falls out of the same loop structure rather than being
+            // reassembled afterwards, which is what lets the rendered output be diffed byte for byte.
+            for cite in &found {
+                let file = cited_file(cite);
+                let cands = targets.get(file);
+                if cands.is_empty() {
+                    // The unvendored/absent split is on the *cited* name, so a doc citing `run.sh:1` that is
+                    // nowhere counts as absent even though the author may have meant a shell script.
+                    if is_cxx(file) {
+                        rep.unvendored += 1;
+                        rep.events.push(Event::Unvendored {
+                            doc: rel.clone(),
+                            line: lineno,
+                            cite: cite.clone(),
+                        });
+                    } else {
+                        rep.absent += 1;
+                        rep.events.push(Event::Absent {
+                            doc: rel.clone(),
+                            line: lineno,
+                            cite: cite.clone(),
+                        });
+                    }
+                    continue;
+                }
+                // A filename with no line number has nothing to check. The shell continues here (`:287`) before
+                // it computes any line count, so a bare `README.md` mention costs one resolution and no reads.
+                let Some(spec) = cited_spec(cite) else {
+                    continue;
+                };
+                let max_lines = max_over_candidates(&cands, &mut bounds);
+                let target = preferred_target(&cands).map(|p| p.to_path_buf());
+                for n in spec_numbers(spec) {
+                    if n > max_lines {
+                        rep.out_of_range += 1;
+                        rep.events.push(Event::OutOfRange {
+                            doc: rel.clone(),
+                            line: lineno,
+                            cite: cite.clone(),
+                            file: file.to_string(),
+                            max_lines,
+                        });
+                        // The shell `break`s out of the number loop: one report per citation, not per number.
+                        break;
+                    }
+                }
+                // The quote screen runs first, then SHOW, in that order. The shell's `SHOW=1` block is at
+                // `:404-408`, *after* the quote screen's closing `fi` at `:403`, so in a captured `--show` log a
+                // QUOTE_MISMATCH is followed by the line it claims to quote rather than preceded by it. Getting
+                // this backwards is invisible in a counts-only comparison and obvious in a diff, which is the only
+                // reason the two orderings are worth arguing about.
+                'quote: {
+                    if !(applies && nnum == 1) {
+                        break 'quote;
+                    }
+                    // A range or list anchors several lines, so the coordinate cannot name the line a quotation
+                    // belongs to, and the shell declines before ever looking for a target.
+                    if spec_is_range(spec) {
+                        break 'quote;
+                    }
+                    let Some(first) = first_line(spec) else {
+                        break 'quote;
+                    };
+                    let Some(path) = target.as_deref() else {
+                        break 'quote;
+                    };
+                    let Some(target) = load_target(path, &mut cache) else {
+                        break 'quote;
+                    };
+                    for span in backtick_spans(line) {
+                        // The citation itself is not a quotation of it.
+                        if span == cite.as_str() {
+                            continue;
+                        }
+                        if target.is_cxx {
+                            screen_cxx_span(
+                                span,
+                                At {
+                                    doc: &rel,
+                                    line: lineno,
+                                    cite,
+                                },
+                                target,
+                                first,
+                                max_lines,
+                                &mut rep,
+                            );
+                            continue;
+                        }
+                        let Some(id) = plain_identifier(span) else {
+                            continue;
+                        };
+                        rep.spans += 1;
+                        if target.line(first).is_some_and(|l| word_matches(l, id))
+                            || target.contains_near(first, max_lines, id)
+                        {
+                            continue;
+                        }
+                        rep.mismatch += 1;
+                        rep.events.push(Event::Quote(Mismatch {
+                            doc: rel.clone(),
+                            line: lineno,
+                            cite: cite.clone(),
+                            ident: id.to_string(),
+                            // The bare-identifier branch prints no span: the span is the identifier.
+                            span: None,
+                            note: if word_matches(&target.all, id) {
+                                Note::InFile
+                            } else {
+                                Note::AbsentFromFile
+                            },
+                        }));
+                    }
+                }
+                if show {
+                    // The shell prints for any citation with a coordinate and a resolvable target, ranges
+                    // included, which is what makes it useful for triaging an out-of-range line. `sed -n "${first}p"`
+                    // prints nothing but still runs the `printf` when the coordinate is past the end of *this*
+                    // candidate (the range check above is satisfied by the largest candidate, not the chosen one),
+                    // so the line is emitted with an empty tail rather than skipped.
+                    if let (Some(path), Some(first)) = (target.as_deref(), first_line(spec)) {
+                        let text = load_target(path, &mut cache)
+                            .and_then(|t| t.line(first).map(str::to_owned))
+                            .map(|l| shown_text(&l))
+                            .unwrap_or_default();
+                        rep.events.push(Event::Show(Shown {
+                            cite: cite.clone(),
+                            text,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    rep
+}
+
+/// Where a verdict is reported from: the document, the line, and the citation that anchored the comparison.
+///
+/// Carried as one value because the screening helpers otherwise need a positional argument per field, and the
+/// order of three same-typed arguments is exactly the kind of mistake a compiler cannot catch for you.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    doc: &'a str,
+    line: u32,
+    cite: &'a str,
+}
+
+/// The C++ branch: tokenise the span and compare each accepted claim, continuing past the ones that hold so a
+/// span can make several claims, and stopping at the first that does not.
+fn screen_cxx_span(
+    span: &str,
+    at: At<'_>,
+    target: &Target,
+    first: u32,
+    bound: u32,
+    rep: &mut Report,
+) {
+    for t in cxx_tokens(span) {
+        if !cxx_accepts_token(span, &t) {
+            continue;
+        }
+        rep.spans += 1;
+        if target.line(first).is_some_and(|l| word_matches(l, t.id)) {
+            continue;
+        }
+        if target.contains_near(first, bound, t.id) {
+            continue;
+        }
+        rep.mismatch += 1;
+        rep.events.push(Event::Quote(Mismatch {
+            doc: at.doc.to_string(),
+            line: at.line,
+            cite: at.cite.to_string(),
+            ident: t.id.to_string(),
+            span: Some(span.to_string()),
+            note: if word_matches(&target.all, t.id) {
+                Note::InFile
+            } else {
+                Note::AbsentFromFile
+            },
+        }));
+        // A backtick is a single claim, so one line must not yield two reports from one span.
+        break;
+    }
+}
+
+/// Read a target once per run. A file that cannot be read is treated as unresolved rather than as empty, so a
+/// permission error cannot turn into a fabricated `absent_from_file` report.
+fn load_target<'c>(
+    path: &Path,
+    cache: &'c mut HashMap<PathBuf, Option<Target>>,
+) -> Option<&'c Target> {
+    let key = path.to_path_buf();
+    if !cache.contains_key(&key) {
+        let read = std::fs::read_to_string(&key).ok().map(|text| {
+            // The shell tests `is_cxx "$target"`, the file it found, not the name the author wrote
+            // (`:334`), so the decision comes from the resolved path.
+            let is_cxx = is_cxx(&key.display().to_string());
+            Target {
+                lines: text.split('\n').map(str::to_string).collect(),
+                is_cxx,
+                all: text,
+            }
+        });
+        cache.insert(key.clone(), read);
+    }
+    cache.get(&key)?.as_ref()
+}
+
+/// Number the lines the way `while IFS= read -r line || [ -n "$line" ]` does: a file ending in a newline has no
+/// extra final line, and a file not ending in one still gets its last partial line counted.
+fn numbered_lines(text: &str) -> Vec<(u32, &str)> {
+    let mut out = Vec::new();
+    let mut n = 0u32;
+    let mut rest = text;
+    while !rest.is_empty() {
+        n += 1;
+        match rest.find('\n') {
+            Some(i) => {
+                out.push((n, &rest[..i]));
+                rest = &rest[i + 1..];
+            }
+            None => {
+                out.push((n, rest));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The path as the shell prints it: `${doc#"$root/"}`, which leaves a path outside the root untouched.
+fn shell_relative(doc: &Path, root: &Path) -> String {
+    match doc.strip_prefix(root) {
+        Ok(rel) => rel.display().to_string(),
+        Err(_) => doc.display().to_string(),
+    }
+}
+
+/// The documents the shell screens when called with no arguments: `find docs-sam -name '*.md'` and
+/// `find fibmalloc-core/src -name '*.rs'`, concatenated and sorted (`:204-220`).
+///
+/// An empty result is the shell's exit-2 case: a tree that does not look like this project. Screening nothing and
+/// reporting `quote_spans=0` is the green-from-checking-nothing defect the script was rewritten to remove, so a
+/// caller must distinguish it, which [`is_vacuous`] exists for.
+pub fn default_docs(repo: &Repo) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    collect_ext(&repo.root().join("docs-sam"), "md", &mut out);
+    collect_ext(
+        &repo.root().join("fibmalloc-core").join("src"),
+        "rs",
+        &mut out,
+    );
+    // The shell sorts this list under the ambient collation (`scripts/check-citations-sam.sh:209`), and the list
+    // order is the order verdict lines print in, so a byte-order sort here would show up as a diff against the
+    // script's log even with identical content. Measured on this tree the two agree, but agreement by accident is
+    // not a parity argument.
+    let coll = ambient_collation();
+    let mut strs: Vec<String> = out
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    strs = sort_unique(&strs, coll);
+    strs.into_iter().map(PathBuf::from).collect()
+}
+
+fn collect_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            collect_ext(&p, ext, out);
+        } else if p.extension().and_then(|e| e.to_str()) == Some(ext) {
+            out.push(p);
+        }
+    }
+}
+
+/// Whether a run checked nothing it could have. Same reasoning as the citation audit's `is_vacuous`: a screen
+/// that matched no citation is not a pass.
+pub fn is_vacuous(rep: &Report) -> Option<String> {
+    if rep.citations == 0 {
+        return Some("no citation was parsed by the quote screen".to_string());
+    }
+    if rep.spans == 0 {
+        return Some("no backticked span was compared by the quote screen".to_string());
+    }
+    None
+}
+/// The ordering the shell's `sort -u` imposes, reproduced in-process.
+///
+/// This is load-bearing, not cosmetic. The reference implementation pipes candidates through `sort -u`
+/// (`scripts/check-citations-sam.sh:191`) and takes `head -1` as the file a citation is compared against
+/// (`:277`), so the order decides a verdict whenever a name resolves to more than one file, and it also decides
+/// the order verdict lines print in. Replacing it with byte order was measured to move verdict lines and to
+/// reorder a substantial fraction of the lines that cite more than one file on this tree, which breaks the
+/// byte-exact comparison against the log `scripts/run-gates-sam.sh:290` captures.
+///
+/// So the order is taken from the same environment `sort` reads. glibc uses two regimes here, both measured on
+/// this machine:
+///
+/// * `C`, `POSIX`, and `C.UTF-8` collate by codepoint, which for UTF-8 text is byte order. `LC_ALL=C sort -u`
+///   over `Foo foo _a atomic.hpp:9 atomic.hpp:10` gives `Foo|_a|atomic.hpp:10|atomic.hpp:9|foo` (citation-check:ignore): uppercase
+///   first, underscore before letters, and `:10` before `:9` because digits compare one at a time.
+/// * A named locale such as `en_US.UTF-8`, which is this box's `LANG`, ignores punctuation at the primary level.
+///   That is why `sort -u` puts `atomic.hpp:10` before `__backoff.hpp:9` and `_a` before `ya` (citation-check:ignore). It is the Unicode
+///   collation algorithm with shifted variable weighting, so it is reproduced by running that algorithm rather
+///   than by inventing a key that happens to agree today.
+///
+/// Agreement is measured, not assumed, and `sort_unique_matches_live_sort_over_the_corpus_sam` re-measures it on
+/// every run: over every corpus line that cites more than one file, ICU with `AlternateHandling::Shifted`
+/// produces exactly the order the live `sort -u` does, while byte order diverges on some of them. The collator
+/// also reproduces the pairs a naive key gets wrong, `foo` before `Foo` (both kept, lowercase first) and
+/// `atomic.hpp:10` before `__backoff.hpp:9` (citation-check:ignore: this line names an ordering example, not a file)
+///
+/// One divergence from glibc is known and is deliberately left unfixed. When two names are equal once
+/// punctuation is ignored, glibc puts the punctuated spelling first (`a-b.hpp` before `ab.hpp`, and
+/// `a--b|a-b|a_b|ab` in general) while ICU ranks on the unshifted spelling first. It cannot be patched with a
+/// byte-order fallback, because glibc does not use one either: `axyz` sorts before `a-z-y-x` there, where bytes
+/// would reverse them. No such pair exists in this corpus, so the choice is the measured-correct algorithm with
+/// the residual case pinned by test rather than a heuristic that trades a known divergence for an unmeasured one.
+#[derive(Clone, Copy)]
+pub enum Collation {
+    /// Codepoint order: what `sort` does under `C`, `POSIX`, and `C.UTF-8`.
+    Bytes,
+    /// The Unicode collation algorithm with variable weighting shifted, as a UTF-8 locale's glibc runs it.
+    Shifted(&'static CollatorBorrowed<'static>),
+}
+
+static COLLATION: OnceLock<Collation> = OnceLock::new();
+
+/// Convert a POSIX locale name to the BCP-47 spelling ICU wants, so the collation follows the environment
+/// rather than being hardcoded.
+///
+/// This matters because `LANG` on this machine is `en_US.UTF-8`, which is not a tag. ICU rejects it outright;
+/// parsing it as `en_US.UTF-8` fails, and the first version of this function silently fell back to byte order on
+/// that error, which reproduced the bug it was written to fix. POSIX spells the same locale as
+/// `language[_territory][.codeset][@modifier]`. The codeset is not part of collation for the locales that occur
+/// here and ICU takes it as a separate concept, so it is dropped; a modifier such as `@euro` is dropped too,
+/// because ICU carries those as a keyword rather than a subtag, and honouring half a locale silently would be
+/// worse than using the base ordering it names.
+fn locale_tag(name: &str) -> Option<String> {
+    let base = name.split('@').next()?.split('.').next()?;
+    let mut parts = base.split(['_', '-']);
+    let lang = parts.next()?.trim();
+    if lang.is_empty() {
+        return None;
+    }
+    let region = parts.next().map(str::trim).filter(|r| !r.is_empty());
+    Some(match region {
+        Some(r) => format!("{lang}-{r}"),
+        None => lang.to_string(),
+    })
+}
+
+/// Build a shifted collator for the POSIX locale name `name`, or `None` when it cannot be parsed or the locale
+/// has no collation data compiled in. Returning `None` is what lets the caller fall back to byte order, which is
+/// deterministic and is what `sort` does under `C`; guessing at an ordering would not be.
+fn shifted_collator(name: &str) -> Option<&'static CollatorBorrowed<'static>> {
+    let tag = locale_tag(name)?;
+    let loc: Locale = Locale::try_from_str(&tag).ok()?;
+    let prefs = CollatorPreferences::from(&loc);
+    let mut opts = icu_collator::options::CollatorOptions::default();
+    opts.alternate_handling = Some(AlternateHandling::Shifted);
+    Some(Box::leak(Box::new(Collator::try_new(prefs, opts).ok()?)))
+}
+
+/// The ambient collation, resolved on first use and then fixed for the process.
+///
+/// Cached because the screen sorts on every citing line, and because an ordering that changed part-way through a
+/// run would be worse than a consistently wrong one: verdicts would depend on which line triggered the change.
+pub fn ambient_collation() -> Collation {
+    *COLLATION.get_or_init(|| {
+        // glibc's precedence, and an empty value counts as unset at each step.
+        let name = ["LC_ALL", "LC_COLLATE", "LANG"]
+            .iter()
+            .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+            .unwrap_or_default();
+        if name.is_empty() || name == "C" || name == "POSIX" || name.starts_with("C.") {
+            return Collation::Bytes;
+        }
+        match shifted_collator(&name) {
+            Some(c) => Collation::Shifted(c),
+            None => Collation::Bytes,
+        }
+    })
+}
+
+/// Whether the ambient locale resolves to plain byte order. Exposed so a gate can state which of the two
+/// orderings it is asserting against instead of silently passing under both.
+pub fn ambient_collation_is_byte_order() -> bool {
+    matches!(ambient_collation(), Collation::Bytes)
+}
+
+/// Order and deduplicate exactly as `printf '%s\n' ... | sort -u`: the sort is by collation, but `-u` removes
+/// only byte-identical lines, which is what keeps `foo` and `Foo` both present even though they tie until the
+/// tertiary level.
+pub fn sort_unique(items: &[String], coll: Collation) -> Vec<String> {
+    let mut out = items.to_vec();
+    match coll {
+        Collation::Bytes => out.sort(),
+        Collation::Shifted(c) => out.sort_by(|a, b| c.compare(a, b)),
+    }
+    out.dedup();
+    out
+}
