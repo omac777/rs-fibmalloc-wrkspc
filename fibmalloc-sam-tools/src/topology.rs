@@ -152,9 +152,16 @@ pub fn target_dir(root: &Path) -> PathBuf {
 /// The chosen path is recorded in the report, so a verdict states which artefact it describes.
 pub fn default_rlib(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
-        let abs = if p.is_absolute() { p.to_path_buf() } else { workspace_root()?.join(p) };
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            workspace_root()?.join(p)
+        };
         if !abs.is_file() {
-            return Err(format!("no archive at {} (named explicitly, so no fallback was tried)", abs.display()));
+            return Err(format!(
+                "no archive at {} (named explicitly, so no fallback was tried)",
+                abs.display()
+            ));
         }
         return Ok(abs);
     }
@@ -244,7 +251,10 @@ pub fn parse_archive(bytes: &[u8]) -> Result<Vec<Member>, String> {
             skipped.push("// (long-name table)".to_string());
         } else {
             let name = member_name(&raw, &strings)?;
-            out.push(Member { name, data: payload.to_vec() });
+            out.push(Member {
+                name,
+                data: payload.to_vec(),
+            });
         }
         pos = end + (size % 2);
     }
@@ -263,15 +273,15 @@ pub fn parse_archive(bytes: &[u8]) -> Result<Vec<Member>, String> {
 
 /// Read one 60-byte member header, returning the raw name field, the payload size, and the payload offset.
 fn member_header(bytes: &[u8], at: usize) -> Result<(String, usize, usize), String> {
-    let rec = bytes
-        .get(at..at + 60)
-        .ok_or_else(|| format!("the member header at offset {at} runs past the end of the archive"))?;
+    let rec = bytes.get(at..at + 60).ok_or_else(|| {
+        format!("the member header at offset {at} runs past the end of the archive")
+    })?;
     let field = |s: usize, e: usize| String::from_utf8_lossy(&rec[s..e]).trim_end().to_string();
     let name = field(0, 16);
     let raw_size = field(48, 58);
-    let size = raw_size
-        .parse::<usize>()
-        .map_err(|e| format!("the member at offset {at} has size field {raw_size:?}, which is not a number: {e}"))?;
+    let size = raw_size.parse::<usize>().map_err(|e| {
+        format!("the member at offset {at} has size field {raw_size:?}, which is not a number: {e}")
+    })?;
     if rec[58..60] != *b"`\n" {
         return Err(format!(
             "the member at offset {at} ends its header with {:?} rather than the ar backtick-newline terminator, \
@@ -288,14 +298,20 @@ fn member_header(bytes: &[u8], at: usize) -> Result<(String, usize, usize), Stri
 /// is the very first long name, which in this crate's rlib is the first codegen object.
 fn member_name(raw: &str, strings: &[u8]) -> Result<String, String> {
     if let Some(rest) = raw.strip_prefix('/') {
-        let off = rest
-            .parse::<usize>()
-            .map_err(|e| format!("long-name field {raw:?} is not an offset into the string table: {e}"))?;
+        let off = rest.parse::<usize>().map_err(|e| {
+            format!("long-name field {raw:?} is not an offset into the string table: {e}")
+        })?;
         let blob = strings.get(off..).ok_or_else(|| {
-            format!("long-name offset {off} is past the end of the {}-byte string table", strings.len())
+            format!(
+                "long-name offset {off} is past the end of the {}-byte string table",
+                strings.len()
+            )
         })?;
         // Entries are newline-terminated; BSD archives append a slash and a timestamp, which is not part of the name.
-        let end = blob.iter().position(|&b| b == b'\n' || b == b'/').unwrap_or(blob.len());
+        let end = blob
+            .iter()
+            .position(|&b| b == b'\n' || b == b'/')
+            .unwrap_or(blob.len());
         let name = String::from_utf8_lossy(&blob[..end]).to_string();
         if name.is_empty() {
             return Err(format!("long-name offset {off} resolved to an empty name"));
@@ -313,10 +329,16 @@ fn member_name(raw: &str, strings: &[u8]) -> Result<String, String> {
 /// indexing, so a malformed object produces a message naming the offending number instead of a panic in a gate.
 pub fn parse_elf_sections(bytes: &[u8]) -> Result<Vec<Section>, String> {
     if bytes.len() < 64 {
-        return Err(format!("object is {} bytes, too short for a 64-byte ELF header", bytes.len()));
+        return Err(format!(
+            "object is {} bytes, too short for a 64-byte ELF header",
+            bytes.len()
+        ));
     }
     if bytes[0..4] != ELF_MAGIC {
-        return Err(format!("object starts with {:?}, not the ELF magic", &bytes[0..4]));
+        return Err(format!(
+            "object starts with {:?}, not the ELF magic",
+            &bytes[0..4]
+        ));
     }
     if bytes[4] != 2 {
         return Err(format!(
@@ -333,14 +355,22 @@ pub fn parse_elf_sections(bytes: &[u8]) -> Result<Vec<Section>, String> {
     }
     let u16le = |i: usize| usize::from(u16::from_le_bytes([bytes[i], bytes[i + 1]]));
     let u32le = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-    let u64le = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().expect("8 bytes checked by caller bound"));
+    let u64le = |i: usize| {
+        u64::from_le_bytes(
+            bytes[i..i + 8]
+                .try_into()
+                .expect("8 bytes checked by caller bound"),
+        )
+    };
 
     let sh_off = u64le(0x28) as usize;
     let sh_ent = u16le(0x3a);
     let sh_num = u16le(0x3c);
     let sh_str = u16le(0x3e);
     if sh_ent < 64 {
-        return Err(format!("section header entry size is {sh_ent}; ELF64 needs at least 64"));
+        return Err(format!(
+            "section header entry size is {sh_ent}; ELF64 needs at least 64"
+        ));
     }
     if sh_num == 0 {
         return Err("object declares zero section headers".into());
@@ -354,7 +384,9 @@ pub fn parse_elf_sections(bytes: &[u8]) -> Result<Vec<Section>, String> {
         ));
     }
     if sh_str >= sh_num {
-        return Err(format!("shstrndx {sh_str} is outside a table of {sh_num} headers"));
+        return Err(format!(
+            "shstrndx {sh_str} is outside a table of {sh_num} headers"
+        ));
     }
     let str_hdr = sh_off + sh_ent * sh_str;
     let str_off = u64le(str_hdr + 0x18) as usize;
@@ -424,7 +456,13 @@ pub fn scan_archive(bytes: &[u8], expects: &[Expect]) -> Result<Report, String> 
         return Err("no tables were requested, so the scan could only ever prove nothing".into());
     }
     let members = parse_archive(bytes)?;
-    let mut tables: Vec<Table> = expects.iter().map(|e| Table { name: e.name.to_string(), copies: Vec::new() }).collect();
+    let mut tables: Vec<Table> = expects
+        .iter()
+        .map(|e| Table {
+            name: e.name.to_string(),
+            copies: Vec::new(),
+        })
+        .collect();
     let mut objects = 0usize;
     let mut sections_total = 0usize;
     let mut object_names = Vec::new();
@@ -434,15 +472,23 @@ pub fn scan_archive(bytes: &[u8], expects: &[Expect]) -> Result<Report, String> 
             non_objects.push(m.name.clone());
             continue;
         }
-        let secs = parse_elf_sections(&m.data)
-            .map_err(|e| format!("could not read the sections of archive member {}: {e}", m.name))?;
+        let secs = parse_elf_sections(&m.data).map_err(|e| {
+            format!(
+                "could not read the sections of archive member {}: {e}",
+                m.name
+            )
+        })?;
         objects += 1;
         sections_total += secs.len();
         object_names.push(m.name.clone());
         for s in secs {
             for (i, e) in expects.iter().enumerate() {
                 if holds_table(&s.name, e.name) {
-                    tables[i].copies.push(Found { section: s.name.clone(), size: s.size, object: m.name.clone() });
+                    tables[i].copies.push(Found {
+                        section: s.name.clone(),
+                        size: s.size,
+                        object: m.name.clone(),
+                    });
                 }
             }
         }
@@ -452,7 +498,11 @@ pub fn scan_archive(bytes: &[u8], expects: &[Expect]) -> Result<Report, String> 
             "the archive holds {} member(s) and none is an ELF object, so no table could be counted. Members: {}. \
              A scan that found no object is not a pass.",
             members.len(),
-            members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
+            members
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     Ok(Report {
@@ -499,7 +549,11 @@ impl Report {
 
     /// Tables absent everywhere. Not a pass: the gate was asked to check them and could not.
     pub fn missing(&self) -> Vec<&str> {
-        self.tables.iter().filter(|t| t.copies() == 0).map(|t| t.name.as_str()).collect()
+        self.tables
+            .iter()
+            .filter(|t| t.copies() == 0)
+            .map(|t| t.name.as_str())
+            .collect()
     }
 
     /// A single copy whose size is not the expected one, which is the structure-changed-without-asking case.
@@ -520,12 +574,16 @@ impl Report {
     /// mis-sized. A caller that wants the reasons should read the three accessors, since a boolean alone hides which
     /// kind of problem occurred.
     pub fn is_clean(&self, expects: &[Expect]) -> bool {
-        self.missing().is_empty() && self.duplicated().is_empty() && self.mismatched(expects).is_empty()
+        self.missing().is_empty()
+            && self.duplicated().is_empty()
+            && self.mismatched(expects).is_empty()
     }
 
     /// True when the scan proved nothing: no objects, no sections, or no table found anywhere.
     pub fn is_vacuous(&self) -> bool {
-        self.objects == 0 || self.sections_total == 0 || self.tables.iter().all(|t| t.copies.is_empty())
+        self.objects == 0
+            || self.sections_total == 0
+            || self.tables.iter().all(|t| t.copies.is_empty())
     }
 
     /// The report in the retired script's column layout, so a recorded run can be compared line for line, plus the
@@ -537,7 +595,11 @@ impl Report {
             objects = self.objects,
             secs = self.sections_total,
             bytes = self.bytes,
-            src = if self.source.is_empty() { "<memory>" } else { &self.source },
+            src = if self.source.is_empty() {
+                "<memory>"
+            } else {
+                &self.source
+            },
         );
         out.push('\n');
         for e in expects {
@@ -564,7 +626,10 @@ impl Report {
             ));
         }
         if !self.non_objects.is_empty() {
-            out.push_str(&format!("non-object members skipped: {}\n", self.non_objects.join(", ")));
+            out.push_str(&format!(
+                "non-object members skipped: {}\n",
+                self.non_objects.join(", ")
+            ));
         }
         if !self.object_names.is_empty() {
             out.push_str(&format!("objects read: {}\n", self.object_names.join(", ")));
@@ -584,7 +649,10 @@ pub fn scan_path(path: &Path, expects: &[Expect]) -> Result<Report, String> {
     f.read_to_end(&mut buf)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if buf.is_empty() {
-        return Err(format!("{} is empty, so nothing could be checked", path.display()));
+        return Err(format!(
+            "{} is empty, so nothing could be checked",
+            path.display()
+        ));
     }
     let mut r = scan_archive(&buf, expects)?;
     r.source = path.display().to_string();

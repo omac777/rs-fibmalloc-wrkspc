@@ -140,8 +140,13 @@ fn topology_long_name_at_string_table_offset_zero_is_a_member_sam() {
         .parse()
         .expect("the string table's size field must be a number");
     let second = 8 + 60 + first_size + (first_size % 2);
-    let raw_field = String::from_utf8_lossy(&archive[second..second + 16]).trim_end().to_string();
-    assert_eq!(raw_field, "/0", "the first long member's name field must literally be /0");
+    let raw_field = String::from_utf8_lossy(&archive[second..second + 16])
+        .trim_end()
+        .to_string();
+    assert_eq!(
+        raw_field, "/0",
+        "the first long member's name field must literally be /0"
+    );
     let members = topology::parse_archive(&archive).expect("a /0 member must parse as a file");
     assert_eq!(members.len(), 1, "the /0 member must survive: {members:?}");
     assert_eq!(members[0].name, long);
@@ -153,7 +158,11 @@ fn topology_long_name_at_string_table_offset_zero_is_a_member_sam() {
     let both = fixture_archive(&[(a, b"one"), (b, b"two")]);
     let m = topology::parse_archive(&both).expect("both long members must parse");
     let names: Vec<&str> = m.iter().map(|x| x.name.as_str()).collect();
-    assert_eq!(names, vec![a, b], "no long-named member may be dropped: {names:?}");
+    assert_eq!(
+        names,
+        vec![a, b],
+        "no long-named member may be dropped: {names:?}"
+    );
 }
 
 /// Before trusting a measurement, prove the reader understands the file it is given. This builds an archive in
@@ -169,8 +178,15 @@ fn topology_archive_parser_reads_long_names_sam() {
     let long = "fibmalloc_core-06ed34e6d5821e44.aff7b440489e5809-cgu.0.rcgu.o";
     let archive = fixture_archive(&[(long, b"not-an-elf-but-name-matters")]);
     let members = topology::parse_archive(&archive).expect("the fixture archive must parse");
-    assert_eq!(members.len(), 1, "expected exactly one file member, got {members:?}");
-    assert_eq!(members[0].name, long, "the long name must round-trip through the string table");
+    assert_eq!(
+        members.len(),
+        1,
+        "expected exactly one file member, got {members:?}"
+    );
+    assert_eq!(
+        members[0].name, long,
+        "the long name must round-trip through the string table"
+    );
     // The payload must be preserved byte for byte, including odd-length padding handling.
     assert_eq!(members[0].data, b"not-an-elf-but-name-matters");
 
@@ -205,7 +221,11 @@ fn topology_rejects_non_archive_instead_of_reading_it_as_empty_sam() {
     let mut bad = fixture_archive(&[("lib.rmeta", b"abcd")]);
     // The first member's terminator sits at magic(8) + name(16) + mtime(12) + uid(6) + gid(6) + mode(8) + size(10).
     let term = 8 + 58;
-    assert_eq!(&bad[term..term + 2], b"`\n", "the fixture must use the GNU terminator before it is corrupted");
+    assert_eq!(
+        &bad[term..term + 2],
+        b"`\n",
+        "the fixture must use the GNU terminator before it is corrupted"
+    );
     bad[term] = b'X';
     let e3 = topology::parse_archive(&bad).unwrap_err();
     assert!(
@@ -216,7 +236,10 @@ fn topology_rejects_non_archive_instead_of_reading_it_as_empty_sam() {
     let mut nosize = fixture_archive(&[("lib.rmeta", b"abcd")]);
     nosize[8 + 48..8 + 58].copy_from_slice(b"not-a-numb");
     let e4 = topology::parse_archive(&nosize).unwrap_err();
-    assert!(e4.contains("not a number"), "an unreadable size field must be named: {e4}");
+    assert!(
+        e4.contains("not a number"),
+        "an unreadable size field must be named: {e4}"
+    );
 }
 
 /// A non-ELF64-little object must be refused rather than silently yield no sections. An empty section list from a
@@ -230,18 +253,27 @@ fn topology_rejects_non_elf64_object_sam() {
     o32[4] = 1;
     o32[5] = 1;
     let e = topology::parse_elf_sections(&o32).unwrap_err();
-    assert!(e.contains("class 1"), "a 32-bit object must name its class: {e}");
+    assert!(
+        e.contains("class 1"),
+        "a 32-bit object must name its class: {e}"
+    );
     // Little-endian flag cleared, i.e. big-endian.
     let mut be = vec![0u8; 64];
     be[0..4].copy_from_slice(b"\x7fELF");
     be[4] = 2;
     be[5] = 2;
     let e = topology::parse_elf_sections(&be).unwrap_err();
-    assert!(e.contains("endian"), "endianness must be reported, not assumed: {e}");
+    assert!(
+        e.contains("endian"),
+        "endianness must be reported, not assumed: {e}"
+    );
     // Something that is not an object at all, long enough to clear the length check so the magic is what rejects it.
     let junk = vec![b'Z'; 96];
     let e = topology::parse_elf_sections(&junk).unwrap_err();
-    assert!(e.contains("ELF magic"), "a non-object must be named as one: {e}");
+    assert!(
+        e.contains("ELF magic"),
+        "a non-object must be named as one: {e}"
+    );
 }
 
 /// The section-name matcher must not count a table because some other name mentions it. Mangled names have no dots
@@ -250,7 +282,10 @@ fn topology_rejects_non_elf64_object_sam() {
 fn topology_holds_table_matches_mangled_tail_only_sam() {
     // The real shape of a Rust-mangled rodata section for one of these statics.
     let real = ".rodata._RNvNtCsf6FCLnrqKeH_14fibmalloc_core8topology8TOPOLOGY";
-    assert!(topology::holds_table(real, "TOPOLOGY"), "the actual emitted name must match");
+    assert!(
+        topology::holds_table(real, "TOPOLOGY"),
+        "the actual emitted name must match"
+    );
     // A longer identifier that merely ends with the same letters must not match, because the character before the
     // tail is part of a different symbol name rather than a mangled length digit or a namespace separator.
     assert!(
@@ -259,12 +294,21 @@ fn topology_holds_table_matches_mangled_tail_only_sam() {
     );
     // A text or bss section is not a read-only table copy.
     assert!(
-        !topology::holds_table(".text._RNvNtX_14fibmalloc_core8topology8TOPOLOGY", "TOPOLOGY"),
+        !topology::holds_table(
+            ".text._RNvNtX_14fibmalloc_core8topology8TOPOLOGY",
+            "TOPOLOGY"
+        ),
         "only .rodata counts as an emitted table"
     );
     // The digit-prefixed form is the mangle for a length, and a dot is the plain-data form; both are real.
-    assert!(topology::holds_table(".rodata.8TOPOLOGY", "TOPOLOGY"), "a mangled length must be accepted");
-    assert!(topology::holds_table(".rodata.core.TOPOLOGY", "TOPOLOGY"), "a dotted tail must be accepted");
+    assert!(
+        topology::holds_table(".rodata.8TOPOLOGY", "TOPOLOGY"),
+        "a mangled length must be accepted"
+    );
+    assert!(
+        topology::holds_table(".rodata.core.TOPOLOGY", "TOPOLOGY"),
+        "a dotted tail must be accepted"
+    );
 }
 
 // ------------------------------------------------------- the literals are not stale
@@ -314,7 +358,10 @@ fn topology_expected_sizes_agree_with_the_structures_sam() {
 #[test]
 fn topology_gate_tables_emitted_once_sam() {
     let r = report();
-    assert!(!r.is_vacuous(), "the scan proved nothing, so a pass here would be meaningless: {r:?}");
+    assert!(
+        !r.is_vacuous(),
+        "the scan proved nothing, so a pass here would be meaningless: {r:?}"
+    );
     let dup = r.duplicated();
     assert!(
         dup.is_empty(),
@@ -365,19 +412,20 @@ fn topology_gate_table_sizes_match_structures_sam() {
     // reports a list, which is empty when a table went missing entirely, so each expectation is asserted
     // individually here and a failure names the table rather than the absence of a diff.
     for e in expects() {
-        let t = r
-            .table(e.name)
-            .unwrap_or_else(|| panic!("{} is not in the report at all:\n{}", e.name, r.describe(&expects())));
+        let t = r.table(e.name).unwrap_or_else(|| {
+            panic!(
+                "{} is not in the report at all:\n{}",
+                e.name,
+                r.describe(&expects())
+            )
+        });
         assert!(
             t.matches(e.size),
             "{} must be emitted exactly once at {} bytes; found {} copy(ies) sized {:?}\n{}",
             e.name,
             e.size,
             t.copies(),
-            t.copies
-                .iter()
-                .map(|c| c.size)
-                .collect::<Vec<_>>(),
+            t.copies.iter().map(|c| c.size).collect::<Vec<_>>(),
             r.describe(&expects())
         );
     }
@@ -389,7 +437,10 @@ fn topology_gate_table_sizes_match_structures_sam() {
 fn topology_footprint_gate_sam() {
     let r = report();
     let d = r.describe(&expects());
-    assert!(!r.is_vacuous(), "topology footprint gate scanned nothing, so it cannot be read as clean:\n{d}");
+    assert!(
+        !r.is_vacuous(),
+        "topology footprint gate scanned nothing, so it cannot be read as clean:\n{d}"
+    );
     assert!(
         r.is_clean(&expects()),
         "topology footprint gate failed.\n{d}\nrlib: {}\nEach expectation is derived from a repr(C) structure in \
@@ -405,15 +456,19 @@ fn topology_footprint_gate_sam() {
 /// "exited 0 having checked nothing" class, asserted against a path that cannot exist.
 #[test]
 fn topology_gate_fails_loudly_when_the_artefact_is_absent_sam() {
-    let e = scan_path(std::path::Path::new("/nonexistent/fib-nope-sam.rlib"), &expects())
-        .expect_err("a missing rlib must not be read as a clean footprint");
+    let e = scan_path(
+        std::path::Path::new("/nonexistent/fib-nope-sam.rlib"),
+        &expects(),
+    )
+    .expect_err("a missing rlib must not be read as a clean footprint");
     assert!(
         e.contains("cannot open"),
         "the error must name the failure to open the artefact: {e}"
     );
     // And the resolution helper must tell the caller how to produce the artefact rather than just fail.
     let explicit = std::path::Path::new("target/nonexistent-profile-sam/libfibmalloc_core.rlib");
-    let e2 = topology::default_rlib(Some(explicit)).expect_err("an explicit missing path must not fall back");
+    let e2 = topology::default_rlib(Some(explicit))
+        .expect_err("an explicit missing path must not fall back");
     assert!(
         e2.contains("no fallback was tried"),
         "an explicitly named artefact must never be silently replaced by another build: {e2}"
@@ -426,9 +481,18 @@ fn topology_gate_fails_loudly_when_the_artefact_is_absent_sam() {
 fn topology_report_states_what_it_read_sam() {
     let r = report();
     let d = r.describe(&expects());
-    assert!(d.contains("object(s)"), "the report must say how many objects were read:\n{d}");
-    assert!(d.contains("sections"), "the report must say how many sections were inspected:\n{d}");
-    assert!(d.contains("TABLE"), "the report must keep the retired script's column header:\n{d}");
+    assert!(
+        d.contains("object(s)"),
+        "the report must say how many objects were read:\n{d}"
+    );
+    assert!(
+        d.contains("sections"),
+        "the report must say how many sections were inspected:\n{d}"
+    );
+    assert!(
+        d.contains("TABLE"),
+        "the report must keep the retired script's column header:\n{d}"
+    );
     assert!(
         r.objects >= 1,
         "at least one codegen object must have been read, got {}\n{d}",
@@ -446,7 +510,10 @@ fn topology_report_states_what_it_read_sam() {
          not seeing the real archive layout"
     );
     let listed = r.object_names.join(",");
-    assert!(listed.contains("cgu"), "the objects read should be codegen units: {listed}");
+    assert!(
+        listed.contains("cgu"),
+        "the objects read should be codegen units: {listed}"
+    );
 }
 
 // ------------------------------------------------------- fixtures
@@ -486,7 +553,11 @@ fn fixture_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
 /// One member record: 16-byte name, 12 mtime, 6 uid, 6 gid, 8 mode, 10 decimal size, backtick-newline, payload,
 /// then a pad byte when the payload length is odd.
 fn write_header(out: &mut Vec<u8>, name: &str, data: &[u8]) {
-    let field = if name.len() > 16 { name[..16].to_string() } else { format!("{name:<16}") };
+    let field = if name.len() > 16 {
+        name[..16].to_string()
+    } else {
+        format!("{name:<16}")
+    };
     out.extend_from_slice(field.as_bytes());
     out.extend_from_slice(
         format!("{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, "644", data.len()).as_bytes(),
@@ -503,11 +574,21 @@ fn write_header(out: &mut Vec<u8>, name: &str, data: &[u8]) {
 fn topology_fixture_matches_real_archive_framing_sam() {
     let p = rlib();
     let bytes = std::fs::read(&p).expect("the rlib just resolved, so it must be readable");
-    assert_eq!(&bytes[..8], b"!<arch>\n", "{} is not an ar archive", p.display());
+    assert_eq!(
+        &bytes[..8],
+        b"!<arch>\n",
+        "{} is not an ar archive",
+        p.display()
+    );
     // Every real member header uses the backtick-newline terminator; the fixture asserts the same in member_name by
     // having parsed at all, which it did above.
-    let real = topology::parse_archive(&bytes).expect("the real rlib must parse with the same code the fixture used");
-    let objects: Vec<&String> = real.iter().filter(|m| m.name.ends_with(".o")).map(|m| &m.name).collect();
+    let real = topology::parse_archive(&bytes)
+        .expect("the real rlib must parse with the same code the fixture used");
+    let objects: Vec<&String> = real
+        .iter()
+        .filter(|m| m.name.ends_with(".o"))
+        .map(|m| &m.name)
+        .collect();
     assert!(
         objects.len() >= 2,
         "this rlib is built with two codegen units, so the walk must find at least two objects; a smaller count \

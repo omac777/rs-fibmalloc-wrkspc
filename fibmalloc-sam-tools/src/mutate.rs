@@ -98,7 +98,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Debug, Clone)]
 pub enum EngineError {
     /// A file the round needs could not be read, decoded, or written.
-    Io { path: PathBuf, action: &'static str, detail: String },
+    Io {
+        path: PathBuf,
+        action: &'static str,
+        detail: String,
+    },
     /// A target's signature was not found exactly once, or its closing brace could not be balanced.
     Scope { target: String, detail: String },
     /// A mutant's anchor is absent from its scope, ambiguous at the requested occurrence, or lands on prose.
@@ -110,7 +114,11 @@ pub enum EngineError {
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EngineError::Io { path, action, detail } => {
+            EngineError::Io {
+                path,
+                action,
+                detail,
+            } => {
                 write!(f, "{action} {} failed: {detail}", path.display())
             }
             EngineError::Scope { target, detail } => write!(f, "cannot scope {target}: {detail}"),
@@ -128,7 +136,11 @@ impl std::error::Error for EngineError {}
 
 impl EngineError {
     fn io(path: &Path, action: &'static str, e: io::Error) -> Self {
-        EngineError::Io { path: path.to_path_buf(), action, detail: e.to_string() }
+        EngineError::Io {
+            path: path.to_path_buf(),
+            action,
+            detail: e.to_string(),
+        }
     }
 }
 
@@ -234,7 +246,10 @@ fn line_comment(input: &str) -> IResult<&str, usize> {
 fn block_comment(input: &str) -> IResult<&str, usize> {
     let bytes = input.as_bytes();
     if !input.starts_with("/*") {
-        return Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Tag)));
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
     }
     // Depth counted byte by byte. A combinator loop cannot do this: `many0(one_of("/*"))` eats the `*` of the
     // terminator one character at a time, and a `take_until("*/")` restart matches the `/*` that just *opened* a
@@ -254,7 +269,10 @@ fn block_comment(input: &str) -> IResult<&str, usize> {
         }
     }
     if depth != 0 {
-        return Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Tag)));
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
     }
     Ok((&input[i..], i))
 }
@@ -264,7 +282,10 @@ fn string_lit(input: &str) -> IResult<&str, usize> {
     let (rest, _) = nchar('"')(input)?;
     let (rest, _) = run(
         many0(alt((
-            map(pair(nchar('\\'), nom::character::complete::anychar), |(_, _)| 2usize),
+            map(
+                pair(nchar('\\'), nom::character::complete::anychar),
+                |(_, _)| 2usize,
+            ),
             map(take_while1(|c| c != '"' && c != '\\'), |s: &str| s.len()),
         ))),
         rest,
@@ -306,8 +327,14 @@ fn char_lit(input: &str) -> IResult<&str, usize> {
     }
     let (rest, _) = run(
         alt((
-            map(pair(nchar('\\'), nom::character::complete::anychar), |(_, _)| 2usize),
-            map(take_while1(|c| c != '\'' && c != '\\' && c != '\n'), |s: &str| s.len()),
+            map(
+                pair(nchar('\\'), nom::character::complete::anychar),
+                |(_, _)| 2usize,
+            ),
+            map(
+                take_while1(|c| c != '\'' && c != '\\' && c != '\n'),
+                |s: &str| s.len(),
+            ),
         )),
         rest,
     )?;
@@ -316,7 +343,13 @@ fn char_lit(input: &str) -> IResult<&str, usize> {
 }
 
 fn fallback(input: &str) -> IResult<&str, usize> {
-    run(map(take_while1(|c| matches!(c, '/' | '"' | '\'' | '`')), |s: &str| s.len()), input)
+    run(
+        map(
+            take_while1(|c| matches!(c, '/' | '"' | '\'' | '`')),
+            |s: &str| s.len(),
+        ),
+        input,
+    )
 }
 
 /// One lexical chunk of a body. Deliberately does *not* accept `}`: that is how `items` stops at the close and
@@ -361,7 +394,11 @@ pub fn block_len(input: &str) -> usize {
 /// Byte offset just past the brace that closes the block opening at `input[0]`.
 pub fn block_end(input: &str) -> Result<usize, String> {
     let n = block_len(input);
-    if n == 0 { Err("unbalanced braces: no matching close".to_string()) } else { Ok(n) }
+    if n == 0 {
+        Err("unbalanced braces: no matching close".to_string())
+    } else {
+        Ok(n)
+    }
 }
 
 /// A 1-based, inclusive line range covering one function: signature line through the line holding the brace
@@ -404,24 +441,36 @@ fn line_offsets(lines: &[String]) -> Vec<usize> {
 pub fn fn_span(text: &str, sig: &str) -> Result<Span, String> {
     let lines: Vec<String> = text.lines().map(str::to_string).collect();
     let want = sig.trim();
-    let hits: Vec<usize> =
-        lines.iter().enumerate().filter(|(_, l)| l.trim() == want).map(|(i, _)| i).collect();
+    let hits: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == want)
+        .map(|(i, _)| i)
+        .collect();
     match hits.len() {
         0 => return Err(format!("signature not found: {want}")),
         n if n > 1 => {
             return Err(format!(
                 "signature found {n} times (lines {}), expected exactly one",
-                hits.iter().map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ")
+                hits.iter()
+                    .map(|i| (i + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
         _ => {}
     }
     let idx = hits[0];
     let parsed = parse_fn_sig(&lines[idx]).ok_or_else(|| {
-        format!("line {} is not a parsable fn signature: {}", idx + 1, lines[idx])
+        format!(
+            "line {} is not a parsable fn signature: {}",
+            idx + 1,
+            lines[idx]
+        )
     })?;
-    let brace =
-        lines[idx].rfind('{').ok_or_else(|| "signature line has no opening brace".to_string())?;
+    let brace = lines[idx]
+        .rfind('{')
+        .ok_or_else(|| "signature line has no opening brace".to_string())?;
     let offs = line_offsets(&lines);
     let abs = offs[idx] + brace;
     let n = block_len(&text[abs..]);
@@ -440,7 +489,10 @@ pub fn fn_span(text: &str, sig: &str) -> Result<Span, String> {
             idx + 1
         ));
     }
-    Ok(Span { start_line: idx + 1, end_line })
+    Ok(Span {
+        start_line: idx + 1,
+        end_line,
+    })
 }
 
 /// The span from the signature line of `from` through the closing brace of `to`, for a round that sweeps a
@@ -455,7 +507,10 @@ pub fn span_between(text: &str, from: &str, to: &str) -> Result<Span, String> {
             b.start_line, a.start_line
         ));
     }
-    Ok(Span { start_line: a.start_line, end_line: b.end_line })
+    Ok(Span {
+        start_line: a.start_line,
+        end_line: b.end_line,
+    })
 }
 
 /// Whether a line is executable body text, so a mutant cannot be paid for by editing prose.
@@ -509,7 +564,13 @@ pub struct Target {
 impl Target {
     /// Scope to a single function body.
     pub const fn body(key: &'static str, file: usize, sig: &'static str) -> Self {
-        Self { key, file, kind: ScopeKind::Body, sig, until: None }
+        Self {
+            key,
+            file,
+            kind: ScopeKind::Body,
+            sig,
+            until: None,
+        }
     }
 
     /// Scope across a chain of adjacent functions.
@@ -519,7 +580,13 @@ impl Target {
         from: &'static str,
         to: &'static str,
     ) -> Self {
-        Self { key, file, kind: ScopeKind::Chain, sig: from, until: Some(to) }
+        Self {
+            key,
+            file,
+            kind: ScopeKind::Chain,
+            sig: from,
+            until: Some(to),
+        }
     }
 
     /// Resolve this target against `text`.
@@ -531,7 +598,10 @@ impl Target {
                 None => fn_span(text, self.sig),
             },
         };
-        r.map_err(|detail| EngineError::Scope { target: self.key.to_string(), detail })
+        r.map_err(|detail| EngineError::Scope {
+            target: self.key.to_string(),
+            detail,
+        })
     }
 }
 
@@ -578,7 +648,17 @@ impl Mutant {
         old: &'static str,
         new: &'static str,
     ) -> Self {
-        Self { name, target, old, new, occ: 0, labels: Labels { equiv: false, compile: false } }
+        Self {
+            name,
+            target,
+            old,
+            new,
+            occ: 0,
+            labels: Labels {
+                equiv: false,
+                compile: false,
+            },
+        }
     }
 
     /// Edit the n-th occurrence instead of the first.
@@ -629,7 +709,9 @@ impl Neuter {
         for (old, new) in self.edits {
             let n = out.matches(*old).count();
             if n != 1 {
-                return Err(format!("neuter anchor found {n} times, expected exactly once: {old}"));
+                return Err(format!(
+                    "neuter anchor found {n} times, expected exactly once: {old}"
+                ));
             }
             out = out.replacen(old, new, 1);
         }
@@ -708,12 +790,20 @@ impl Round {
 
     /// Equivalence-labelled mutant names.
     pub fn equivalence_names(&self) -> Vec<&'static str> {
-        self.mutants.iter().filter(|m| m.labels.equiv).map(|m| m.name).collect()
+        self.mutants
+            .iter()
+            .filter(|m| m.labels.equiv)
+            .map(|m| m.name)
+            .collect()
     }
 
     /// Compile-labelled mutant names.
     pub fn compile_names(&self) -> Vec<&'static str> {
-        self.mutants.iter().filter(|m| m.labels.compile).map(|m| m.name).collect()
+        self.mutants
+            .iter()
+            .filter(|m| m.labels.compile)
+            .map(|m| m.name)
+            .collect()
     }
 
     /// One-line shape used in gate failure messages.
@@ -796,7 +886,10 @@ pub fn apply_in_span(text: &str, span: Span, m: &Mutant) -> Result<Applied, Stri
         // An empty anchor matches at every byte, so the edit is a no-op that always "survives" and the mutant is
         // counted as measured when nothing was measured. Refusing it is the difference between a gap report and a
         // quiet inventory of fakes.
-        return Err(format!("mutant {:?} has an empty anchor: it cannot change any code", m.name));
+        return Err(format!(
+            "mutant {:?} has an empty anchor: it cannot change any code",
+            m.name
+        ));
     }
     if span.start_line == 0 || span.end_line > lines.len() || span.start_line > span.end_line {
         return Err(format!(
@@ -856,7 +949,10 @@ pub fn apply_in_span(text: &str, span: Span, m: &Mutant) -> Result<Applied, Stri
             span.start_line,
             span.end_line,
             hits.len(),
-            hits.iter().map(|(_, l)| (l + 1).to_string()).collect::<Vec<_>>().join(", ")
+            hits.iter()
+                .map(|(_, l)| (l + 1).to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     let (at, ln) = hits[m.occ];
@@ -976,7 +1072,11 @@ pub fn check_block_anchor(
             "anchor matches only comment or doc prose in scope lines {}-{} (lines {})",
             span.start_line,
             span.end_line,
-            anywhere.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(", ")
+            anywhere
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     Err(format!(
@@ -984,7 +1084,10 @@ pub fn check_block_anchor(
         code.len(),
         span.start_line,
         span.end_line,
-        code.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(", ")
+        code.iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 
@@ -1014,7 +1117,9 @@ fn line_offsets_ref(text: &str) -> Vec<usize> {
 /// Resolve the mutant's scope and apply it. Errors carry the mutant's name, because an inapplicable mutant is a
 /// harness defect that has to be attributable.
 pub fn apply_mutant<'a>(view: &RoundView<'a>, text: &str, m: &Mutant) -> Result<Applied, String> {
-    let target = view.target(m.target).ok_or_else(|| format!("unknown target {:?}", m.target))?;
+    let target = view
+        .target(m.target)
+        .ok_or_else(|| format!("unknown target {:?}", m.target))?;
     let span = target.span(text).map_err(|e| e.to_string())?;
     apply_in_span(text, span, m)
 }
@@ -1038,14 +1143,19 @@ struct GuardInner {
 impl GuardState {
     /// A fresh verdict handle, shared by every guard a session captures under it.
     pub fn new() -> Self {
-        Self { inner: Arc::new(Mutex::new(GuardInner::default())) }
+        Self {
+            inner: Arc::new(Mutex::new(GuardInner::default())),
+        }
     }
 
     /// True once a captured file has been written back byte-identically and no failure was recorded. Set by a
     /// successful explicit restore as well as by drop, because a sweep restores per mutant and only reports at the
     /// end: waiting for drop would ask a report whether files it already checked had been put back.
     pub fn verified(&self) -> bool {
-        self.inner.lock().map(|g| g.verified && g.failures.is_empty()).unwrap_or(false)
+        self.inner
+            .lock()
+            .map(|g| g.verified && g.failures.is_empty())
+            .unwrap_or(false)
     }
 
     /// Record that a file was written back byte-identically. A poisoned lock is ignored rather than propagated:
@@ -1066,7 +1176,10 @@ impl GuardState {
 
     /// Files that could not be restored, or whose bytes differed.
     pub fn failures(&self) -> Vec<String> {
-        self.inner.lock().map(|g| g.failures.clone()).unwrap_or_default()
+        self.inner
+            .lock()
+            .map(|g| g.failures.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -1088,7 +1201,11 @@ impl FileGuard {
     /// report would claim the tree was left dirty.
     pub fn capture_with(path: &Path, state: GuardState) -> Result<Self, EngineError> {
         let original = fs::read(path).map_err(|e| EngineError::io(path, "read", e))?;
-        Ok(Self { path: path.to_path_buf(), original, state })
+        Ok(Self {
+            path: path.to_path_buf(),
+            original,
+            state,
+        })
     }
 
     /// The captured bytes as text, without touching the disk.
@@ -1158,7 +1275,10 @@ impl Drop for FileGuard {
                     "{} changed under the harness: restored bytes differ from the originals",
                     self.path.display()
                 )),
-                Err(e) => Err(format!("cannot re-read {} after restore: {e}", self.path.display())),
+                Err(e) => Err(format!(
+                    "cannot re-read {} after restore: {e}",
+                    self.path.display()
+                )),
             });
         match result {
             Ok(()) => self.state.mark_verified(),
@@ -1188,13 +1308,22 @@ impl Session {
         let agg = GuardState::new();
         for idx in view.used_files() {
             idxs.push(idx);
-            guards.push(FileGuard::capture_with(&view.round.path(root, idx), agg.clone())?);
+            guards.push(FileGuard::capture_with(
+                &view.round.path(root, idx),
+                agg.clone(),
+            )?);
         }
         let mut texts = Vec::new();
         for g in &guards {
             texts.push(g.base_text()?);
         }
-        Ok(Self { idxs, guards, texts, state: agg, touched: BTreeSet::new() })
+        Ok(Self {
+            idxs,
+            guards,
+            texts,
+            state: agg,
+            touched: BTreeSet::new(),
+        })
     }
 
     /// Base (unmutated) text of file index `idx`.
@@ -1307,9 +1436,9 @@ impl Runner {
             .current_dir(root)
             .output()
             .map_err(|e| EngineError::Spawn {
-            program: self.program.clone(),
-            detail: e.to_string(),
-        })?;
+                program: self.program.clone(),
+                detail: e.to_string(),
+            })?;
         let mut text = String::from_utf8_lossy(&out.stdout).to_string();
         text.push_str(&String::from_utf8_lossy(&out.stderr));
         Ok(text)
@@ -1427,7 +1556,10 @@ fn failed_line_re() -> &'static Regex {
 
 /// The test names a run reported as failing, so a report can say *which* assertion bit.
 pub fn failing_tests(out: &str) -> Vec<String> {
-    failed_line_re().captures_iter(out).map(|c| c[1].to_string()).collect()
+    failed_line_re()
+        .captures_iter(out)
+        .map(|c| c[1].to_string())
+        .collect()
 }
 
 /// Turn libtest or cargo output into a verdict.
@@ -1462,11 +1594,18 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
         return (Status::Survived, format!("tests ran, {passed} ok"));
     }
 
-    let codes: Vec<String> =
-        error_code_re().captures_iter(out).map(|c| format!("error[E{}]", &c[1])).take(2).collect();
+    let codes: Vec<String> = error_code_re()
+        .captures_iter(out)
+        .map(|c| format!("error[E{}]", &c[1]))
+        .take(2)
+        .collect();
     let crashed = crash_re().is_match(out);
     let compile_failed = !codes.is_empty() || compile_re().is_match(out);
-    let detail = if codes.is_empty() { "compile failure".to_string() } else { codes.join("; ") };
+    let detail = if codes.is_empty() {
+        "compile failure".to_string()
+    } else {
+        codes.join("; ")
+    };
 
     if mode == Classify::ConstAware && compile_failed {
         // Which file the diagnostics name separates "the const oracle caught it" from "the body cannot be a
@@ -1481,11 +1620,17 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
         if !files.is_empty() {
             return (Status::KilledNotConst, detail);
         }
-        return (Status::Invalid, format!("{detail}; no diagnostic file parsed"));
+        return (
+            Status::Invalid,
+            format!("{detail}; no diagnostic file parsed"),
+        );
     }
     if compile_failed {
         if labels.compile {
-            return (Status::KilledCompile, format!("{detail} (type system refuses the edit)"));
+            return (
+                Status::KilledCompile,
+                format!("{detail} (type system refuses the edit)"),
+            );
         }
         // A crash and a compile error together is ambiguous; `mutate-extent-sam.py:28-30` resolves it in favour
         // of the crash only when there is no compile error at all, so that ordering is kept.
@@ -1503,7 +1648,10 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
             "test process aborted (null/UB dereference or panic)".to_string(),
         );
     }
-    (Status::Invalid, "no test result and no compile error parsed".to_string())
+    (
+        Status::Invalid,
+        "no test result and no compile error parsed".to_string(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1609,7 +1757,11 @@ impl Report {
     pub fn kill_path_line(&self) -> String {
         format!(
             "kill paths: {}",
-            self.kill_paths.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")
+            self.kill_paths
+                .iter()
+                .map(|(k, n)| format!("{k}={n}"))
+                .collect::<Vec<_>>()
+                .join(" ")
         )
     }
 
@@ -1634,10 +1786,16 @@ impl Report {
         } else {
             let mut s = format!("baseline: {}", self.baseline_note);
             if !self.pre_existing.is_empty() {
-                s.push_str(&format!(" (pre-existing failures: {})", self.pre_existing.join(", ")));
+                s.push_str(&format!(
+                    " (pre-existing failures: {})",
+                    self.pre_existing.join(", ")
+                ));
             }
             if self.masked > 0 {
-                s.push_str(&format!(" [{} mutant(s) masked, i.e. not measured]", self.masked));
+                s.push_str(&format!(
+                    " [{} mutant(s) masked, i.e. not measured]",
+                    self.masked
+                ));
             }
             s
         }
@@ -1698,7 +1856,10 @@ impl Report {
             Status::Invalid,
         ];
         order.retain(|s| rows.iter().any(|r| &r.status == s));
-        order.into_iter().map(|s| (s, rows.iter().filter(|r| r.status == s).count())).collect()
+        order
+            .into_iter()
+            .map(|s| (s, rows.iter().filter(|r| r.status == s).count()))
+            .collect()
     }
 }
 
@@ -1746,7 +1907,11 @@ impl Baseline {
         let mut fresh = Vec::new();
         let mut masked = Vec::new();
         for n in names {
-            if self.covers(n) { masked.push(n.clone()) } else { fresh.push(n.clone()) }
+            if self.covers(n) {
+                masked.push(n.clone())
+            } else {
+                fresh.push(n.clone())
+            }
         }
         (fresh, masked)
     }
@@ -1813,7 +1978,11 @@ pub fn mask_against_baseline(
         return (status, Vec::new(), Vec::new());
     }
     let (fresh, masked) = b.attribute(&names);
-    if fresh.is_empty() { (Status::Masked, fresh, masked) } else { (status, fresh, masked) }
+    if fresh.is_empty() {
+        (Status::Masked, fresh, masked)
+    } else {
+        (status, fresh, masked)
+    }
 }
 
 /// Verify every scope and every anchor against the text on disk, without writing anything.
@@ -1824,8 +1993,11 @@ pub fn mask_against_baseline(
 /// run while other agents are building the crate.
 pub fn dry_run(view: &RoundView<'_>, root: &Path) -> Result<Report, EngineError> {
     let round = view.round;
-    let mut report =
-        Report { round: round.name.to_string(), total: view.mutants.len(), ..Default::default() };
+    let mut report = Report {
+        round: round.name.to_string(),
+        total: view.mutants.len(),
+        ..Default::default()
+    };
     for t in &view.targets {
         let path = round.path(root, t.file);
         let text = fs::read_to_string(&path).map_err(|e| EngineError::io(&path, "read", e))?;
@@ -1901,11 +2073,19 @@ pub fn dry_run(view: &RoundView<'_>, root: &Path) -> Result<Report, EngineError>
             Err(d) => push_invalid(&mut report, m.name, m.target, d),
         }
     }
-    report.invalid = report.rows.iter().filter(|r| r.status == Status::Invalid).count();
+    report.invalid = report
+        .rows
+        .iter()
+        .filter(|r| r.status == Status::Invalid)
+        .count();
     report.killed = 0;
     report.survived = report.rows.len() - report.invalid;
-    report.equivalences =
-        view.mutants.iter().filter(|m| m.labels.equiv).map(|m| m.name.to_string()).collect();
+    report.equivalences = view
+        .mutants
+        .iter()
+        .filter(|m| m.labels.equiv)
+        .map(|m| m.name.to_string())
+        .collect();
     report.kill_paths = Report::tally(&report.rows);
     report.restored = true;
     Ok(report)
@@ -1922,7 +2102,11 @@ pub fn last_ident(sig: &str) -> String {
 }
 
 fn truncate(s: &str, n: usize) -> String {
-    if s.len() <= n { s.trim().to_string() } else { format!("{}...", s[..n].trim_end()) }
+    if s.len() <= n {
+        s.trim().to_string()
+    } else {
+        format!("{}...", s[..n].trim_end())
+    }
 }
 
 fn push_invalid(report: &mut Report, name: &'static str, target: &'static str, detail: String) {
@@ -1949,8 +2133,11 @@ pub fn sweep<B: Backend>(
     backend: &mut B,
 ) -> Report {
     let round = view.round;
-    let mut report =
-        Report { round: round.name.to_string(), total: view.mutants.len(), ..Default::default() };
+    let mut report = Report {
+        round: round.name.to_string(),
+        total: view.mutants.len(),
+        ..Default::default()
+    };
     let filters: Vec<String> = round.filters.iter().map(|s| s.to_string()).collect();
     let session = match Session::open(view, root) {
         Ok(s) => s,
@@ -2074,13 +2261,23 @@ pub fn sweep<B: Backend>(
             }
         };
         let Some(span) = spans.get(t.key) else {
-            push_invalid(&mut report, m.name, m.target, "scope unresolved".to_string());
+            push_invalid(
+                &mut report,
+                m.name,
+                m.target,
+                "scope unresolved".to_string(),
+            );
             continue;
         };
         let base = session.base_text(t.file).to_string();
         let applied = match apply_in_span(&base, *span, m) {
             Ok(a) if a.text == base => {
-                push_invalid(&mut report, m.name, m.target, "edit produced no change".to_string());
+                push_invalid(
+                    &mut report,
+                    m.name,
+                    m.target,
+                    "edit produced no change".to_string(),
+                );
                 continue;
             }
             Ok(a) => a,
@@ -2116,13 +2313,19 @@ pub fn sweep<B: Backend>(
         let (masked, fresh, _masked_names) = mask_against_baseline(&baseline, status, &out);
         if masked != status {
             status = masked;
-            detail = format!("only pre-existing failures; masked: {}", baseline.failing.join(", "));
+            detail = format!(
+                "only pre-existing failures; masked: {}",
+                baseline.failing.join(", ")
+            );
         } else if status == Status::KilledRuntime
             && !fresh.is_empty()
             && !baseline.failing.is_empty()
         {
             detail = format!("{} new test(s) failed: {}", fresh.len(), fresh.join(", "));
-            detail.push_str(&format!(" ({} pre-existing excluded)", baseline.failing.len()));
+            detail.push_str(&format!(
+                " ({} pre-existing excluded)",
+                baseline.failing.len()
+            ));
         }
         let mut second = String::new();
         if let Some(n) = round.neuter
@@ -2235,7 +2438,10 @@ pub fn targets_from_env() -> Vec<String> {
 
 /// Read `FIBMALLOC_MUTATE_LIMIT`, the per-round mutant cap for a bounded live probe.
 pub fn limit_from_env() -> usize {
-    std::env::var("FIBMALLOC_MUTATE_LIMIT").ok().and_then(|s| s.parse().ok()).unwrap_or(0)
+    std::env::var("FIBMALLOC_MUTATE_LIMIT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Whether full live sweeps are enabled. `FIBMALLOC_MUTATE_FULL` unset means dry gates only, which is what a
@@ -2257,9 +2463,8 @@ pub fn round_selected(name: &str) -> bool {
 
 /// Repository root for the gates: `FIBMALLOC_REPO`, else the nearest ancestor holding `fibmalloc-core`.
 pub fn repo_root() -> PathBuf {
-    crate::repo::root().unwrap_or_else(|| {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    })
+    crate::repo::root()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// Build sweep options from the environment, for a gate that sweeps one round.
@@ -2302,7 +2507,10 @@ pub struct Scripted {
 impl Scripted {
     /// New scripted backend.
     pub fn new(outs: &[&str]) -> Self {
-        Self { outs: outs.iter().map(|s| s.to_string()).collect(), calls: Vec::new() }
+        Self {
+            outs: outs.iter().map(|s| s.to_string()).collect(),
+            calls: Vec::new(),
+        }
     }
 }
 
@@ -2310,6 +2518,10 @@ impl Backend for Scripted {
     fn run(&mut self, _root: &Path, filters: &[String]) -> Result<String, EngineError> {
         let i = self.calls.len();
         self.calls.push(filters.to_vec());
-        Ok(self.outs.get(i % self.outs.len().max(1)).cloned().unwrap_or_default())
+        Ok(self
+            .outs
+            .get(i % self.outs.len().max(1))
+            .cloned()
+            .unwrap_or_default())
     }
 }

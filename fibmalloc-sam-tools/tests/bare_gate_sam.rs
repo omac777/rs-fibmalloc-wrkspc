@@ -26,8 +26,8 @@
 use fibmalloc_sam_tools::bare;
 
 use bare::{
-    accounting_gaps, count_lines, findings, gap, multi_cluster_lines, verify_accounted, Repo, Scanner, Sweeper,
-    Verdict,
+    Repo, Scanner, Sweeper, Verdict, accounting_gaps, count_lines, findings, gap,
+    multi_cluster_lines, verify_accounted,
 };
 use std::path::PathBuf;
 
@@ -68,8 +68,7 @@ fn tree() -> (bare::Sweep, Vec<(bare::FileTally, Vec<bare::LineScan>)>) {
     assert_eq!(
         sw.files_scanned, sw.files_listed,
         "the sweep listed {} files but opened {}; a file that could not be read is a blind spot, not a pass",
-        sw.files_listed,
-        sw.files_scanned
+        sw.files_listed, sw.files_scanned
     );
     (sw, swept)
 }
@@ -120,9 +119,17 @@ fn bare_scanner_finds_every_cluster_on_a_line_sam() {
 fn bare_scanner_finds_fourth_cluster_on_one_line_sam() {
     let sc = Scanner::new();
     let hits = sc.scan("`arena.rs:1` `:2` `:3` `:4` `:5`");
-    let mut coords: Vec<u32> = hits.iter().filter(|c| c.coord() > 0).map(|c| c.coord()).collect();
+    let mut coords: Vec<u32> = hits
+        .iter()
+        .filter(|c| c.coord() > 0)
+        .map(|c| c.coord())
+        .collect();
     coords.sort_unstable();
-    assert_eq!(coords, vec![1, 2, 3, 4, 5], "every coordinate on the line must be found");
+    assert_eq!(
+        coords,
+        vec![1, 2, 3, 4, 5],
+        "every coordinate on the line must be found"
+    );
 }
 
 /// A path-qualified citation keeps its directory prefix, since `docs-sam/x.md` and `x.md` are different files and
@@ -133,7 +140,9 @@ fn bare_scanner_keeps_written_path_sam() {
     let hits = sc.scan("see `docs-sam/notes.md:25` and `fibmalloc-core/src/arena.rs:1234`");
     let written: Vec<&str> = hits.iter().map(|c| c.written.as_str()).collect();
     assert!(
-        written.iter().any(|w| w.contains('/') && w.ends_with("notes.md")),
+        written
+            .iter()
+            .any(|w| w.contains('/') && w.ends_with("notes.md")),
         "a directory-qualified name lost its prefix: {written:?}"
     );
     assert!(
@@ -150,13 +159,21 @@ fn bare_scanner_blanks_time_of_day_sam() {
     let src = "run at 07:36 then 14:30:05 and 7:05";
     let (blanked, changed) = sc.blank_times(src);
     assert!(changed, "clock readings must be detected");
-    assert_eq!(blanked.len(), src.len(), "blanking must preserve byte length");
+    assert_eq!(
+        blanked.len(),
+        src.len(),
+        "blanking must preserve byte length"
+    );
     assert!(
         !blanked.contains("07:36") && !blanked.contains("14:30:05") && !blanked.contains("7:05"),
         "the clock digits must be gone: {blanked}"
     );
     let hits = sc.scan(src);
-    let coords: Vec<u32> = hits.iter().filter(|c| c.coord() > 0).map(|c| c.coord()).collect();
+    let coords: Vec<u32> = hits
+        .iter()
+        .filter(|c| c.coord() > 0)
+        .map(|c| c.coord())
+        .collect();
     assert!(
         coords.is_empty(),
         "a clock reading produced a citation coordinate: {coords:?}"
@@ -176,7 +193,10 @@ fn bare_scanner_records_ratio_suppression_sam() {
     let sc = Scanner::new();
     let hits = sc.scan("a 12:1 ratio");
     let bare: Vec<&bare::Citation> = hits.iter().filter(|c| c.bare).collect();
-    assert!(!bare.is_empty(), "the shape should still be tokenized: {hits:?}");
+    assert!(
+        !bare.is_empty(),
+        "the shape should still be tokenized: {hits:?}"
+    );
     assert!(
         bare.iter().all(|c| c.suppressed),
         "a digit-prefixed bare coordinate must be flagged suppressed, not silently skipped: {bare:?}"
@@ -235,7 +255,10 @@ fn bare_scanner_separates_clusters_from_continuations_sam() {
         list_clusters.len() >= 2,
         "each coordinate is its own citation record, found {list_clusters:?}"
     );
-    assert!(one.coords().contains(&412), "the list must include its continuation: {one:?}");
+    assert!(
+        one.coords().contains(&412),
+        "the list must include its continuation: {one:?}"
+    );
 }
 
 /// nom classification of the separators this corpus writes, which decides one claim from two.
@@ -278,7 +301,10 @@ fn bare_gate_fails_loudly_when_it_scans_nothing_sam() {
     let r = repo();
     let mut s = Sweeper::new(&r);
     let (sw, swept) = s.sweep(&[]);
-    assert!(sw.is_vacuous(), "an empty sweep must report itself vacuous: {sw:?}");
+    assert!(
+        sw.is_vacuous(),
+        "an empty sweep must report itself vacuous: {sw:?}"
+    );
     assert_eq!(sw.files_scanned, 0);
     assert_eq!(sw.atoms_checked, 0);
     assert!(swept.is_empty());
@@ -301,7 +327,10 @@ fn bare_gate_fails_loudly_when_it_scans_nothing_sam() {
 #[test]
 fn bare_gate_citation_census_covers_every_coordinate_sam() {
     let (sw, swept) = tree();
-    assert!(!sw.is_vacuous(), "the tree sweep found nothing to check: {sw:?}");
+    assert!(
+        !sw.is_vacuous(),
+        "the tree sweep found nothing to check: {sw:?}"
+    );
     let gaps = accounting_gaps(&swept);
     assert_eq!(
         gaps.len(),
@@ -496,7 +525,10 @@ fn bare_gate_reports_every_denominator_sam() {
         "script_equivalent_atoms",
         "time_blanked_lines",
     ] {
-        assert!(d.contains(k), "the summary is missing the denominator {k}: {d}");
+        assert!(
+            d.contains(k),
+            "the summary is missing the denominator {k}: {d}"
+        );
     }
     // The counts that matter for interpreting a green run must be readable without re-deriving them.
     assert!(
@@ -517,7 +549,11 @@ fn bare_gate_ignore_marker_suppresses_exactly_one_line_sam() {
         "a first one here `arena.rs:3`",
         // The marker travels inside the line's own text, because it suppresses the line carrying it and nothing
         // else. A Rust comment on the preceding line would not reach this synthetic line at all.
-        &format!("a marked line `arena.rs:{}` {}", IMPOSSIBLE, bare::IGNORE_MARKER),
+        &format!(
+            "a marked line `arena.rs:{}` {}",
+            IMPOSSIBLE,
+            bare::IGNORE_MARKER
+        ),
         "a third one here `arena.rs:4`",
     ]);
     let ignored = findings(&swept, Verdict::Ignored);
@@ -530,10 +566,16 @@ fn bare_gate_ignore_marker_suppresses_exactly_one_line_sam() {
             .map(|c| (c.site.line, c.atom.value))
             .collect::<Vec<_>>()
     );
-    assert_eq!(ignored[0].site.line, 2, "the suppressed citation is not on the marked line");
+    assert_eq!(
+        ignored[0].site.line, 2,
+        "the suppressed citation is not on the marked line"
+    );
     // The marked line cites a line number that cannot exist, so if the marker ever stopped working this test would
     // see a RANGE_FAIL instead of an IGNORED row. That is the point of using an impossible number.
-    assert_eq!(ignored[0].atom.value, IMPOSSIBLE, "the marker test relies on an out-of-range number");
+    assert_eq!(
+        ignored[0].atom.value, IMPOSSIBLE,
+        "the marker test relies on an out-of-range number"
+    );
     // Neighbours are untouched.
     let judged: Vec<u32> = swept
         .iter()
@@ -547,8 +589,15 @@ fn bare_gate_ignore_marker_suppresses_exactly_one_line_sam() {
         "neighbouring lines must still be judged, got {judged:?}"
     );
     // An exemption leaves a trace in the census rather than reducing it.
-    assert_eq!(sw.ignored, 1, "the ignored bucket must be populated: {sw:?}");
-    assert_eq!(sw.atoms_found, sw.atoms_checked + sw.atoms_suppressed, "census broke: {sw:?}");
+    assert_eq!(
+        sw.ignored, 1,
+        "the ignored bucket must be populated: {sw:?}"
+    );
+    assert_eq!(
+        sw.atoms_found,
+        sw.atoms_checked + sw.atoms_suppressed,
+        "census broke: {sw:?}"
+    );
     verify_accounted(&sw, &swept);
 }
 
@@ -592,8 +641,14 @@ fn bare_gate_unanchored_coordinate_is_counted_sam() {
         "a bare coordinate above any name must be counted, not dropped: {sw:?}"
     );
     assert_eq!(un[0].atom.value, 42);
-    assert_eq!(un[0].target, "", "an unanchored coordinate has no target to name");
-    assert!(sw.unanchored > 0, "the unanchored bucket must be populated: {sw:?}");
+    assert_eq!(
+        un[0].target, "",
+        "an unanchored coordinate has no target to name"
+    );
+    assert!(
+        sw.unanchored > 0,
+        "the unanchored bucket must be populated: {sw:?}"
+    );
     verify_accounted(&sw, &swept);
 }
 
@@ -614,10 +669,18 @@ fn bare_gate_reversed_span_is_caught_sam() {
         rev.len(),
         1,
         "a span end below its start must be caught once and only once: {sw:?} offenders: {:?}",
-        rev.iter().map(|c| c.shows(repo().root())).collect::<Vec<_>>()
+        rev.iter()
+            .map(|c| c.shows(repo().root()))
+            .collect::<Vec<_>>()
     );
-    assert_eq!(rev[0].site.line, 2, "the reversed verdict landed on the wrong line");
-    assert_eq!(rev[0].atom.value, 12, "the span end is the coordinate being flagged");
+    assert_eq!(
+        rev[0].site.line, 2,
+        "the reversed verdict landed on the wrong line"
+    );
+    assert_eq!(
+        rev[0].atom.value, 12,
+        "the span end is the coordinate being flagged"
+    );
     // The forward span must not be flagged, so the check is not simply "second number is smaller than some line".
     let fwd = findings(&swept, Verdict::InRange)
         .into_iter()
@@ -652,7 +715,8 @@ fn bare_gate_range_verdict_uses_max_candidate_length_sam() {
         "line 1 of a real file must be in range: {sw:?}"
     );
     assert!(
-        ok.iter().any(|c| c.site.line == 2 && c.atom.value == arena.lines),
+        ok.iter()
+            .any(|c| c.site.line == 2 && c.atom.value == arena.lines),
         "the last line of a file must be in range, so the comparison is <= and not <: {sw:?}"
     );
     let bad = findings(&swept, Verdict::RangeFail);
@@ -661,12 +725,18 @@ fn bare_gate_range_verdict_uses_max_candidate_length_sam() {
         1,
         "exactly one coordinate is past end of file: {sw:?}"
     );
-    assert_eq!(bad[0].site.line, 3, "the range failure landed on the wrong line");
+    assert_eq!(
+        bad[0].site.line, 3,
+        "the range failure landed on the wrong line"
+    );
     assert_eq!(
         bad[0].target_lines, arena.lines,
         "the failure must report the length it was compared against"
     );
-    assert!(sw.failures() >= 1, "a range failure must be counted as a failure: {sw:?}");
+    assert!(
+        sw.failures() >= 1,
+        "a range failure must be counted as a failure: {sw:?}"
+    );
     verify_accounted(&sw, &swept);
 }
 
@@ -684,7 +754,8 @@ fn bare_gate_bare_continuation_judges_against_anchor_sam() {
     )]);
     let ok = findings(&swept, Verdict::InRange);
     assert!(
-        ok.iter().any(|c| c.atom.value == arena.lines && c.target == "arena.rs"),
+        ok.iter()
+            .any(|c| c.atom.value == arena.lines && c.target == "arena.rs"),
         "the first continuation must be judged against the anchored file: {sw:?}"
     );
     let bad = findings(&swept, Verdict::RangeFail);
@@ -692,7 +763,10 @@ fn bare_gate_bare_continuation_judges_against_anchor_sam() {
         bad.iter().any(|c| c.atom.value == arena.lines + 50),
         "the second continuation must fail against the same anchored file: {sw:?}"
     );
-    assert!(sw.bare_citations >= 2, "both continuations are bare citations: {sw:?}");
+    assert!(
+        sw.bare_citations >= 2,
+        "both continuations are bare citations: {sw:?}"
+    );
     verify_accounted(&sw, &swept);
 }
 
@@ -705,7 +779,14 @@ fn bare_gate_bare_continuation_judges_against_anchor_sam() {
 fn bare_gate_max_candidate_semantics_sam() {
     let r = repo();
     let mut tested = 0usize;
-    for name in ["README.md", "build.rs", "Cargo.toml", "main.rs", "mod.rs", "lib.rs"] {
+    for name in [
+        "README.md",
+        "build.rs",
+        "Cargo.toml",
+        "main.rs",
+        "mod.rs",
+        "lib.rs",
+    ] {
         let cands = r.candidates(name);
         if cands.len() < 2 {
             continue;
@@ -716,7 +797,10 @@ fn bare_gate_max_candidate_semantics_sam() {
             .resolve(name)
             .unwrap_or_else(|| panic!("{name} should resolve"))
             .lines;
-        assert_eq!(got, max, "{name}: resolution must take the longest candidate, not the shortest");
+        assert_eq!(
+            got, max,
+            "{name}: resolution must take the longest candidate, not the shortest"
+        );
         assert!(max >= min, "{name}: candidate lengths are inconsistent");
         tested += 1;
     }
@@ -725,7 +809,9 @@ fn bare_gate_max_candidate_semantics_sam() {
         "no duplicated basename found, so max-candidate semantics are untested; either the corpus changed or the \
          candidate walk is broken"
     );
-    println!("bare citation gate: max-candidate semantics verified on {tested} duplicated basename(s)");
+    println!(
+        "bare citation gate: max-candidate semantics verified on {tested} duplicated basename(s)"
+    );
 }
 
 /// Line counts must agree with the numbering the sweep uses, or every range check is off by one. The specific
@@ -745,8 +831,16 @@ fn bare_count_lines_has_no_trailing_newline_phantom_sam() {
     std::fs::write(&with, "a\nb\nc\n").unwrap();
     std::fs::write(&without, "a\nb\nc").unwrap();
     std::fs::write(&empty, "").unwrap();
-    assert_eq!(count_lines(&with), 3, "a trailing newline must not add a phantom line");
-    assert_eq!(count_lines(&without), 3, "a final partial line must still count");
+    assert_eq!(
+        count_lines(&with),
+        3,
+        "a trailing newline must not add a phantom line"
+    );
+    assert_eq!(
+        count_lines(&without),
+        3,
+        "a final partial line must still count"
+    );
     assert_eq!(count_lines(&empty), 0, "an empty file has no lines to cite");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -757,7 +851,10 @@ fn bare_count_lines_has_no_trailing_newline_phantom_sam() {
 fn bare_gate_sweep_scope_is_the_declared_one_sam() {
     let r = repo();
     let files = r.sweep_files().expect("the sweep set must be enumerable");
-    assert!(!files.is_empty(), "the sweep set is empty, so the gate proves nothing");
+    assert!(
+        !files.is_empty(),
+        "the sweep set is empty, so the gate proves nothing"
+    );
     let exts = ["rs", "md", "sh", "toml"];
     for f in &files {
         let e = f.extension().and_then(|x| x.to_str()).unwrap_or("");
@@ -773,8 +870,12 @@ fn bare_gate_sweep_scope_is_the_declared_one_sam() {
         );
     }
     // Both a source tree and a documentation tree must be represented, or the scope silently narrowed.
-    let has_rs = files.iter().any(|f| f.extension().is_some_and(|e| e == "rs"));
-    let has_md = files.iter().any(|f| f.extension().is_some_and(|e| e == "md"));
+    let has_rs = files
+        .iter()
+        .any(|f| f.extension().is_some_and(|e| e == "rs"));
+    let has_md = files
+        .iter()
+        .any(|f| f.extension().is_some_and(|e| e == "md"));
     assert!(
         has_rs && has_md,
         "the sweep set must cover both code and docs (rs present: {has_rs}, md present: {has_md})"
@@ -785,7 +886,6 @@ fn bare_gate_sweep_scope_is_the_declared_one_sam() {
         exts.len()
     );
 }
-
 
 // ---------------------------- the exemptions and denominators a green run reports must be attributable
 
@@ -847,11 +947,15 @@ fn bare_gate_failure_collector_agrees_with_the_counters_sam() {
         sw.reversed_span
     );
     for c in &collected {
-        assert!(c.verdict.is_failure(), "failures() yielded a non-fatal row: {c}");
+        assert!(
+            c.verdict.is_failure(),
+            "failures() yielded a non-fatal row: {c}"
+        );
     }
     // The per-verdict retriever must be able to produce every row the collector found, so a fatal verdict can
     // never be counted without also being reportable with its site and written form.
-    let by_class = findings(&swept, Verdict::RangeFail).len() + findings(&swept, Verdict::ReversedSpan).len();
+    let by_class =
+        findings(&swept, Verdict::RangeFail).len() + findings(&swept, Verdict::ReversedSpan).len();
     assert_eq!(
         by_class,
         collected.len(),
@@ -862,7 +966,11 @@ fn bare_gate_failure_collector_agrees_with_the_counters_sam() {
         collected.is_empty(),
         "{} fatal citation(s): {:?}",
         collected.len(),
-        collected.iter().take(5).map(|c| c.to_string()).collect::<Vec<_>>()
+        collected
+            .iter()
+            .take(5)
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
     );
 }
 
@@ -877,28 +985,53 @@ fn bare_gate_line_exemptions_are_attributable_sam() {
     let sc = Scanner::new();
     // A time of day is blanked before matching, so it yields no coordinate at all.
     let plain = sc.scan("deployed at 07:15 and again at 07:15:31");
-    assert!(plain.time_blanked, "a clock reading must be recorded as blanked: {plain:?}");
+    assert!(
+        plain.time_blanked,
+        "a clock reading must be recorded as blanked: {plain:?}"
+    );
     assert_eq!(
         plain.atoms(),
         0,
         "a blanked time of day must yield no coordinate: {:?}",
         plain.iter().map(|c| &c.raw).collect::<Vec<_>>()
     );
-    assert!(plain.is_empty(), "no citation survives the blanking: {plain:?}");
+    assert!(
+        plain.is_empty(),
+        "no citation survives the blanking: {plain:?}"
+    );
     // A citation line without a time must not pick up the flag.
     let cited = sc.scan("see `arena.rs:12`");
-    assert!(!cited.time_blanked, "a plain citation line is not time-blanked: {cited:?}");
+    assert!(
+        !cited.time_blanked,
+        "a plain citation line is not time-blanked: {cited:?}"
+    );
     assert_eq!(cited.len(), 1, "one citation on the fixture line");
     assert_eq!(cited.atoms(), 1, "one coordinate on the fixture line");
-    assert_eq!(cited.coords(), vec![12], "the coordinate is readable in document order");
+    assert_eq!(
+        cited.coords(),
+        vec![12],
+        "the coordinate is readable in document order"
+    );
     // Blanking preserves length, which is what makes an offset into the blanked text an offset into the original.
     // If that broke, every citation offset and the anchor walk would point at the wrong bytes.
     let src = "at 07:15 see `arena.rs:12`";
     let (blanked, changed) = sc.blank_times(src);
     assert!(changed);
-    assert_eq!(blanked.len(), src.len(), "blanking must not change the line's byte length");
-    assert_eq!(&blanked[3..8], "     ", "the five bytes of the time become spaces");
-    assert_eq!(&blanked[8..], &src[8..], "text after the time is preserved byte for byte");
+    assert_eq!(
+        blanked.len(),
+        src.len(),
+        "blanking must not change the line's byte length"
+    );
+    assert_eq!(
+        &blanked[3..8],
+        "     ",
+        "the five bytes of the time become spaces"
+    );
+    assert_eq!(
+        &blanked[8..],
+        &src[8..],
+        "text after the time is preserved byte for byte"
+    );
 
     // Through a sweep, the per-line flags must be exactly the aggregate they feed.
     let (sw, swept) = synth(&[
@@ -912,18 +1045,37 @@ fn bare_gate_line_exemptions_are_attributable_sam() {
         .filter(|l| l.time_blanked)
         .map(|l| l.site.line)
         .collect();
-    assert_eq!(blanked_lines, vec![1, 3], "only the two clock-bearing lines are attributed");
-    assert_eq!(sw.time_blanked_lines, blanked_lines.len(), "aggregate and attribution disagree: {sw:?}");
+    assert_eq!(
+        blanked_lines,
+        vec![1, 3],
+        "only the two clock-bearing lines are attributed"
+    );
+    assert_eq!(
+        sw.time_blanked_lines,
+        blanked_lines.len(),
+        "aggregate and attribution disagree: {sw:?}"
+    );
     let marker_lines: Vec<u32> = swept
         .iter()
         .flat_map(|(_, ls)| ls.iter())
         .filter(|l| l.ignored_line)
         .map(|l| l.site.line)
         .collect();
-    assert_eq!(marker_lines, vec![3], "the marker must attribute its own line only");
-    assert_eq!(sw.lines_ignored, marker_lines.len(), "the ignored-line aggregate disagrees: {sw:?}");
+    assert_eq!(
+        marker_lines,
+        vec![3],
+        "the marker must attribute its own line only"
+    );
+    assert_eq!(
+        sw.lines_ignored,
+        marker_lines.len(),
+        "the ignored-line aggregate disagrees: {sw:?}"
+    );
     // The marker exempts the coordinate on line 3 rather than hiding it: it is found, checked, and verdicted.
-    assert_eq!(sw.ignored, 1, "the exempted coordinate leaves a trace: {sw:?}");
+    assert_eq!(
+        sw.ignored, 1,
+        "the exempted coordinate leaves a trace: {sw:?}"
+    );
     verify_accounted(&sw, &swept);
 }
 
@@ -937,17 +1089,27 @@ fn bare_gate_citation_atom_counts_are_internally_consistent_sam() {
     let sc = Scanner::new();
     // A ratio is matched and then suppressed: found-but-exempt, never silently dropped.
     let ratio = sc.scan("a 12:1 ratio");
-    assert!(!ratio.is_empty(), "the ratio is still citation-shaped: {ratio:?}");
+    assert!(
+        !ratio.is_empty(),
+        "the ratio is still citation-shaped: {ratio:?}"
+    );
     assert!(
         ratio.iter().all(|c| c.suppressed),
         "every match on a ratio line must be flagged suppressed: {:?}",
-        ratio.iter().map(|c| (&c.raw, c.suppressed)).collect::<Vec<_>>()
+        ratio
+            .iter()
+            .map(|c| (&c.raw, c.suppressed))
+            .collect::<Vec<_>>()
     );
     // A dash span is one citation holding two coordinates, which is the retired token's blind spot.
     let span = sc.scan("see `arena.rs:12-40`");
     assert_eq!(span.len(), 1, "a span is one citation, not two");
     assert_eq!(span.atoms(), 2, "and it carries both ends");
-    assert_eq!(span.coords(), vec![12, 40], "both ends read in document order");
+    assert_eq!(
+        span.coords(),
+        vec![12, 40],
+        "both ends read in document order"
+    );
     // Prose with nothing citation-shaped is genuinely empty.
     let none = sc.scan("prose with no coordinates at all");
     assert!(none.is_empty(), "prose must yield no citations: {none:?}");
@@ -1028,12 +1190,19 @@ fn bare_gate_rows_carry_their_evidence_sam() {
         .expect("arena.rs must resolve to build a row-evidence fixture");
     let (sw, swept) = synth(&[&format!("`arena.rs:1` then `arena.rs:{}`", IMPOSSIBLE)]);
     let ok = findings(&swept, Verdict::InRange);
-    assert_eq!(ok.len(), 1, "the in-range coordinate must be judged: {sw:?}");
+    assert_eq!(
+        ok.len(),
+        1,
+        "the in-range coordinate must be judged: {sw:?}"
+    );
     assert!(
         ok[0].row.is_some(),
         "an in-range row must show the cited line, so a reviewer sees both sides in one pass"
     );
-    assert_eq!(ok[0].target_lines, arena.lines, "the pass must record what it was measured against");
+    assert_eq!(
+        ok[0].target_lines, arena.lines,
+        "the pass must record what it was measured against"
+    );
     let bad = findings(&swept, Verdict::RangeFail);
     assert_eq!(bad.len(), 1, "the impossible coordinate must fail: {sw:?}");
     assert!(
@@ -1041,7 +1210,10 @@ fn bare_gate_rows_carry_their_evidence_sam() {
         "a coordinate past end of file cannot name a line, so a row here would be invented: {:?}",
         bad[0].row
     );
-    assert_eq!(bad[0].target_lines, arena.lines, "a failure must report the bound it exceeded");
+    assert_eq!(
+        bad[0].target_lines, arena.lines,
+        "a failure must report the bound it exceeded"
+    );
     assert_eq!(sw.failures(), 1, "exactly one fatal row: {sw:?}");
     verify_accounted(&sw, &swept);
 }
@@ -1055,22 +1227,42 @@ fn bare_gate_rows_carry_their_evidence_sam() {
 fn bare_gate_inspection_accessors_are_the_objects_in_use_sam() {
     let r = repo();
     let mut s = Sweeper::new(&r);
-    assert_eq!(s.repo().root(), r.root(), "the sweeper must hold the repo it was opened with");
+    assert_eq!(
+        s.repo().root(),
+        r.root(),
+        "the sweeper must hold the repo it was opened with"
+    );
     let line = "`arena.rs:1`, `:2` and `:3`";
-    assert_eq!(s.scanner().scan(line).atoms(), 3, "three coordinates on the fixture line");
+    assert_eq!(
+        s.scanner().scan(line).atoms(),
+        3,
+        "three coordinates on the fixture line"
+    );
     // The accessor's scanner is the same one a real sweep used: identical counts over the whole file's text.
-    let path = s.repo().resolve("arena.rs").expect("arena.rs resolves").path;
+    let path = s
+        .repo()
+        .resolve("arena.rs")
+        .expect("arena.rs resolves")
+        .path;
     let text = std::fs::read_to_string(&path).expect("arena.rs is readable");
     let lines: Vec<&str> = text.lines().collect();
     let via_accessor: usize = lines.iter().map(|l| s.scanner().scan(l).atoms()).sum();
     let (sw, swept) = s.sweep(&[path]);
     assert_eq!(
-        via_accessor, sw.atoms_found,
+        via_accessor,
+        sw.atoms_found,
         "the accessor's scanner disagrees with the scanner the sweep used on the same {} lines",
         lines.len()
     );
-    let per_line: usize = swept.iter().flat_map(|(_, ls)| ls.iter()).map(|l| l.atoms_found()).sum();
-    assert_eq!(per_line, via_accessor, "per-line scans and the sweep disagree");
+    let per_line: usize = swept
+        .iter()
+        .flat_map(|(_, ls)| ls.iter())
+        .map(|l| l.atoms_found())
+        .sum();
+    assert_eq!(
+        per_line, via_accessor,
+        "per-line scans and the sweep disagree"
+    );
 }
 
 /// Whether an upstream tree is in scope must be stated, because it changes which file a name resolves to.
@@ -1084,8 +1276,15 @@ fn bare_gate_upstream_scope_is_stated_sam() {
     let r = repo();
     match r.upstream() {
         Some(p) => {
-            assert!(p.is_dir(), "a recorded upstream root must be a directory: {}", p.display());
-            println!("bare citation gate: upstream tree in scope at {}", p.display());
+            assert!(
+                p.is_dir(),
+                "a recorded upstream root must be a directory: {}",
+                p.display()
+            );
+            println!(
+                "bare citation gate: upstream tree in scope at {}",
+                p.display()
+            );
         }
         None => println!("bare citation gate: no upstream tree, so every candidate is local"),
     }
@@ -1101,8 +1300,16 @@ fn bare_gate_upstream_scope_is_stated_sam() {
                 "{name} resolved to {}, which is in neither the repository nor the upstream tree",
                 c.path.display()
             );
-            assert!(c.path.is_file(), "{name} resolved to a non-file: {}", c.path.display());
-            assert!(c.lines > 0, "{name} resolved to an empty file, so no citation can be in range: {}", c.path.display());
+            assert!(
+                c.path.is_file(),
+                "{name} resolved to a non-file: {}",
+                c.path.display()
+            );
+            assert!(
+                c.lines > 0,
+                "{name} resolved to an empty file, so no citation can be in range: {}",
+                c.path.display()
+            );
         }
     }
 }
@@ -1163,26 +1370,37 @@ fn bare_gate_accounting_holds_per_file_sam() {
         // And the per-line rows must land in the buckets the file claims, so a tally cannot be filled without
         // producing the rows that justify it.
         let by_verdict = t.range_fail + t.reversed_span;
-        let by_rows: usize = scans.iter().flat_map(|l| l.verdict(Verdict::RangeFail)).count()
-            + scans.iter().flat_map(|l| l.verdict(Verdict::ReversedSpan)).count();
+        let by_rows: usize = scans
+            .iter()
+            .flat_map(|l| l.verdict(Verdict::RangeFail))
+            .count()
+            + scans
+                .iter()
+                .flat_map(|l| l.verdict(Verdict::ReversedSpan))
+                .count();
         assert_eq!(
             by_rows, by_verdict,
             "{}: {} fatal row(s) found per line but the file counts {}",
-            name,
-            by_rows,
-            by_verdict
+            name, by_rows, by_verdict
         );
         sum_failures += t.failures();
         worst = worst.max(t.failures());
     }
     // Summing per file must reproduce the whole-run figure.
     assert_eq!(
-        sum_failures, sw.failures(),
+        sum_failures,
+        sw.failures(),
         "per-file fatal counts sum to {sum_failures} but the sweep reports {}",
         sw.failures()
     );
-    assert_eq!(worst, 0, "no file may carry a fatal citation for the gate to be green");
-    println!("bare citation gate per-file accounting: {} file(s) closed individually", swept.len());
+    assert_eq!(
+        worst, 0,
+        "no file may carry a fatal citation for the gate to be green"
+    );
+    println!(
+        "bare citation gate per-file accounting: {} file(s) closed individually",
+        swept.len()
+    );
 }
 
 /// The counter for each verdict class must equal the number of rows carrying that verdict.
@@ -1223,19 +1441,25 @@ fn sweep_bucket(s: &bare::Sweep, v: Verdict) -> usize {
 /// Asserts, per verdict class, that the sweep counter, the sum of the per-file counters, and the rows reachable
 /// through `findings` are one number. Any of the three drifting means a green census is describing a population
 /// that the reportable rows do not support.
-fn assert_counters_match_rows(sw: &bare::Sweep, swept: &[(bare::FileTally, Vec<bare::LineScan>)], where_: &str) {
+fn assert_counters_match_rows(
+    sw: &bare::Sweep,
+    swept: &[(bare::FileTally, Vec<bare::LineScan>)],
+    where_: &str,
+) {
     for v in ALL_VERDICTS {
         let rows = findings(swept, v).len();
         let total = sweep_bucket(sw, v);
         assert_eq!(
-            total, rows,
+            total,
+            rows,
             "{where_}: the {} counter reports {total} but {rows} row(s) carry that verdict, so the census and the \
              reportable rows disagree",
             v.label()
         );
         let per_file: usize = swept.iter().map(|(t, _)| bucket(t, v)).sum();
         assert_eq!(
-            per_file, total,
+            per_file,
+            total,
             "{where_}: {} counts differ between the per-file tallies ({per_file}) and the sweep ({total}), so \
              folding a file into the total lost or invented rows",
             v.label()
@@ -1243,9 +1467,14 @@ fn assert_counters_match_rows(sw: &bare::Sweep, swept: &[(bare::FileTally, Vec<b
         // Every row of a class must name a site and a written form, or a reviewer cannot act on it.
         for c in findings(swept, v) {
             assert!(c.site.line > 0, "{} row has no line number: {c}", v.label());
-            assert!(!c.citation.raw.is_empty(), "{} row has no written form: {c}", v.label());
+            assert!(
+                !c.citation.raw.is_empty(),
+                "{} row has no written form: {c}",
+                v.label()
+            );
             assert_eq!(
-                c.verdict, v,
+                c.verdict,
+                v,
                 "findings({}) returned a row verdicted {:?}",
                 v.label(),
                 c.verdict
@@ -1259,8 +1488,10 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
     let (arena, ctm) = {
         let r = repo();
         (
-            r.resolve("arena.rs").expect("arena.rs must resolve for the verdict fixture"),
-            r.resolve("Cargo.toml").expect("Cargo.toml must resolve for the verdict fixture"),
+            r.resolve("arena.rs")
+                .expect("arena.rs must resolve for the verdict fixture"),
+            r.resolve("Cargo.toml")
+                .expect("Cargo.toml must resolve for the verdict fixture"),
         )
     };
     assert!(
@@ -1280,14 +1511,21 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
         "in range `arena.rs:1`".to_string(),
         // UNRESOLVED: a name that matches no file, with a number no other name in the file can hold either, so
         // recovery cannot turn the miss into an anchor miss and the coordinate genuinely went unchecked.
-        format!("unresolvable `definitely-not-a-real-file-sam.md:{}`", IMPOSSIBLE),
+        format!(
+            "unresolvable `definitely-not-a-real-file-sam.md:{}`",
+            IMPOSSIBLE
+        ),
         // RANGE_FAIL: a number no file in the tree can hold, so recovery finds nothing either.
         format!("past everything `arena.rs:{}`", IMPOSSIBLE),
         // REVERSED_SPAN: both ends are in range for arena.rs, so only the ordering can fail.
         format!("reversed span `arena.rs:{}-{}`", SPAN_HIGH, SPAN_LOW),
         // IGNORED: the marker exempts its own line, and the number on it is impossible, so a marker that stopped
         // working would show up as a range failure rather than as a silent pass.
-        format!("marker line `arena.rs:{}` {}", IMPOSSIBLE, bare::IGNORE_MARKER),
+        format!(
+            "marker line `arena.rs:{}` {}",
+            IMPOSSIBLE,
+            bare::IGNORE_MARKER
+        ),
         // ANCHOR_MISS: out of range for the manifest it names, but recoverable against arena.rs, which the same
         // file also cites. Not fatal, because the attribution of a bare coordinate is a guess.
         format!("mis-anchored `Cargo.toml:{}`", ctm.lines + 30),
@@ -1307,7 +1545,11 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
     assert_counters_match_rows(&sw, &swept, "full-coverage fixture");
     verify_accounted(&sw, &swept);
     // The fatal population of this fixture is exactly the two refused classes, once each.
-    assert_eq!(sw.failures(), 2, "one range failure and one reversed span: {sw:?}");
+    assert_eq!(
+        sw.failures(),
+        2,
+        "one range failure and one reversed span: {sw:?}"
+    );
 
     // Again over the real tree, where the distribution is whatever the corpus happens to be.
     let (sw2, swept2) = tree();

@@ -34,10 +34,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nom::IResult;
 use nom::bytes::complete::{tag, take_until, take_until1, take_while1};
 use nom::character::complete::{hex_digit1, multispace0, multispace1};
 use nom::combinator::rest;
-use nom::IResult;
 
 /// A structural line of objdump output, already reduced to the part this gate needs.
 ///
@@ -292,9 +292,15 @@ impl Tool {
         } else if named.is_file() {
             named
         } else {
-            return Err(format!("FIBMALLOC_OBJDUMP names {}, which is not a file", named.display()));
+            return Err(format!(
+                "FIBMALLOC_OBJDUMP names {}, which is not a file",
+                named.display()
+            ));
         };
-        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         probe(name, path)
     }
 
@@ -355,8 +361,8 @@ impl Tool {
                 err.trim()
             ));
         }
-        let text =
-            String::from_utf8(out.stdout).map_err(|e| format!("{} emitted non-UTF-8 output: {e}", self.program))?;
+        let text = String::from_utf8(out.stdout)
+            .map_err(|e| format!("{} emitted non-UTF-8 output: {e}", self.program))?;
         if text.lines().count() < 100 {
             return Err(format!(
                 "{} produced only {} lines for {}, which is far too few to be a disassembly of a release rlib",
@@ -372,7 +378,9 @@ impl Tool {
 /// Resolve a program on `PATH` without running a shell.
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|c| c.is_file())
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|c| c.is_file())
 }
 
 /// Ask a candidate for its version and confirm it can target RISC-V.
@@ -390,7 +398,12 @@ fn probe(program: String, path: PathBuf) -> Result<Tool, String> {
     if !out.status.success() {
         return Err(format!("{} --version exited {}", program, out.status));
     }
-    let version = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
+    let version = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let version_all = String::from_utf8_lossy(&out.stdout).into_owned();
     // `--info` may be unsupported, which is not a failure; the text is only a second place to look.
     let info = Command::new(&path)
@@ -407,7 +420,8 @@ fn probe(program: String, path: PathBuf) -> Result<Tool, String> {
         program,
         path,
         version,
-        dependency: "output came from this external binary, so the gate is not hermetic".to_string(),
+        dependency: "output came from this external binary, so the gate is not hermetic"
+            .to_string(),
     })
 }
 
@@ -438,26 +452,33 @@ pub fn line(input: &str) -> Line<'_> {
 /// under a leading `In archive <path>:` line. Accepting only the parenthesised form attributes every GNU fence to an
 /// empty member name, which silently merges two objects' worth of counts into one.
 fn parse_member(i: &str) -> IResult<&str, Line<'_>> {
-    let (i, member) = if let Ok((at_paren, _)) = take_until::<&str, &str, nom::error::Error<&str>>("(")(i) {
-        // The path precedes the parenthesised member name, so it is skipped rather than captured: it is the
-        // argument the caller passed and carries no per-member information. `take_until` leaves the input sitting on
-        // the delimiter, so the parenthesis has to be consumed explicitly before the name can be read.
-        let (i, _) = tag("(")(at_paren)?;
-        let (i, m) = member_name(i)?;
-        let (i, _) = tag(")")(i)?;
-        (i, m)
-    } else {
-        // A bare banner must not swallow an instruction line, so a name may contain no whitespace: `lib.rmeta:` and
-        // `some.cgu.o:` are names, `   2: 0310000f` is not, because the address column is indented. The trailing
-        // `file format` test below is what rules out a label line, which also has no whitespace before its colon.
-        member_name(i)?
-    };
+    let (i, member) =
+        if let Ok((at_paren, _)) = take_until::<&str, &str, nom::error::Error<&str>>("(")(i) {
+            // The path precedes the parenthesised member name, so it is skipped rather than captured: it is the
+            // argument the caller passed and carries no per-member information. `take_until` leaves the input sitting on
+            // the delimiter, so the parenthesis has to be consumed explicitly before the name can be read.
+            let (i, _) = tag("(")(at_paren)?;
+            let (i, m) = member_name(i)?;
+            let (i, _) = tag(")")(i)?;
+            (i, m)
+        } else {
+            // A bare banner must not swallow an instruction line, so a name may contain no whitespace: `lib.rmeta:` and
+            // `some.cgu.o:` are names, `   2: 0310000f` is not, because the address column is indented. The trailing
+            // `file format` test below is what rules out a label line, which also has no whitespace before its colon.
+            member_name(i)?
+        };
     let (i, _) = tag(":")(i)?;
     let (i, _) = multispace0(i)?;
     let (i, _) = tag("file format")(i)?;
     let (i, _) = multispace1(i)?;
     let (i, format) = rest(i)?;
-    Ok((i, Line::Member { member, format: format.trim() }))
+    Ok((
+        i,
+        Line::Member {
+            member,
+            format: format.trim(),
+        },
+    ))
 }
 
 /// A member name carries no `)`, no `:`, and no whitespace, since all three are structural in a banner.
@@ -510,7 +531,10 @@ fn hex_to_u64(i: &str) -> IResult<&str, u64> {
 fn hex_to_u32(i: &str) -> IResult<&str, u32> {
     let (r, s) = hex_digit1(i)?;
     if s.len() != 4 && s.len() != 8 {
-        return Err(nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::LengthValue)));
+        return Err(nom::Err::Error(nom::error::Error::new(
+            i,
+            nom::error::ErrorKind::LengthValue,
+        )));
     }
     let v = u32::from_str_radix(s, 16)
         .map_err(|_| nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::MapRes)))?;
@@ -566,15 +590,22 @@ impl Dis {
 
     /// Fences of one kind inside one section, matched by exact name.
     pub fn in_section(&self, section: &str, k: FenceKind) -> Vec<&Fence> {
-        self.fences.iter().filter(|f| f.section == section && f.decoded == k).collect()
+        self.fences
+            .iter()
+            .filter(|f| f.section == section && f.decoded == k)
+            .collect()
     }
 
     /// Sections whose announced name contains a fragment. The mangled prefix carries a hash that changes between
     /// builds, so matching a fragment rather than a whole name keeps the claim about the function rather than about
     /// one particular compilation.
     pub fn sections_matching(&self, fragment: &str) -> Vec<&str> {
-        let mut v: Vec<&str> =
-            self.all_sections.iter().filter(|s| s.contains(fragment)).map(String::as_str).collect();
+        let mut v: Vec<&str> = self
+            .all_sections
+            .iter()
+            .filter(|s| s.contains(fragment))
+            .map(String::as_str)
+            .collect();
         v.sort_unstable();
         v
     }
@@ -586,7 +617,10 @@ impl Dis {
 
     /// Fences whose printed text contradicts their encoding.
     pub fn disagreements(&self) -> Vec<&Fence> {
-        self.fences.iter().filter(|f| !printed_agrees(&f.printed, f.decoded)).collect()
+        self.fences
+            .iter()
+            .filter(|f| !printed_agrees(&f.printed, f.decoded))
+            .collect()
     }
 
     /// The `pause` words this tool chose to print as a `fence`.
@@ -605,7 +639,10 @@ impl Dis {
     /// `grep -c fence`-style census reports, and the gap between it and `ordering().count()` is the size of the
     /// error that approach makes.
     pub fn printed_fence_total(&self) -> usize {
-        self.fences.iter().filter(|f| f.mnemonic().starts_with("fence")).count()
+        self.fences
+            .iter()
+            .filter(|f| f.mnemonic().starts_with("fence"))
+            .count()
     }
 
     /// True when the census could not have proved anything.
@@ -620,11 +657,17 @@ impl Dis {
         let mut out = Vec::new();
         let sum: usize = self.by_kind.values().sum();
         if sum != self.fences.len() {
-            out.push(format!("by_kind sums to {sum} but {} fences were recorded", self.fences.len()));
+            out.push(format!(
+                "by_kind sums to {sum} but {} fences were recorded",
+                self.fences.len()
+            ));
         }
         let sec: usize = self.by_section.values().sum();
         if sec != self.fences.len() {
-            out.push(format!("by_section sums to {sec} but {} fences were recorded", self.fences.len()));
+            out.push(format!(
+                "by_section sums to {sec} but {} fences were recorded",
+                self.fences.len()
+            ));
         }
         // The decoded kinds are exhaustive and disjoint, so the buckets must add up to the population exactly.
         let kinds: usize = [
@@ -639,7 +682,10 @@ impl Dis {
         .map(|k| self.count_kind(*k))
         .sum();
         if kinds != self.fences.len() {
-            out.push(format!("the decoded kind buckets sum to {kinds} but {} fences were recorded", self.fences.len()));
+            out.push(format!(
+                "the decoded kind buckets sum to {kinds} but {} fences were recorded",
+                self.fences.len()
+            ));
         }
         // Ordering plus pause is the whole population, since is_ordering is defined as "not pause".
         let ord = self.ordering().count();
@@ -705,10 +751,19 @@ impl Dis {
             "  printed-fence total (what a mnemonic census would report) = {}\n",
             self.printed_fence_total()
         ));
-        o.push_str(&format!("  pause words printed as fence = {}\n", self.pause_printed_as_fence().len()));
-        o.push_str(&format!("  printed-vs-decoded disagreements = {}\n", self.disagreements().len()));
+        o.push_str(&format!(
+            "  pause words printed as fence = {}\n",
+            self.pause_printed_as_fence().len()
+        ));
+        o.push_str(&format!(
+            "  printed-vs-decoded disagreements = {}\n",
+            self.disagreements().len()
+        ));
         for f in self.disagreements().iter().take(3) {
-            o.push_str(&format!("    word {:#010x} printed {:?}", f.word, f.printed));
+            o.push_str(&format!(
+                "    word {:#010x} printed {:?}",
+                f.word, f.printed
+            ));
             if let Some(c) = f.decoded.canonical() {
                 o.push_str(&format!(" but decoded {}", c));
             }
@@ -722,7 +777,11 @@ impl Dis {
             }
         }
         if !self.unparsed.is_empty() {
-            o.push_str(&format!("  lines matched by no rule = {} (first: {:?})\n", self.unparsed.len(), self.unparsed[0]));
+            o.push_str(&format!(
+                "  lines matched by no rule = {} (first: {:?})\n",
+                self.unparsed.len(),
+                self.unparsed[0]
+            ));
         }
         o
     }
@@ -782,7 +841,11 @@ pub fn analyse(text: &str, tool: &Tool, source: &Path) -> Result<Dis, String> {
                 label = symbol.to_string();
                 d.labels += 1;
             }
-            Line::Instr { addr, word, text: t } => {
+            Line::Instr {
+                addr,
+                word,
+                text: t,
+            } => {
                 d.instructions += 1;
                 let decoded = decode_fence(word);
                 if decoded == FenceKind::NotFence {
@@ -803,7 +866,12 @@ pub fn analyse(text: &str, tool: &Tool, source: &Path) -> Result<Dis, String> {
                     addr,
                     word,
                     printed: t.to_string(),
-                    fields: fields(word).unwrap_or(FenceFields { fm: 0, pred: 0, succ: 0, reserved: 0 }),
+                    fields: fields(word).unwrap_or(FenceFields {
+                        fm: 0,
+                        pred: 0,
+                        succ: 0,
+                        reserved: 0,
+                    }),
                     decoded,
                 });
             }
@@ -849,9 +917,16 @@ pub fn analyse(text: &str, tool: &Tool, source: &Path) -> Result<Dis, String> {
 /// The artefact to read, resolved by the same rules the topology gate uses so both describe one build.
 pub fn rlib(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
-        let abs = if p.is_absolute() { p.to_path_buf() } else { workspace_root()?.join(p) };
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            workspace_root()?.join(p)
+        };
         if !abs.is_file() {
-            return Err(format!("no archive at {} (named explicitly, so no fallback was tried)", abs.display()));
+            return Err(format!(
+                "no archive at {} (named explicitly, so no fallback was tried)",
+                abs.display()
+            ));
         }
         return Ok(abs);
     }
@@ -867,7 +942,11 @@ pub fn rlib(explicit: Option<&Path>) -> Result<PathBuf, String> {
     }
     Err(format!(
         "no rlib found. Build one first, e.g. `mitts build -v --release`. Looked in: {}",
-        tried.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        tried
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 

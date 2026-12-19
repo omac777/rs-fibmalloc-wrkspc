@@ -23,7 +23,10 @@ use fibmalloc_sam_tools::runner::{
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join(name)
 }
 
 fn read(name: &str) -> String {
@@ -45,12 +48,20 @@ type FieldPerturbation = (&'static str, fn(&mut Verdicts, i32));
 fn doc_warning_count_matches_the_shell_run_sam() {
     let log = read("doc-warnings-sam.log");
     // The shell printed `doc -> rc=0 source_warnings=10`, then overrode rc to 1 for the violation.
-    assert_eq!(count_doc_warnings(&log), 10, "the shell recorded source_warnings=10 for this log");
+    assert_eq!(
+        count_doc_warnings(&log),
+        10,
+        "the shell recorded source_warnings=10 for this log"
+    );
     // Anchor matters, not substring. Every fixture line starts with the word, so a count of lines that merely
     // mention it would be 0 here, and a mid-line match would overcount in a log that quotes the word.
     let mentions_not_at_start =
         "cargo produced no warning at all\nnote: this warning line is not a cargo warning\n";
-    assert_eq!(count_doc_warnings(mentions_not_at_start), 0, "only line-initial warnings count");
+    assert_eq!(
+        count_doc_warnings(mentions_not_at_start),
+        0,
+        "only line-initial warnings count"
+    );
     assert_eq!(count_doc_warnings(""), 0);
 }
 
@@ -61,7 +72,10 @@ fn doc_warning_lines_extract_their_text_sam() {
     let warnings: Vec<&str> = log.lines().filter_map(doc_warning_line).collect();
     assert_eq!(warnings.len(), 10);
     // Real cargo output, so the shape is `warning: <text>` and the text survives trimming.
-    assert!(warnings.iter().all(|w| !w.is_empty()), "extracted warning text is never blank");
+    assert!(
+        warnings.iter().all(|w| !w.is_empty()),
+        "extracted warning text is never blank"
+    );
     assert!(
         warnings.iter().any(|w| w.contains("links to private item")),
         "private-item intra-doc links are the dominant case, per the runner comment"
@@ -79,7 +93,12 @@ fn feature_run_matches_the_shell_run_sam() {
     // features=1. Default features pass 376, so these five failures are specific to the batch profile.
     assert_eq!(
         run,
-        FeatureRun { binaries: 1, passed: 370, failed: 5, first_passed: Some(370) },
+        FeatureRun {
+            binaries: 1,
+            passed: 370,
+            failed: 5,
+            first_passed: Some(370)
+        },
         "one binary, the exact counts the shell read"
     );
     assert!(run.violation(), "5 failed tests is a violation");
@@ -108,7 +127,11 @@ fn feature_run_ignores_lines_the_tests_print_sam() {
     let noisy = "test result: not a real summary\n   test result: ok. 3 passed; 0 failed\n\
                  test result: ok. three passed; zero failed\n";
     let run = parse_feature_run(noisy);
-    assert_eq!(run, FeatureRun::default(), "none of those are cargo's own summary line");
+    assert_eq!(
+        run,
+        FeatureRun::default(),
+        "none of those are cargo's own summary line"
+    );
 }
 
 /// Several test binaries sum, which a workspace run produces and the retired first-match extraction did not.
@@ -119,7 +142,11 @@ fn feature_run_sums_across_binaries_sam() {
                test result: ok. 1 passed; 0 failed; 0 ignored\n";
     let run = parse_feature_run(log);
     assert_eq!((run.binaries, run.passed, run.failed), (3, 383, 3));
-    assert_eq!(run.first_passed, Some(370), "first_passed keeps the shell's single-number meaning");
+    assert_eq!(
+        run.first_passed,
+        Some(370),
+        "first_passed keeps the shell's single-number meaning"
+    );
     assert!(run.violation());
 }
 
@@ -133,11 +160,18 @@ fn pins_manifest_parses_and_drifts_sam() {
         return;
     };
     let pins = read_pins_at(&root);
-    assert!(!pins.absent, "scripts/pins-sam.txt is tracked and must be present");
+    assert!(
+        !pins.absent,
+        "scripts/pins-sam.txt is tracked and must be present"
+    );
     // The shell reported `pins -> ok, 8 cited files match their pinned line counts`.
     assert_eq!(pins.declared, 8, "the manifest declares eight entries");
     assert_eq!(pins.pins.len(), 8, "every entry has a parseable count");
-    assert!(pins.drifted.is_empty(), "no pin drifted: {:?}", pins.drifted);
+    assert!(
+        pins.drifted.is_empty(),
+        "no pin drifted: {:?}",
+        pins.drifted
+    );
     assert!(!pins.violation());
 }
 
@@ -156,7 +190,10 @@ fn pins_report_missing_and_moved_distinctly_sam() {
     let pins = read_pins_at(&dir);
     assert_eq!(
         pins.drifted,
-        vec!["probes-sam/gone.rs(missing,was:823)", "probes-sam/moved.rs(10->2)"]
+        vec![
+            "probes-sam/gone.rs(missing,was:823)",
+            "probes-sam/moved.rs(10->2)"
+        ]
     );
     assert!(pins.violation());
     // An absent manifest is ok rather than a violation, which is what the retired runner did.
@@ -179,7 +216,10 @@ fn pins_comment_and_field_scoping_sam() {
     .unwrap();
     std::fs::write(dir.join("real.rs"), "a\nb\n").unwrap();
     let pins = read_pins_at(&dir);
-    assert_eq!(pins.declared, 1, "the comment line and the blank line are not entries");
+    assert_eq!(
+        pins.declared, 1,
+        "the comment line and the blank line are not entries"
+    );
     assert_eq!(pins.pins.len(), 1);
     assert!(
         pins.drifted.is_empty(),
@@ -196,11 +236,19 @@ fn pins_comment_and_field_scoping_sam() {
 fn pins_count_newlines_not_lines_sam() {
     let dir = temp_dir("pins-newline-sam");
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
-    std::fs::write(dir.join("scripts").join("pins-sam.txt"), "short.rs 2\nfull.rs 2\n").unwrap();
+    std::fs::write(
+        dir.join("scripts").join("pins-sam.txt"),
+        "short.rs 2\nfull.rs 2\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("short.rs"), "a\nb").unwrap(); // no trailing newline: wc -l says 1
     std::fs::write(dir.join("full.rs"), "a\nb\n").unwrap(); // wc -l says 2
     let pins = read_pins_at(&dir);
-    assert_eq!(pins.drifted, vec!["short.rs(2->1)"], "the count is of newline characters");
+    assert_eq!(
+        pins.drifted,
+        vec!["short.rs(2->1)"],
+        "the count is of newline characters"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -213,7 +261,10 @@ fn orphans_against_the_real_tree_sam() {
     };
     let report = find_orphans(&root);
     // Eighteen top-level files under fibmalloc-core/src, and the shell reported `orphan-modules -> ok`.
-    assert_eq!(report.files, 18, "fibmalloc-core/src has 18 top-level .rs files");
+    assert_eq!(
+        report.files, 18,
+        "fibmalloc-core/src has 18 top-level .rs files"
+    );
     assert!(
         report.orphan.is_empty(),
         "every file is in the module graph, as the shell recorded: {:?}",
@@ -238,7 +289,11 @@ fn orphans_detect_an_undeclared_file_sam() {
     std::fs::write(src.join("attr_test.rs"), "").unwrap();
     std::fs::write(src.join("invisible.rs"), "fn nobody_compiles_this() {}\n").unwrap();
     let report = find_orphans(&dir);
-    assert_eq!(report.orphan, vec!["invisible"], "only the undeclared file is reported");
+    assert_eq!(
+        report.orphan,
+        vec!["invisible"],
+        "only the undeclared file is reported"
+    );
     assert!(report.violation());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -249,24 +304,42 @@ fn orphans_accept_scoped_visibility_sam() {
     let dir = temp_dir("orphans-vis-sam");
     let src = dir.join("fibmalloc-core").join("src");
     std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(src.join("lib.rs"), "pub(crate) mod scoped;\npub(in crate::x) mod deeper;\n")
-        .unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        "pub(crate) mod scoped;\npub(in crate::x) mod deeper;\n",
+    )
+    .unwrap();
     std::fs::write(src.join("scoped.rs"), "").unwrap();
     std::fs::write(src.join("deeper.rs"), "").unwrap();
     let report = find_orphans(&dir);
-    assert!(report.orphan.is_empty(), "scoped pub(...) declarations must not read as orphans");
+    assert!(
+        report.orphan.is_empty(),
+        "scoped pub(...) declarations must not read as orphans"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A killed stage is neither a pass nor a failure: it measured nothing, and the report has to say which signal.
 #[test]
 fn killed_stage_is_distinguished_sam() {
-    assert_eq!(aborted_by_signal(137), Some(9), "SIGKILL, the common OOM on this board");
+    assert_eq!(
+        aborted_by_signal(137),
+        Some(9),
+        "SIGKILL, the common OOM on this board"
+    );
     assert_eq!(aborted_by_signal(143), Some(15), "SIGTERM");
     assert_eq!(aborted_by_signal(128), Some(0));
-    assert_eq!(aborted_by_signal(1), None, "an ordinary failure is not an abort");
+    assert_eq!(
+        aborted_by_signal(1),
+        None,
+        "an ordinary failure is not an abort"
+    );
     assert_eq!(aborted_by_signal(0), None);
-    assert_eq!(aborted_by_signal(144), None, "beyond the signal range is a normal exit code");
+    assert_eq!(
+        aborted_by_signal(144),
+        None,
+        "beyond the signal range is a normal exit code"
+    );
 }
 
 /// The `=== assertions: ... ===` line, reproduced field for field.
@@ -309,12 +382,21 @@ fn pipeline_line_is_byte_for_byte_the_shell_form_sam() {
 #[test]
 fn summary_lines_keep_the_original_field_spelling_split_sam() {
     let v = measured_verdicts();
-    assert!(v.assertions_line().contains("clippy-cold=0"), "assertions line uses a hyphen");
+    assert!(
+        v.assertions_line().contains("clippy-cold=0"),
+        "assertions line uses a hyphen"
+    );
     assert!(!v.assertions_line().contains("clippy_cold="));
-    assert!(v.pipeline_line().contains("clippy_cold=0"), "PIPELINE line uses an underscore");
+    assert!(
+        v.pipeline_line().contains("clippy_cold=0"),
+        "PIPELINE line uses an underscore"
+    );
     assert!(!v.pipeline_line().contains("clippy-cold="));
     // And the linker value is named differently in each, holding the same number.
-    assert!(v.assertions_line().starts_with("=== assertions: no-gcc/wild=0 "));
+    assert!(
+        v.assertions_line()
+            .starts_with("=== assertions: no-gcc/wild=0 ")
+    );
     assert!(v.pipeline_line().contains(" linker=0 "));
 }
 
@@ -325,10 +407,16 @@ fn passing_run_reports_fmt_and_banner_sam() {
     v.doc = 0;
     v.features = 0;
     v.footprint = 0;
-    assert!(v.all_passed(), "clearing the three real violations makes the run pass");
+    assert!(
+        v.all_passed(),
+        "clearing the three real violations makes the run pass"
+    );
     let line = v.pipeline_line();
     assert!(!line.contains("assertions=FAILED"));
-    assert!(line.contains("fmt=0"), "the success line must still prove fmt ran");
+    assert!(
+        line.contains("fmt=0"),
+        "the success line must still prove fmt ran"
+    );
     assert!(line.contains("banner=0"), "and that banner ran");
 }
 
@@ -343,7 +431,10 @@ fn fmt_drift_is_not_fatal_sam() {
     v.fmt = 1;
     assert!(v.all_passed(), "fmt drift is a report, not a gate");
     // Still visible in both lines, so a passing log proves the drift check ran.
-    assert!(v.assertions_line().contains("fmt=1"), "drift is still reported");
+    assert!(
+        v.assertions_line().contains("fmt=1"),
+        "drift is still reported"
+    );
     assert!(v.pipeline_line().contains("fmt=1"));
 }
 
@@ -359,7 +450,10 @@ fn coordination_must_have_actually_measured_sam() {
     v.footprint = 0;
     assert!(v.all_passed());
     v.coordination_ran = 0;
-    assert!(!v.all_passed(), "a board that never ran cannot certify the lane state");
+    assert!(
+        !v.all_passed(),
+        "a board that never ran cannot certify the lane state"
+    );
 }
 
 /// Every fatal status gates the run, and only the fatal ones.
@@ -369,7 +463,11 @@ fn coordination_must_have_actually_measured_sam() {
 #[test]
 fn only_fatal_statuses_gate_the_run_sam() {
     let v = measured_verdicts();
-    assert_eq!(v.fatal().len(), 15, "the original loop tested fifteen statuses");
+    assert_eq!(
+        v.fatal().len(),
+        15,
+        "the original loop tested fifteen statuses"
+    );
 
     let clean = |mut v: Verdicts| -> Verdicts {
         v.doc = 0;
@@ -377,7 +475,10 @@ fn only_fatal_statuses_gate_the_run_sam() {
         v.footprint = 0;
         v
     };
-    assert!(clean(v).all_passed(), "the baseline run minus its three real violations passes");
+    assert!(
+        clean(v).all_passed(),
+        "the baseline run minus its three real violations passes"
+    );
 
     // Each fatal field, alone, must fail the run. Written as an explicit list so renaming or dropping a stage
     // breaks here rather than quietly removing a check from the gate.
@@ -442,7 +543,9 @@ fn measured_verdicts() -> Verdicts {
 /// The repository the fixtures describe: `FIBMALLOC_REPO`, else the sibling of this crate.
 fn repo_root() -> Option<PathBuf> {
     fibmalloc_sam_tools::repo::root().or_else(|| {
-        let sibling = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("rs-fibmalloc");
+        let sibling = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rs-fibmalloc");
         fibmalloc_sam_tools::repo::is_repo(&sibling)
             .then(|| sibling.canonicalize().unwrap_or(sibling))
     })
@@ -458,8 +561,10 @@ fn read_pins_at(root: &Path) -> Pins {
 
 /// A scratch directory for synthetic trees, under this crate's target dir so it is cleaned by `cargo clean`.
 fn temp_dir(tag: &str) -> PathBuf {
-    let base =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("gate-fixtures-sam").join(tag);
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("gate-fixtures-sam")
+        .join(tag);
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("fixture dir creatable");
     base

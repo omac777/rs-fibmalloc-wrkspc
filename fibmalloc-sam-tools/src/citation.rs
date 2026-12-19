@@ -77,8 +77,9 @@ pub const IGNORE_MARKER: &str = "citation-check:ignore";
 /// Extensions accepted as citation targets. Upstream C++ names resolve through the upstream tree so their
 /// citations get a range check too; if that tree is absent they are reported as unresolved rather than skipped,
 /// because a green that silently stopped checking is the failure this corpus keeps hitting.
-const TARGET_EXTS: &[&str] =
-    &["rs", "md", "cpp", "hpp", "h", "cc", "cxx", "c", "toml", "txt", "sh", "py"];
+const TARGET_EXTS: &[&str] = &[
+    "rs", "md", "cpp", "hpp", "h", "cc", "cxx", "c", "toml", "txt", "sh", "py",
+];
 
 /// How far from a cited line the anchor search looks. One line each way covers a signature whose attributes or
 /// doc comment sit adjacent, without a window so wide that any identifier in the file matches.
@@ -134,7 +135,11 @@ pub struct Site {
 
 impl Site {
     pub fn display_path(&self, root: &Path) -> String {
-        self.path.strip_prefix(root).unwrap_or(&self.path).display().to_string()
+        self.path
+            .strip_prefix(root)
+            .unwrap_or(&self.path)
+            .display()
+            .to_string()
     }
 
     pub fn at(&self, root: &Path) -> String {
@@ -231,7 +236,10 @@ pub enum Kind {
 impl Kind {
     /// Unambiguous defects, safe to assert on in a gate.
     pub fn is_hard(self) -> bool {
-        matches!(self, Kind::OutOfRange | Kind::Unresolved | Kind::ReversedRange)
+        matches!(
+            self,
+            Kind::OutOfRange | Kind::Unresolved | Kind::ReversedRange
+        )
     }
 
     /// Heuristic or informational, reported and counted but never a failure on its own.
@@ -549,9 +557,18 @@ impl Repo {
         if ext == "rs" {
             push_file(&mut out, self.src.join(name));
         }
-        for dir in ["docs-sam", "scripts", "probes-sam", "fibmalloc-core/tests", ""] {
-            let p =
-                if dir.is_empty() { self.root.join(name) } else { self.root.join(dir).join(name) };
+        for dir in [
+            "docs-sam",
+            "scripts",
+            "probes-sam",
+            "fibmalloc-core/tests",
+            "",
+        ] {
+            let p = if dir.is_empty() {
+                self.root.join(name)
+            } else {
+                self.root.join(dir).join(name)
+            };
             push_file(&mut out, p);
         }
         // The tooling crate holds files the corpus cites by basename (`citation.rs`, `mutate.rs`, `bare.rs`), and
@@ -582,7 +599,11 @@ impl Repo {
         // tree turned ten correct citations into out-of-range findings on the first full run.
         if let Some(up) = &self.upstream {
             for sub in ["src", "tests", "benches", "scripts", "external", ""] {
-                let p = if sub.is_empty() { up.join(name) } else { up.join(sub).join(name) };
+                let p = if sub.is_empty() {
+                    up.join(name)
+                } else {
+                    up.join(sub).join(name)
+                };
                 push_file(&mut out, p);
             }
             // Deeper nesting, bounded: micron's headers are cited by bare basename, so a fixed probe list is
@@ -783,7 +804,10 @@ impl NameIndex {
     /// Cheap and lazy: nothing is read until the first query, because most runs never resolve a bare name
     /// outside the fixed probe directories.
     fn new(root: PathBuf) -> Self {
-        Self { root, inner: Arc::new(OnceLock::new()) }
+        Self {
+            root,
+            inner: Arc::new(OnceLock::new()),
+        }
     }
 
     fn entries(&self) -> &BTreeMap<String, Vec<(u32, PathBuf)>> {
@@ -801,7 +825,12 @@ impl NameIndex {
         let mut hits: Vec<PathBuf> = self
             .entries()
             .get(name)
-            .map(|v| v.iter().filter(|(d, _)| *d <= depth).map(|(_, p)| p.clone()).collect())
+            .map(|v| {
+                v.iter()
+                    .filter(|(d, _)| *d <= depth)
+                    .map(|(_, p)| p.clone())
+                    .collect()
+            })
             .unwrap_or_default();
         hits.sort();
         hits
@@ -811,7 +840,9 @@ impl NameIndex {
     /// which is a membership test rather than a resolution and so takes no position as an answer.
     fn has(&self, name: &str, depth: u32) -> bool {
         note_name_queried();
-        self.entries().get(name).is_some_and(|v| v.iter().any(|(d, _)| *d <= depth))
+        self.entries()
+            .get(name)
+            .is_some_and(|v| v.iter().any(|(d, _)| *d <= depth))
     }
 }
 
@@ -841,9 +872,13 @@ const MAX_INDEX_DEPTH: u32 = 8;
 /// linked worktree leaves behind, is still recorded, because it has a name a citation could legitimately use.
 fn build_name_index(root: &Path, max: u32) -> NameEntries {
     let mut map: NameEntries = BTreeMap::new();
-    for e in WalkDir::new(root).follow_links(true).max_depth(max as usize).min_depth(1).into_iter().filter_entry(|e| {
-        !(e.file_type().is_dir() && e.file_name() == ".git")
-    }) {
+    for e in WalkDir::new(root)
+        .follow_links(true)
+        .max_depth(max as usize)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| !(e.file_type().is_dir() && e.file_name() == ".git"))
+    {
         let Ok(e) = e else { continue };
         let name = match e.file_name().to_str() {
             Some(n) => n.to_string(),
@@ -861,7 +896,9 @@ fn build_name_index(root: &Path, max: u32) -> NameEntries {
         }
         // Keyed on the exact file name, never a stem. `mod.rs` and a directory called `mod` must not collide,
         // and a citation always names the file it means.
-        map.entry(name).or_default().push((e.depth() as u32, e.path().to_path_buf()));
+        map.entry(name)
+            .or_default()
+            .push((e.depth() as u32, e.path().to_path_buf()));
     }
     map
 }
@@ -875,9 +912,10 @@ fn find_upstream(root: &Path) -> Option<PathBuf> {
     }
     let mut d = Some(root.to_path_buf());
     while let Some(dir) = d {
-        for cand in
-            [dir.join("fibmalloc-upstream-sam"), dir.parent()?.join("fibmalloc-upstream-sam")]
-        {
+        for cand in [
+            dir.join("fibmalloc-upstream-sam"),
+            dir.parent()?.join("fibmalloc-upstream-sam"),
+        ] {
             if cand.is_dir() {
                 return Some(cand);
             }
@@ -910,7 +948,10 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         let p = e.path();
-        if !p.extension().is_some_and(|x| SCAN_EXTS.contains(&x.to_string_lossy().as_ref())) {
+        if !p
+            .extension()
+            .is_some_and(|x| SCAN_EXTS.contains(&x.to_string_lossy().as_ref()))
+        {
             continue;
         }
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -976,7 +1017,11 @@ pub fn parse_clusters(text: &str, site: Site) -> Vec<Citation> {
             } else {
                 Role::Continuation
             };
-            c.coords.push(Coord { line: num, role, span: Some((num_at, after2)) });
+            c.coords.push(Coord {
+                line: num,
+                role,
+                span: Some((num_at, after2)),
+            });
             k = after2;
         }
         c.anchors = anchors(text);
@@ -1007,7 +1052,11 @@ pub fn read_provenance(b: &[u8], text: &str, at: usize) -> Option<Provenance> {
     // `i` is the byte index of an ASCII `(`, so `text[i..]` is a boundary. The search starts after it so an
     // empty pair of parentheses cannot match itself.
     let close = text[i + 1..].find(')')?;
-    match text[i + 1..i + 1 + close].trim().to_ascii_lowercase().as_str() {
+    match text[i + 1..i + 1 + close]
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "upstream" => Some(Provenance::Upstream),
         "local" => Some(Provenance::Local),
         _ => None,
@@ -1197,7 +1246,11 @@ fn read_file_name<'a>(text: &'a str, b: &'a [u8], at: usize) -> Option<(&'a str,
         return None;
     }
     let stem = &base[..dot];
-    if !stem.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') {
+    if !stem
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    {
         return None;
     }
     // Both forms are returned: the basename for extension classification and display, the full token so a
@@ -1332,7 +1385,10 @@ pub fn write_report(path: &Path, findings: &[Finding], summary: &str) -> io::Res
 /// True for a name whose extension belongs to the C++ side of this project, including a dependency header we
 /// are not obliged to hold.
 fn is_cxx_name(name: &str) -> bool {
-    matches!(name.rsplit('.').next().unwrap_or(""), "cpp" | "hpp" | "h" | "cc" | "c" | "cxx")
+    matches!(
+        name.rsplit('.').next().unwrap_or(""),
+        "cpp" | "hpp" | "h" | "cc" | "c" | "cxx"
+    )
 }
 
 /// Read-only third-party source trees the documentation cites as evidence.
@@ -1466,7 +1522,11 @@ pub fn parse(repo: &Repo) -> Parsed {
             if !may_have_citation(line) {
                 return;
             }
-            let site = Site { path: path.clone(), line: lineno, text: line.to_string() };
+            let site = Site {
+                path: path.clone(),
+                line: lineno,
+                text: line.to_string(),
+            };
             for cite in parse_clusters(line, site) {
                 tally.clusters += 1;
                 tally.coords += cite.coords.len();
@@ -1496,7 +1556,11 @@ pub fn parse(repo: &Repo) -> Parsed {
                         &cite,
                         cite.coords[0],
                         kind,
-                        format!("no file {} (cited at {})", cite.file, cite.site.at(repo.root())),
+                        format!(
+                            "no file {} (cited at {})",
+                            cite.file,
+                            cite.site.at(repo.root())
+                        ),
                     );
                     continue;
                 }
@@ -1512,7 +1576,11 @@ pub fn parse(repo: &Repo) -> Parsed {
         }
     }
 
-    Parsed { tally, findings, cites }
+    Parsed {
+        tally,
+        findings,
+        cites,
+    }
 }
 
 /// Open each distinct target exactly once and range-check every resolved citation against it.
@@ -1527,7 +1595,11 @@ fn check_parsed(repo: &Repo, parsed: &mut Parsed) {
 /// `check_parsed` with the target contents supplied by the caller, so a drift run can range-check and compare
 /// against one read of each file instead of two. The cache is filled lazily and survives the call.
 fn check_parsed_cached(repo: &Repo, parsed: &mut Parsed, loaded: &mut TargetCache) {
-    let Parsed { tally, findings, cites } = parsed;
+    let Parsed {
+        tally,
+        findings,
+        cites,
+    } = parsed;
     // One read per distinct path across every citation and every candidate.
     for (_, cands) in cites.iter() {
         for p in cands.iter() {
@@ -1550,7 +1622,10 @@ fn check_parsed_cached(repo: &Repo, parsed: &mut Parsed, loaded: &mut TargetCach
                 loaded
                     .get(p)
                     .and_then(|o| o.as_ref())
-                    .map(|lines| Candidate { path: p.as_path(), lines })
+                    .map(|lines| Candidate {
+                        path: p.as_path(),
+                        lines,
+                    })
             })
             .collect();
         if list.is_empty() {
@@ -1568,7 +1643,11 @@ fn check_parsed_cached(repo: &Repo, parsed: &mut Parsed, loaded: &mut TargetCach
 pub fn audit(repo: &Repo) -> (Tally, Vec<Finding>) {
     let mut parsed = parse(repo);
     check_parsed(repo, &mut parsed);
-    let Parsed { tally, mut findings, .. } = parsed;
+    let Parsed {
+        tally,
+        mut findings,
+        ..
+    } = parsed;
     findings.sort();
     (tally, findings)
 }
@@ -1861,8 +1940,11 @@ fn check(
             })
         });
         if !hit {
-            let shown =
-                cands.iter().filter_map(|cand| line_at(cand.lines, c.line)).next().unwrap_or("");
+            let shown = cands
+                .iter()
+                .filter_map(|cand| line_at(cand.lines, c.line))
+                .next()
+                .unwrap_or("");
             push(
                 tally,
                 findings,
@@ -1891,7 +1973,13 @@ fn push(
     kind: Kind,
     detail: String,
 ) {
-    findings.push(Finding { citation: cite.clone(), coord, kind, detail, suggests: Vec::new() });
+    findings.push(Finding {
+        citation: cite.clone(),
+        coord,
+        kind,
+        detail,
+        suggests: Vec::new(),
+    });
     kind.count(tally);
     tally.findings += 1;
 }
@@ -2041,7 +2129,9 @@ impl BlobBatch {
             .map_err(|_| Reply::Dead)?;
 
         self.header.clear();
-        let n = stdout.read_until(b'\n', &mut self.header).map_err(|_| Reply::Dead)?;
+        let n = stdout
+            .read_until(b'\n', &mut self.header)
+            .map_err(|_| Reply::Dead)?;
         if n == 0 {
             return Err(Reply::Dead);
         }
@@ -2066,7 +2156,9 @@ impl BlobBatch {
         // whose result is thrown away; `read_to_end` grows into the retained capacity instead.
         self.blob.clear();
         let mut limited = stdout.by_ref().take(size);
-        limited.read_to_end(&mut self.blob).map_err(|_| Reply::Dead)?;
+        limited
+            .read_to_end(&mut self.blob)
+            .map_err(|_| Reply::Dead)?;
         if limited.limit() != 0 {
             return Err(Reply::Dead);
         }
@@ -2187,7 +2279,11 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
     // tree's own files are opened, which is what keeps a drift run from reading every source twice.
     let mut targets: TargetCache = BTreeMap::new();
     check_parsed_cached(repo, &mut parsed, &mut targets);
-    let Parsed { mut tally, mut findings, cites } = parsed;
+    let Parsed {
+        mut tally,
+        mut findings,
+        cites,
+    } = parsed;
     tally.drift_attempted = true;
 
     let mut batch = BlobBatch::new(repo.root());
@@ -2212,7 +2308,9 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
                 continue;
             }
         };
-        let Some(cur) = targets.get(p).and_then(|o| o.as_ref()) else { continue };
+        let Some(cur) = targets.get(p).and_then(|o| o.as_ref()) else {
+            continue;
+        };
         if !base_cache.contains_key(p) {
             let rel = p.strip_prefix(repo.root()).unwrap_or(p).to_path_buf();
             let got = match batch.lines_at(baseline, &rel) {
@@ -2314,7 +2412,9 @@ fn changed_lines(root: &Path, rel: &Path, baseline: &str) -> Option<Vec<Hunk>> {
         // so bailing out here would report "no information" for exactly the files that were modified, which is
         // the inverse of what this function is for. Observed as 105 coordinates excused as `NoBaseline` while
         // only unmodified files produced edits.
-        let Some(rest) = line.strip_prefix("@@ ") else { continue };
+        let Some(rest) = line.strip_prefix("@@ ") else {
+            continue;
+        };
         let Some(at) = rest.find(" +") else { continue };
         let spec = rest[at + 2..].split(' ').next().unwrap_or("");
         // A header that will not parse makes the whole file's state unknown, and unknown resolves to "assume
@@ -2426,7 +2526,9 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
     let head = match batch.lines_at(baseline, target_rel) {
         Blob::Lines(v) => v,
         Blob::Absent => return Err(format!("{target_rel:?} absent at {baseline}")),
-        Blob::Dead => return Err("git cat-file stream died; nothing further can be trusted".to_string()),
+        Blob::Dead => {
+            return Err("git cat-file stream died; nothing further can be trusted".to_string());
+        }
     };
     batch.finish();
     let now = read_lines(&abs).map_err(|e| format!("could not read {}: {e}", abs.display()))?;
@@ -2457,11 +2559,19 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
     }
     let cut = pfx as u32;
 
-    let mut out = Shift { cut, delta, baseline_lines: head.len() as u32, edits: Vec::new(), skips: Vec::new() };
+    let mut out = Shift {
+        cut,
+        delta,
+        baseline_lines: head.len() as u32,
+        edits: Vec::new(),
+        skips: Vec::new(),
+    };
     let Parsed { cites, .. } = parse(repo);
     let mut cache: BTreeMap<(PathBuf, PathBuf), Option<Vec<Hunk>>> = BTreeMap::new();
     for (cite, cands) in &cites {
-        let DriftTarget::Local(tgt) = drift_target(cite, repo.root(), cands) else { continue };
+        let DriftTarget::Local(tgt) = drift_target(cite, repo.root(), cands) else {
+            continue;
+        };
         if tgt != abs.as_path() {
             continue;
         }
@@ -2470,12 +2580,17 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
             Some(r) => r,
             None => {
                 for c in &cite.coords {
-                    out.skips.push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
+                    out.skips
+                        .push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
                 }
                 continue;
             }
         };
-        let rel = site.path.strip_prefix(&owner).unwrap_or(&site.path).to_path_buf();
+        let rel = site
+            .path
+            .strip_prefix(&owner)
+            .unwrap_or(&site.path)
+            .to_path_buf();
         let hunks = cache
             .entry((owner.clone(), rel.clone()))
             .or_insert_with(|| changed_lines(&owner, &rel, baseline))
@@ -2484,30 +2599,37 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
             Some(h) => h,
             None => {
                 for c in &cite.coords {
-                    out.skips.push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
+                    out.skips
+                        .push((site.path.clone(), site.line, c.line, Skip::NoBaseline));
                 }
                 continue;
             }
         };
-        let fresh = hunks.iter().any(|h| site.line >= h.start && site.line < h.start + h.count);
+        let fresh = hunks
+            .iter()
+            .any(|h| site.line >= h.start && site.line < h.start + h.count);
         for c in &cite.coords {
             let Some((start, end)) = c.span else {
-                out.skips.push((site.path.clone(), site.line, c.line, Skip::NoSpan));
+                out.skips
+                    .push((site.path.clone(), site.line, c.line, Skip::NoSpan));
                 continue;
             };
             // A number past the end of the baseline file never denoted a line, so it has no old position to
             // move from. Shifting it would rewrite a fabrication into a different fabrication and hide it from
             // the range audit's attention as if it had been repaired.
             if c.line > out.baseline_lines {
-                out.skips.push((site.path.clone(), site.line, c.line, Skip::OutOfRange));
+                out.skips
+                    .push((site.path.clone(), site.line, c.line, Skip::OutOfRange));
                 continue;
             }
             if c.line <= cut {
-                out.skips.push((site.path.clone(), site.line, c.line, Skip::Unaffected));
+                out.skips
+                    .push((site.path.clone(), site.line, c.line, Skip::Unaffected));
                 continue;
             }
             if fresh {
-                out.skips.push((site.path.clone(), site.line, c.line, Skip::SiteIsNew));
+                out.skips
+                    .push((site.path.clone(), site.line, c.line, Skip::SiteIsNew));
                 continue;
             }
             out.edits.push(Edit {
@@ -2521,7 +2643,8 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
         }
     }
 
-    out.edits.sort_by(|a, b| (&a.path, a.line, a.start).cmp(&(&b.path, b.line, b.start)));
+    out.edits
+        .sort_by(|a, b| (&a.path, a.line, a.start).cmp(&(&b.path, b.line, b.start)));
     if !apply {
         return Ok(out);
     }

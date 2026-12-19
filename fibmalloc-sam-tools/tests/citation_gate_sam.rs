@@ -63,7 +63,11 @@ fn synth_repo_sam(tag: &str, files: &[(&str, usize)]) -> PathBuf {
 fn cite_sam(text: &str) -> Vec<Citation> {
     parse_clusters(
         text,
-        Site { path: PathBuf::from("fixture.md"), line: 1, text: text.to_string() },
+        Site {
+            path: PathBuf::from("fixture.md"),
+            line: 1,
+            text: text.to_string(),
+        },
     )
 }
 
@@ -132,7 +136,11 @@ fn bare_coordinates_without_file_are_not_clusters_sam() {
 #[test]
 fn anchors_exclude_citation_shapes_and_figures_sam() {
     let c = cite_sam("`pub struct Direct` lives at `runs.rs:555`");
-    assert!(c[0].anchors.iter().any(|a| a.contains("Direct")), "{:?}", c[0].anchors);
+    assert!(
+        c[0].anchors.iter().any(|a| a.contains("Direct")),
+        "{:?}",
+        c[0].anchors
+    );
     let n = cite_sam("149,568 bytes at `runs.rs:555`");
     assert!(n[0].anchors.is_empty(), "{:?}", n[0].anchors);
     // The cluster's own coordinate must not satisfy its anchor.
@@ -150,19 +158,27 @@ fn anchors_exclude_citation_shapes_and_figures_sam() {
         let r = cite_sam(&format!("see {span} for the layout"));
         assert_eq!(r.len(), 1, "{span}");
         assert!(r[0].is_range(), "{span} parsed as {:?}", r[0].coords);
-        assert!(r[0].anchors.is_empty(), "{span} left anchors {:?}", r[0].anchors);
+        assert!(
+            r[0].anchors.is_empty(),
+            "{span} left anchors {:?}",
+            r[0].anchors
+        );
     }
     // Excluding ranges must not exclude everything with a hyphen and a number in it, or the anchor mechanism
     // would quietly stop checking names written near digits.
     let p = cite_sam("`run-gates-sam.sh` and `mutate-evict-sam.py` gate `arena.rs:29-35`");
     assert!(
-        p[0].anchors.iter().any(|a| a.contains("mutate-evict-sam.py")),
+        p[0].anchors
+            .iter()
+            .any(|a| a.contains("mutate-evict-sam.py")),
         "{:?}",
         p[0].anchors
     );
     let h = cite_sam("the `fibmalloc-upstream-sam` tree, see `arena.rs:29`");
     assert!(
-        h[0].anchors.iter().any(|a| a.contains("fibmalloc-upstream-sam")),
+        h[0].anchors
+            .iter()
+            .any(|a| a.contains("fibmalloc-upstream-sam")),
         "{:?}",
         h[0].anchors
     );
@@ -170,7 +186,11 @@ fn anchors_exclude_citation_shapes_and_figures_sam() {
 
 #[test]
 fn coordinate_display_keeps_role_sam() {
-    let c = Coord { line: 516, role: Role::Continuation, span: None };
+    let c = Coord {
+        line: 516,
+        role: Role::Continuation,
+        span: None,
+    };
     assert_eq!(c.to_string(), ":516 (continuation)");
 }
 
@@ -197,13 +217,15 @@ fn repo_discovery_fails_closed_sam() {
 #[test]
 fn target_dir_walks_to_the_marker_at_either_depth_sam() {
     use fibmalloc_sam_tools::repo::target_dir_for;
-    let root = std::env::temp_dir().join(format!(
-        "citation-sam-{}-targetdir", std::process::id()
-    ));
+    let root = std::env::temp_dir().join(format!("citation-sam-{}-targetdir", std::process::id()));
     std::fs::remove_dir_all(&root).ok();
     // A target directory is identified by the marker cargo writes at its root, so build that, not a name.
     std::fs::create_dir_all(&root).expect("mkdir root");
-    std::fs::write(root.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").expect("tag");
+    std::fs::write(
+        root.join("CACHEDIR.TAG"),
+        b"Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .expect("tag");
 
     // The rlib the gates look for, in the place a build really puts it.
     let rlib_dir = root.join("release");
@@ -224,9 +246,15 @@ fn target_dir_walks_to_the_marker_at_either_depth_sam() {
         std::fs::write(&exe, b"#!/bin/sh\n").expect("write exe");
         let found = target_dir_for(&exe)
             .unwrap_or_else(|| panic!("no target directory found for {}", exe.display()));
-        assert_eq!(found, root, "resolver returned {found:?} for a harness at {depth:?}");
+        assert_eq!(
+            found, root,
+            "resolver returned {found:?} for a harness at {depth:?}"
+        );
         assert!(
-            found.join("release").join("libfibmalloc_core.rlib").is_file(),
+            found
+                .join("release")
+                .join("libfibmalloc_core.rlib")
+                .is_file(),
             "resolved target does not contain the rlib the gates read"
         );
     }
@@ -234,13 +262,16 @@ fn target_dir_walks_to_the_marker_at_either_depth_sam() {
     // Failing closed: an executable with no marked ancestor yields None, so the caller falls back to its
     // root-relative guess instead of trusting a directory that was never a target directory. The fixture is
     // detached from `root` deliberately; a marker anywhere in its ancestry would make the assertion vacuous.
-    let unmarked = std::env::temp_dir().join(format!(
-        "citation-sam-{}-unmarked", std::process::id()
-    ));
+    let unmarked =
+        std::env::temp_dir().join(format!("citation-sam-{}-unmarked", std::process::id()));
     let detached = unmarked.join("nested").join("exe");
     std::fs::create_dir_all(detached.parent().unwrap()).expect("mkdir detached");
     std::fs::write(&detached, b"#!/bin/sh\n").expect("write detached");
-    assert_eq!(target_dir_for(&detached), None, "an unmarked tree must not resolve to a target directory");
+    assert_eq!(
+        target_dir_for(&detached),
+        None,
+        "an unmarked tree must not resolve to a target directory"
+    );
 
     // Cleanup names the directories this test created rather than deriving them from a fixture path, because a
     // derived `parent().parent()` reads as one thing and resolves as another once the fixture gains a level.
@@ -258,7 +289,11 @@ fn target_dir_walks_to_the_marker_at_either_depth_sam() {
 fn gate_citations_in_range_sam() {
     let repo = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
     let (tally, findings) = citation::audit(&repo);
-    assert!(!tally.is_vacuous(), "audit examined nothing: {}", tally.describe());
+    assert!(
+        !tally.is_vacuous(),
+        "audit examined nothing: {}",
+        tally.describe()
+    );
 
     let hard: Vec<&citation::Finding> = findings.iter().filter(|f| f.kind.is_hard()).collect();
     let soft: Vec<&citation::Finding> = findings.iter().filter(|f| f.kind.is_soft()).collect();
@@ -294,7 +329,10 @@ fn detects_planted_fabricated_citation_sam() {
     // `target.rs` is 10 lines, so line 99 is impossible in every candidate that name could denote.
     let root = synth_repo_sam(
         "planted",
-        &[("docs-sam/planted-sam.md", 3), ("fibmalloc-core/src/target.rs", 10)],
+        &[
+            ("docs-sam/planted-sam.md", 3),
+            ("fibmalloc-core/src/target.rs", 10),
+        ],
     );
     std::fs::write(
         root.join("docs-sam/planted-sam.md"),
@@ -306,7 +344,11 @@ fn detects_planted_fabricated_citation_sam() {
     let (tally, findings) = citation::audit(&repo);
     let hard: Vec<_> = findings.iter().filter(|f| f.kind.is_hard()).collect();
 
-    assert!(!tally.is_vacuous(), "synthetic tree produced a vacuous audit: {}", tally.describe());
+    assert!(
+        !tally.is_vacuous(),
+        "synthetic tree produced a vacuous audit: {}",
+        tally.describe()
+    );
     assert!(
         !hard.is_empty(),
         "planted out-of-range citations were NOT detected, so the gate is blind: {}",
@@ -328,7 +370,10 @@ fn detects_planted_fabricated_citation_sam() {
 fn ignore_marker_scopes_to_one_line_sam() {
     let root = synth_repo_sam(
         "marker",
-        &[("docs-sam/mark-sam.md", 3), ("fibmalloc-core/src/target.rs", 10)],
+        &[
+            ("docs-sam/mark-sam.md", 3),
+            ("fibmalloc-core/src/target.rs", 10),
+        ],
     );
     std::fs::write(
         root.join("docs-sam/mark-sam.md"),
@@ -383,9 +428,16 @@ fn rejects_vacuous_run_sam() {
 fn gate_drift_against_head_sam() {
     let repo = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
     let (tally, findings) = citation::drift(&repo, "HEAD");
-    assert!(!tally.is_vacuous(), "drift audit examined nothing: {}", tally.describe());
+    assert!(
+        !tally.is_vacuous(),
+        "drift audit examined nothing: {}",
+        tally.describe()
+    );
 
-    let drift: Vec<_> = findings.iter().filter(|f| f.kind == citation::Kind::Drift).collect();
+    let drift: Vec<_> = findings
+        .iter()
+        .filter(|f| f.kind == citation::Kind::Drift)
+        .collect();
     for f in &drift {
         eprintln!("  DRIFT {f}");
     }
@@ -416,7 +468,11 @@ fn survey_drift_sam() {
         let (t, f) = citation::drift(&repo, base);
         let n = f.iter().filter(|x| x.kind == citation::Kind::Drift).count();
         eprintln!("drift vs {base}: drift={n} | {}", t.describe());
-        for x in f.iter().filter(|x| x.kind == citation::Kind::Drift).take(10) {
+        for x in f
+            .iter()
+            .filter(|x| x.kind == citation::Kind::Drift)
+            .take(10)
+        {
             eprintln!("   {x}");
         }
     }
@@ -436,9 +492,15 @@ fn gate_prefilter_is_conservative_sam() {
     let mut checked = 0usize;
     let mut skipped = 0usize;
     for path in repo.scan_files() {
-        let Ok(lines) = citation::read_lines(&path) else { continue };
+        let Ok(lines) = citation::read_lines(&path) else {
+            continue;
+        };
         for (i, line) in lines.iter().enumerate() {
-            let site = Site { path: path.clone(), line: (i + 1) as u32, text: line.clone() };
+            let site = Site {
+                path: path.clone(),
+                line: (i + 1) as u32,
+                text: line.clone(),
+            };
             // The reference answer: parse unconditionally.
             let all = citation::parse_clusters(line, site.clone());
             if citation::may_have_citation(line) {
@@ -498,7 +560,11 @@ fn gate_resolver_work_sam() {
     let after_parse = citation::counters();
     let (tally, _) = citation::audit(&repo);
 
-    assert!(!tally.is_vacuous(), "audit examined nothing: {}", tally.describe());
+    assert!(
+        !tally.is_vacuous(),
+        "audit examined nothing: {}",
+        tally.describe()
+    );
     // One walk per index root. The engine builds an index for the upstream tree plus the external trees, so
     // this is small and, more importantly, independent of how many citations exist. A change that re-walks per
     // query sends this into the thousands.
@@ -527,7 +593,11 @@ fn gate_resolver_work_sam() {
     citation::reset_counters();
     let (dt, _) = citation::drift(&repo, "HEAD");
     let after_drift = citation::counters();
-    assert!(!dt.is_vacuous(), "drift examined nothing: {}", dt.describe());
+    assert!(
+        !dt.is_vacuous(),
+        "drift examined nothing: {}",
+        dt.describe()
+    );
     assert_eq!(
         after_drift.batch_processes, 1,
         "drift started {} git process(es); one batch is the point, and a fall back to `git show` per path \
@@ -585,11 +655,18 @@ fn gate_line_endings_agree_across_drift_sam() {
         ("only newline", b"\n", &[""]),
         // A trailing CR with no LF after it is content on the last line, not a terminator.
         ("trailing cr no lf", b"a\nb\r", &["a", "b\r"]),
-        ("utf8 multibyte", "caf\u{e9}\nnext\n".as_bytes(), &["caf\u{e9}", "next"]),
+        (
+            "utf8 multibyte",
+            "caf\u{e9}\nnext\n".as_bytes(),
+            &["caf\u{e9}", "next"],
+        ),
     ];
     for (name, bytes, want) in cases {
         let got = citation::split_lines(bytes);
-        assert_eq!(&got, want, "split_lines({name}) gave {got:?}, want {want:?}");
+        assert_eq!(
+            &got, want,
+            "split_lines({name}) gave {got:?}, want {want:?}"
+        );
 
         // And the streaming reader must agree with the in-memory splitter, byte for byte.
         let dir = std::env::temp_dir().join(format!(
@@ -601,13 +678,23 @@ fn gate_line_endings_agree_across_drift_sam() {
         let path = dir.join("f.txt");
         std::fs::write(&path, bytes).expect("write");
         let streamed = citation::read_lines(&path).expect("read_lines");
-        assert_eq!(streamed, got, "read_lines vs split_lines disagree on {name}");
+        assert_eq!(
+            streamed, got,
+            "read_lines vs split_lines disagree on {name}"
+        );
         let mut seen: Vec<(u32, String)> = Vec::new();
         let n = citation::for_each_line(&path, |i, l| seen.push((i, l.to_string())))
             .expect("for_each_line");
-        assert_eq!(n as usize, streamed.len(), "for_each_line count differs on {name}");
+        assert_eq!(
+            n as usize,
+            streamed.len(),
+            "for_each_line count differs on {name}"
+        );
         let texts: Vec<String> = seen.iter().map(|(_, t)| t.clone()).collect();
-        assert_eq!(texts, streamed, "for_each_line text differs from read_lines on {name}");
+        assert_eq!(
+            texts, streamed,
+            "for_each_line text differs from read_lines on {name}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -620,7 +707,11 @@ fn gate_line_endings_agree_across_drift_sam() {
     let bad = b"a\n\xff\xfe\nb\n";
     assert_eq!(
         citation::split_lines(bad),
-        vec!["a".to_string(), "\u{fffd}\u{fffd}".to_string(), "b".to_string()],
+        vec![
+            "a".to_string(),
+            "\u{fffd}\u{fffd}".to_string(),
+            "b".to_string()
+        ],
         "a blob must still yield its line count, or drift loses a file silently"
     );
     let dir = std::env::temp_dir().join(format!("citation-eol-utf8-sam-{}", std::process::id()));
@@ -647,7 +738,10 @@ fn gate_line_endings_agree_across_drift_sam() {
 #[test]
 fn gate_drift_empty_comparison_is_vacuous_sam() {
     // A repository skeleton with a citation whose target is in-tree, so the comparison is attempted.
-    let root = synth_repo_sam("driftvac", &[("docs-sam/a.md", 5), ("fibmalloc-core/src/t.rs", 20)]);
+    let root = synth_repo_sam(
+        "driftvac",
+        &[("docs-sam/a.md", 5), ("fibmalloc-core/src/t.rs", 20)],
+    );
     // Plant a citation the scanner will resolve to an in-tree file.
     let doc = root.join("docs-sam/a.md");
     let mut text = std::fs::read_to_string(&doc).expect("read doc");
@@ -658,7 +752,10 @@ fn gate_drift_empty_comparison_is_vacuous_sam() {
     // No git history exists for a synthetic skeleton, so every baseline fetch is either absent or a dead
     // stream. Either way the run attempted a comparison and made none, which has to be reported.
     let (tally, _) = citation::drift(&repo, "HEAD");
-    assert!(tally.drift_attempted, "drift must record that a comparison was requested");
+    assert!(
+        tally.drift_attempted,
+        "drift must record that a comparison was requested"
+    );
     let reason = citation::vacuous_reason(&tally);
     assert!(
         tally.drift_compared == 0 && reason.is_some(),
@@ -681,15 +778,20 @@ fn gate_drift_empty_comparison_is_vacuous_sam() {
 /// gate: it is confidently wrong, and it points the reader at a document that is fine.
 #[test]
 fn gate_unreadable_target_reduces_coverage_sam() {
-    let root =
-        synth_repo_sam("badtarget", &[("docs-sam/a.md", 5), ("fibmalloc-core/src/t.rs", 20)]);
+    let root = synth_repo_sam(
+        "badtarget",
+        &[("docs-sam/a.md", 5), ("fibmalloc-core/src/t.rs", 20)],
+    );
     // Cite line 4 of a 20-line file: well in range, so the only way this citation produces a hard finding is if
     // the target's contents go missing rather than merely unreadable.
     let doc = root.join("docs-sam/a.md");
     std::fs::write(&doc, "see t.rs:4 for the detail\n").expect("write doc");
     // Replace the target with a file whose third line is not valid UTF-8.
-    std::fs::write(root.join("fibmalloc-core/src/t.rs"), b"line 1\nline 2\n\xff\xfe bad\nline 4\n")
-        .expect("write");
+    std::fs::write(
+        root.join("fibmalloc-core/src/t.rs"),
+        b"line 1\nline 2\n\xff\xfe bad\nline 4\n",
+    )
+    .expect("write");
 
     let repo = Repo::open(&root);
     let (tally, findings) = citation::audit(&repo);
@@ -702,7 +804,12 @@ fn gate_unreadable_target_reduces_coverage_sam() {
     );
     let fabricated: Vec<_> = findings
         .iter()
-        .filter(|f| matches!(f.kind, citation::Kind::OutOfRange | citation::Kind::Unresolved))
+        .filter(|f| {
+            matches!(
+                f.kind,
+                citation::Kind::OutOfRange | citation::Kind::Unresolved
+            )
+        })
         .collect();
     assert!(
         fabricated.is_empty(),
@@ -725,12 +832,24 @@ fn gate_unreadable_target_reduces_coverage_sam() {
 #[test]
 fn parses_provenance_marker_after_cluster_sam() {
     let cases = [
-        ("`README.md:66` (upstream) names exactly that commit", Some(citation::Provenance::Upstream)),
-        ("`arena.rs:916` (local) holds the inbox", Some(citation::Provenance::Local)),
+        (
+            "`README.md:66` (upstream) names exactly that commit",
+            Some(citation::Provenance::Upstream),
+        ),
+        (
+            "`arena.rs:916` (local) holds the inbox",
+            Some(citation::Provenance::Local),
+        ),
         // Adjacent, no code span.
-        ("upstream README.md:66 (upstream)", Some(citation::Provenance::Upstream)),
+        (
+            "upstream README.md:66 (upstream)",
+            Some(citation::Provenance::Upstream),
+        ),
         // Case is not part of the convention but should not break a reader who uses it.
-        ("`README.md:66` (UPSTREAM)", Some(citation::Provenance::Upstream)),
+        (
+            "`README.md:66` (UPSTREAM)",
+            Some(citation::Provenance::Upstream),
+        ),
         // Unmarked: the overwhelmingly common shape, and it must stay None rather than picking up some other
         // parenthesis on the line.
         ("see `runs.rs:102` for the count (size)", None),
@@ -762,8 +881,16 @@ fn drift_target_only_names_an_identified_file_sam() {
     let mk = |prov: Option<citation::Provenance>| Citation {
         file: "README.md".into(),
         qualified: "README.md:66".into(),
-        coords: vec![Coord { line: 66, role: Role::Single, span: None }],
-        site: Site { path: root.clone(), line: 1, text: String::new() },
+        coords: vec![Coord {
+            line: 66,
+            role: Role::Single,
+            span: None,
+        }],
+        site: Site {
+            path: root.clone(),
+            line: 1,
+            text: String::new(),
+        },
         anchors: Vec::new(),
         provenance: prov,
     };
@@ -789,7 +916,10 @@ fn drift_target_only_names_an_identified_file_sam() {
 
     // Unmarked, one in-tree candidate: the repository's own file is the only defensible reading, and this is
     // what keeps drift checking the ~733 coordinates that do have a baseline.
-    assert_eq!(citation::drift_target(&mk(None), &root, &both), Dt::Local(ours.as_path()));
+    assert_eq!(
+        citation::drift_target(&mk(None), &root, &both),
+        Dt::Local(ours.as_path())
+    );
     assert_eq!(
         citation::drift_target(&mk(Some(citation::Provenance::Local)), &root, &both),
         Dt::Local(ours.as_path())
@@ -797,7 +927,10 @@ fn drift_target_only_names_an_identified_file_sam() {
 
     // Two files inside the repository carry the name, as topology.rs does across the library and the tools
     // crate. Naming one in a finding would be the tool inventing a file.
-    let twosiblings = vec![ours.clone(), PathBuf::from("/repo/fibmalloc-core/src/topology.rs")];
+    let twosiblings = vec![
+        ours.clone(),
+        PathBuf::from("/repo/fibmalloc-core/src/topology.rs"),
+    ];
     assert_eq!(
         citation::drift_target(&mk(None), &root, &twosiblings),
         Dt::Ambiguous,
@@ -854,8 +987,7 @@ fn git_commit_all_sam(root: &Path) {
 /// directory by that name, so a fixture planted directly in the temp dir could pick up an unrelated tree and
 /// make a green test mean nothing.
 fn synth_pair_sam(tag: &str, doc_line: &str) -> PathBuf {
-    let parent =
-        std::env::temp_dir().join(format!("citation-pair-{}-{}", std::process::id(), tag));
+    let parent = std::env::temp_dir().join(format!("citation-pair-{}-{}", std::process::id(), tag));
     std::fs::remove_dir_all(&parent).ok();
     let root = parent.join("repo");
     let fill = |path: &Path, marker: &str| {
@@ -920,7 +1052,8 @@ fn gate_upstream_marker_is_not_diffed_against_our_file_sam() {
         tally.describe()
     );
     assert_eq!(
-        tally.drift_ambiguous_skips, 0,
+        tally.drift_ambiguous_skips,
+        0,
         "a marker is a resolution, not an ambiguity; it must not be counted as a skipped guess: {}",
         tally.describe()
     );
@@ -960,8 +1093,7 @@ fn gate_unmarked_ambiguous_citation_still_reports_drift_sam() {
 /// and a future widening of the skip rule would look like a cleaner corpus instead of a blinder one.
 #[test]
 fn gate_drift_reports_ambiguous_skips_sam() {
-    let parent =
-        std::env::temp_dir().join(format!("citation-skip-{}", std::process::id()));
+    let parent = std::env::temp_dir().join(format!("citation-skip-{}", std::process::id()));
     std::fs::remove_dir_all(&parent).ok();
     let root = parent.join("repo");
     std::fs::create_dir_all(root.join("fibmalloc-core/src")).expect("mkdir");
@@ -969,19 +1101,22 @@ fn gate_drift_reports_ambiguous_skips_sam() {
     // Two files inside the repository share a basename, and the document cites it bare.
     std::fs::write(root.join("topology.rs"), "a\nb\nc\n").expect("write");
     std::fs::write(root.join("fibmalloc-core/src/topology.rs"), "a\nb\nc\n").expect("write");
-    std::fs::write(root.join("docs-sam/a.md"), "see `topology.rs:2` for the layout\n").expect("write");
+    std::fs::write(
+        root.join("docs-sam/a.md"),
+        "see `topology.rs:2` for the layout\n",
+    )
+    .expect("write");
     git_commit_all_sam(&root);
 
     let (tally, findings) = drift_for_sam(&root);
     assert_eq!(
-        tally.drift_ambiguous_skips, 1,
+        tally.drift_ambiguous_skips,
+        1,
         "a bare name with two in-tree files was not counted as skipped: {}",
         tally.describe()
     );
     assert!(
-        findings
-            .iter()
-            .all(|f| f.kind != citation::Kind::Drift),
+        findings.iter().all(|f| f.kind != citation::Kind::Drift),
         "an unresolvable bare name produced {findings:?} instead of a skip"
     );
     // Counting it must also make it observable through the report the gate prints, not only through the field.
@@ -1026,8 +1161,11 @@ fn shift_repo_sam(tag: &str) -> PathBuf {
 /// Insert `n` lines after target line `after`, leaving every other line byte-identical.
 fn insert_into_target_sam(root: &Path, after: usize, n: usize) {
     let p = root.join("fibmalloc-core/src/shift-target-sam.rs");
-    let mut lines: Vec<String> =
-        std::fs::read_to_string(&p).expect("read").lines().map(str::to_string).collect();
+    let mut lines: Vec<String> = std::fs::read_to_string(&p)
+        .expect("read")
+        .lines()
+        .map(str::to_string)
+        .collect();
     lines.splice(after..after, (0..n).map(|i| format!("inserted {i}")));
     std::fs::write(&p, lines.join("\n") + "\n").expect("write");
 }
@@ -1050,13 +1188,20 @@ fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
         let mut v: Vec<(String, u32, u32)> = plan
             .edits
             .iter()
-            .map(|e| (e.path.file_name().unwrap().to_string_lossy().into_owned(), e.old, e.new))
+            .map(|e| {
+                (
+                    e.path.file_name().unwrap().to_string_lossy().into_owned(),
+                    e.old,
+                    e.new,
+                )
+            })
             .collect();
         v.sort();
         v
     };
 
-    let plan = citation::shift(&repo, target, "HEAD", false).expect("pure insertion should be accepted");
+    let plan =
+        citation::shift(&repo, target, "HEAD", false).expect("pure insertion should be accepted");
     // The cut and the delta are measured off the two contents, never supplied by the caller.
     assert_eq!((plan.cut, plan.delta), (10, 5), "{}", plan.describe());
     assert_eq!(
@@ -1069,13 +1214,18 @@ fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
         "unexpected edit set"
     );
     assert!(
-        plan.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
+        plan.skips
+            .iter()
+            .any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
         "a line added since the baseline was not spared: {:?}",
         plan.skips
     );
     // A dry run must not touch a byte.
     let before = std::fs::read_to_string(root.join("docs-sam/old-sam.md")).expect("read");
-    assert!(before.contains(":20\u{2013}:22"), "dry run wrote: {before:?}");
+    assert!(
+        before.contains(":20\u{2013}:22"),
+        "dry run wrote: {before:?}"
+    );
 
     let plan = citation::shift(&repo, target, "HEAD", true).expect("apply");
     assert_eq!(plan.edits.len(), 3);
@@ -1094,9 +1244,16 @@ fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
     // Re-running is inert rather than destructive: the repaired lines are themselves new relative to HEAD, so
     // they are spared. That is what a hand-run regex repair cannot promise.
     let again = citation::shift(&repo, target, "HEAD", true).expect("second run");
-    assert!(again.edits.is_empty(), "second apply moved things again: {:?}", moved(&again));
     assert!(
-        again.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
+        again.edits.is_empty(),
+        "second apply moved things again: {:?}",
+        moved(&again)
+    );
+    assert!(
+        again
+            .skips
+            .iter()
+            .any(|(_, _, _, w)| *w == citation::Skip::SiteIsNew),
         "the sparing reason is not reported: {:?}",
         again.skips
     );
@@ -1112,37 +1269,59 @@ fn shift_refuses_non_insertions_and_untracked_sites_sam() {
 
     // No change at all.
     let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
-    assert!(err.contains("did not grow"), "an empty diff was accepted: {err}");
+    assert!(
+        err.contains("did not grow"),
+        "an empty diff was accepted: {err}"
+    );
 
     // A rewrite of a baseline line alongside an insertion: prefix and suffix cannot cover the baseline, so no
     // constant mapping exists, and the tool says so instead of approximating one.
     let p = root.join(target);
-    let mut lines: Vec<String> =
-        std::fs::read_to_string(&p).expect("read").lines().map(str::to_string).collect();
+    let mut lines: Vec<String> = std::fs::read_to_string(&p)
+        .expect("read")
+        .lines()
+        .map(str::to_string)
+        .collect();
     lines[4] = "THIS LINE WAS REWRITTEN".to_string();
     lines.insert(10, "inserted".to_string());
     std::fs::write(&p, lines.join("\n") + "\n").expect("write");
     let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
-    assert!(err.contains("not purely inserted"), "a rewrite passed as an insertion: {err}");
+    assert!(
+        err.contains("not purely inserted"),
+        "a rewrite passed as an insertion: {err}"
+    );
 
     // Restore a clean insertion, then add a citing document the baseline has never seen: it has no old
     // numbering to shift from, and `git diff` reports its absence exactly like it reports no change.
     let body: String = (1..=30u32).map(|i| format!("target line {i}\n")).collect();
     std::fs::write(&p, body).expect("restore");
     insert_into_target_sam(&root, 10, 5);
-    std::fs::write(root.join("docs-sam/brandnew-sam.md"), "fresh shift-target-sam.rs:20\n")
-        .expect("write");
+    std::fs::write(
+        root.join("docs-sam/brandnew-sam.md"),
+        "fresh shift-target-sam.rs:20\n",
+    )
+    .expect("write");
     let plan = citation::shift(&Repo::open(&root), target, "HEAD", false).expect("valid insertion");
     assert!(
-        plan.skips.iter().any(|(_, _, _, w)| *w == citation::Skip::NoBaseline),
+        plan.skips
+            .iter()
+            .any(|(_, _, _, w)| *w == citation::Skip::NoBaseline),
         "an untracked citing file was not refused: {:?}",
         plan.skips
     );
     assert!(
-        !plan.edits.iter().any(|e| e.path.ends_with("brandnew-sam.md")),
+        !plan
+            .edits
+            .iter()
+            .any(|e| e.path.ends_with("brandnew-sam.md")),
         "an untracked document was scheduled for rewriting"
     );
     // The tracked documents are still repaired, so the refusal above is specific and not a blanket failure.
-    assert_eq!(plan.edits.len(), 3, "tracked repairs lost: {:?}", plan.edits);
+    assert_eq!(
+        plan.edits.len(),
+        3,
+        "tracked repairs lost: {:?}",
+        plan.edits
+    );
     std::fs::remove_dir_all(&root).ok();
 }

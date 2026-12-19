@@ -19,10 +19,16 @@
 use super::mutate::{Classify, FileSpec, Mutant, Neuter, Round, Target};
 
 /// `fibmalloc-core/src/arena.rs`: the file every round edits.
-const ARENA: FileSpec = FileSpec { key: "arena", path: "fibmalloc-core/src/arena.rs" };
+const ARENA: FileSpec = FileSpec {
+    key: "arena",
+    path: "fibmalloc-core/src/arena.rs",
+};
 
 /// `fibmalloc-core/src/arena_test.rs`: edited only by the `bin` round's confirming pass.
-const TEST: FileSpec = FileSpec { key: "test", path: "fibmalloc-core/src/arena_test.rs" };
+const TEST: FileSpec = FileSpec {
+    key: "test",
+    path: "fibmalloc-core/src/arena_test.rs",
+};
 
 // ===========================================================================
 // round bin: 27 mutants, 3 equivalences, 0 compile-labelled, from mutate-bin-sam.py
@@ -35,7 +41,11 @@ const TEST: FileSpec = FileSpec { key: "test", path: "fibmalloc-core/src/arena_t
 
 const BIN_FILES: &[FileSpec] = &[ARENA, TEST];
 
-const BIN_TARGETS: &[Target] = &[Target::body("bin", 0, "pub const fn bin(size: usize) -> u32 {")];
+const BIN_TARGETS: &[Target] = &[Target::body(
+    "bin",
+    0,
+    "pub const fn bin(size: usize) -> u32 {",
+)];
 
 const BIN_MUTANTS: &[Mutant] = &[
     Mutant::new(
@@ -211,13 +221,22 @@ const BIN_MUTANTS: &[Mutant] = &[
 const BIN_NEUTER: Neuter = Neuter {
     file: 1,
     edits: &[
-        ("    static POWERS: [u32; 8] = [", "    let powers: [u32; 8] = ["),
-        ("    const ZERO: u32 = ArenaState::bin(0);", "    let zero: u32 = ArenaState::bin(0);"),
+        (
+            "    static POWERS: [u32; 8] = [",
+            "    let powers: [u32; 8] = [",
+        ),
+        (
+            "    const ZERO: u32 = ArenaState::bin(0);",
+            "    let zero: u32 = ArenaState::bin(0);",
+        ),
         (
             "    assert_eq!(POWERS, [0, 1, 2, 3, 4, 5, 6, 7]);",
             "    assert_eq!(powers, [0, 1, 2, 3, 4, 5, 6, 7]);",
         ),
-        ("    assert_eq!(ZERO, u32::MAX);", "    assert_eq!(zero, u32::MAX);"),
+        (
+            "    assert_eq!(ZERO, u32::MAX);",
+            "    assert_eq!(zero, u32::MAX);",
+        ),
         (
             "    const _: [u8; ArenaState::bin(1024) as usize + 1] = [0; 11];",
             r#"    let probe: usize = ArenaState::bin(1024) as usize + 1;
@@ -248,8 +267,16 @@ pub static BIN: Round = Round {
 const EXTENT_FILES: &[FileSpec] = &[ARENA];
 
 const EXTENT_TARGETS: &[Target] = &[
-    Target::body("ex", 0, "pub unsafe fn extent(region: *const Region, p: *const u8) -> usize {"),
-    Target::body("rs", 0, "pub fn run_at_shared(w: &Window, p: *const u8) -> Option<&Run> {"),
+    Target::body(
+        "ex",
+        0,
+        "pub unsafe fn extent(region: *const Region, p: *const u8) -> usize {",
+    ),
+    Target::body(
+        "rs",
+        0,
+        "pub fn run_at_shared(w: &Window, p: *const u8) -> Option<&Run> {",
+    ),
 ];
 
 const EXTENT_MUTANTS: &[Mutant] = &[
@@ -265,7 +292,12 @@ const EXTENT_MUTANTS: &[Mutant] = &[
         "        if region.is_null() {",
         "        if !region.is_null() {",
     ),
-    Mutant::new("ex: null returns nonzero", "ex", "            return 0;", "            return 1;"),
+    Mutant::new(
+        "ex: null returns nonzero",
+        "ex",
+        "            return 0;",
+        "            return 1;",
+    ),
     Mutant::new(
         "ex: discriminant inverted",
         "ex",
@@ -328,7 +360,12 @@ const EXTENT_MUTANTS: &[Mutant] = &[
         "d.live.load(Ordering::Acquire)",
         "!d.live.load(Ordering::Acquire)",
     ),
-    Mutant::new("ex: direct returns zero", "ex", "                d.capacity", "                0"),
+    Mutant::new(
+        "ex: direct returns zero",
+        "ex",
+        "                d.capacity",
+        "                0",
+    ),
     Mutant::new(
         "ex: direct returns region bytes",
         "ex",
@@ -574,7 +611,10 @@ pub static EXTENT: Round = Round {
     name: "extent",
     files: EXTENT_FILES,
     targets: EXTENT_TARGETS,
-    filters: &["arena::arena_test::extent", "arena::arena_test::run_at_shared"],
+    filters: &[
+        "arena::arena_test::extent",
+        "arena::arena_test::run_at_shared",
+    ],
     classify: Classify::WithCompile,
     neuter: None,
     mutants: EXTENT_MUTANTS,
@@ -590,13 +630,31 @@ pub static EXTENT: Round = Round {
 const NARROW_FILES: &[FileSpec] = &[ARENA];
 
 const NARROW_TARGETS: &[Target] = &[
-    Target::body("wo", 0, "pub unsafe fn window_of(region: *const Region) -> *const Window {"),
-    Target::body("do", 0, "pub unsafe fn direct_of(region: *const Region) -> *const Direct {"),
+    Target::body(
+        "wo",
+        0,
+        "pub unsafe fn window_of(region: *const Region) -> *const Window {",
+    ),
+    Target::body(
+        "do",
+        0,
+        "pub unsafe fn direct_of(region: *const Region) -> *const Direct {",
+    ),
 ];
 
 const NARROW_MUTANTS: &[Mutant] = &[
-    Mutant::new("wo: null guard dropped", "wo", "    if region.is_null() {", "    if false {"),
-    Mutant::new("do: null guard dropped", "do", "    if region.is_null() {", "    if false {"),
+    Mutant::new(
+        "wo: null guard dropped",
+        "wo",
+        "    if region.is_null() {",
+        "    if false {",
+    ),
+    Mutant::new(
+        "do: null guard dropped",
+        "do",
+        "    if region.is_null() {",
+        "    if false {",
+    ),
     Mutant::new(
         "wo: null guard inverted",
         "wo",
@@ -657,8 +715,18 @@ const NARROW_MUTANTS: &[Mutant] = &[
         "        \"direct_of: region.direct is clear, so this is a Window not a Direct\"",
         "        \"bad region\"",
     ),
-    Mutant::new("wo: offset zero (upstream shape)", "wo", "offset_of!(Window, region)", "0"),
-    Mutant::new("do: offset zero (upstream shape)", "do", "offset_of!(Direct, region)", "0"),
+    Mutant::new(
+        "wo: offset zero (upstream shape)",
+        "wo",
+        "offset_of!(Window, region)",
+        "0",
+    ),
+    Mutant::new(
+        "do: offset zero (upstream shape)",
+        "do",
+        "offset_of!(Direct, region)",
+        "0",
+    ),
     Mutant::new(
         "wo: uses direct offset",
         "wo",
@@ -707,7 +775,13 @@ const NARROW_MUTANTS: &[Mutant] = &[
         "region.cast::<u8>().wrapping_sub(",
         "region.cast::<Run>().wrapping_sub(",
     ),
-    Mutant::new("wo: byte cast signed", "wo", "region.cast::<u8>()", "region.cast::<i8>()").equiv(),
+    Mutant::new(
+        "wo: byte cast signed",
+        "wo",
+        "region.cast::<u8>()",
+        "region.cast::<i8>()",
+    )
+    .equiv(),
     Mutant::new(
         "wo: wrapping_sub to sub",
         "wo",
@@ -831,9 +905,19 @@ const RUN_AT_MUTANTS: &[Mutant] = &[
         "        if first == 0 {",
         "        if first != 0 {",
     ),
-    Mutant::new("ra: zero test dropped", "ra", "        if first == 0 {", "        if false {"),
-    Mutant::new("ra: zero test as le", "ra", "        if first == 0 {", "        if first <= 0 {")
-        .equiv(),
+    Mutant::new(
+        "ra: zero test dropped",
+        "ra",
+        "        if first == 0 {",
+        "        if false {",
+    ),
+    Mutant::new(
+        "ra: zero test as le",
+        "ra",
+        "        if first == 0 {",
+        "        if first <= 0 {",
+    )
+    .equiv(),
     Mutant::new(
         "ra: no minus one",
         "ra",
@@ -886,8 +970,11 @@ pub static RUN_AT: Round = Round {
 
 const TEMPORAL_KEY_FILES: &[FileSpec] = &[ARENA];
 
-const TEMPORAL_KEY_TARGETS: &[Target] =
-    &[Target::body("tk", 0, "pub fn temporal_key(&self, n: usize) -> u32 {")];
+const TEMPORAL_KEY_TARGETS: &[Target] = &[Target::body(
+    "tk",
+    0,
+    "pub fn temporal_key(&self, n: usize) -> u32 {",
+)];
 
 const TEMPORAL_KEY_MUTANTS: &[Mutant] = &[
     Mutant::new(
@@ -1237,8 +1324,11 @@ pub static EVICT: Round = Round {
 
 const RECLAIM_FILES: &[FileSpec] = &[ARENA];
 
-const RECLAIM_TARGETS: &[Target] =
-    &[Target::body("reclaim", 0, "pub(crate) fn reclaim_for(&mut self, rank: u8) -> bool {")];
+const RECLAIM_TARGETS: &[Target] = &[Target::body(
+    "reclaim",
+    0,
+    "pub(crate) fn reclaim_for(&mut self, rank: u8) -> bool {",
+)];
 
 const RECLAIM_MUTANTS: &[Mutant] = &[
     Mutant::new(
@@ -1407,7 +1497,12 @@ const RESERVE_MUTANTS: &[Mutant] = &[
         "&& crate::topology::TOPOLOGY.sizes[usize::from(rank)] > 8",
         "&& crate::topology::TOPOLOGY.sizes[usize::from(rank)] >= 8",
     ),
-    Mutant::new("reclaim: disabled", "reserve", "&& self.reclaim_for(rank)", "&& false"),
+    Mutant::new(
+        "reclaim: disabled",
+        "reserve",
+        "&& self.reclaim_for(rank)",
+        "&& false",
+    ),
     Mutant::new(
         "prepare_window: never called",
         "reserve",
@@ -1468,7 +1563,12 @@ const RESERVE_MUTANTS: &[Mutant] = &[
         "r.window = Some(w_id);",
         "r.window = None;",
     ),
-    Mutant::new("grant: trim inverted", "reserve", "r.trim = w.trim;", "r.trim = !w.trim;"),
+    Mutant::new(
+        "grant: trim inverted",
+        "reserve",
+        "r.trim = w.trim;",
+        "r.trim = !w.trim;",
+    ),
     Mutant::new(
         "grant: node left default",
         "reserve",
@@ -1517,7 +1617,13 @@ const RESERVE_MUTANTS: &[Mutant] = &[
         "Some(NonNull::from(&mut w.runs[at]))",
         "Some(NonNull::from(&mut w.runs[0]))",
     ),
-    Mutant::new("reclaim: drop HOT_ENABLED term", "reserve", "&& HOT_ENABLED", "&& true").equiv(),
+    Mutant::new(
+        "reclaim: drop HOT_ENABLED term",
+        "reserve",
+        "&& HOT_ENABLED",
+        "&& true",
+    )
+    .equiv(),
     Mutant::new(
         "units: node.rank -> requested rank",
         "reserve",
@@ -1547,8 +1653,11 @@ pub static RESERVE: Round = Round {
 
 const WHOLE_FILES: &[FileSpec] = &[ARENA];
 
-const WHOLE_TARGETS: &[Target] =
-    &[Target::body("whole", 0, "pub fn whole(&mut self, rank: u8, size: usize) -> Chunk {")];
+const WHOLE_TARGETS: &[Target] = &[Target::body(
+    "whole",
+    0,
+    "pub fn whole(&mut self, rank: u8, size: usize) -> Chunk {",
+)];
 
 const WHOLE_MUTANTS: &[Mutant] = &[
     Mutant::new(
@@ -1839,7 +1948,11 @@ const NEW_SMALL_FILES: &[FileSpec] = &[ARENA];
 
 const NEW_SMALL_TARGETS: &[Target] = &[
     Target::body("pub", 0, "pub fn publish_run(r: &mut Run) {"),
-    Target::body("small", 0, "pub fn new_small(&mut self, cls: u8) -> Option<NonNull<Run>> {"),
+    Target::body(
+        "small",
+        0,
+        "pub fn new_small(&mut self, cls: u8) -> Option<NonNull<Run>> {",
+    ),
 ];
 
 const NEW_SMALL_MUTANTS: &[Mutant] = &[
@@ -2208,7 +2321,12 @@ const TAKE_PARKED_MUTANTS: &[Mutant] = &[
         "            let _ = r.set(0, true, w);",
         "            // mutated: no set",
     ),
-    Mutant::new("take: used 1 -> 0", "chain", "        r.used = 1;", "        r.used = 0;"),
+    Mutant::new(
+        "take: used 1 -> 0",
+        "chain",
+        "        r.used = 1;",
+        "        r.used = 0;",
+    ),
     Mutant::new(
         "take: drop the spill",
         "chain",
@@ -2323,8 +2441,18 @@ const TAKE_PARKED_MUTANTS: &[Mutant] = &[
         "                self.vacant[cls] = Some(r_id);",
         "                // mutated: not filed",
     ),
-    Mutant::new("vacate: always re-list", "chain", "        if !r.listed {", "        if true {"),
-    Mutant::new("vacate: never re-list", "chain", "        if !r.listed {", "        if false {"),
+    Mutant::new(
+        "vacate: always re-list",
+        "chain",
+        "        if !r.listed {",
+        "        if true {",
+    ),
+    Mutant::new(
+        "vacate: never re-list",
+        "chain",
+        "        if !r.listed {",
+        "        if false {",
+    ),
     Mutant::new(
         "vacate: drop class bound",
         "chain",
@@ -2405,7 +2533,11 @@ pub static TAKE_PARKED: Round = Round {
 const U3A_FILES: &[FileSpec] = &[ARENA];
 
 const U3A_TARGETS: &[Target] = &[
-    Target::body("unlink_run", 0, "pub fn unlink_run(&mut self, r: &mut Run) -> bool {"),
+    Target::body(
+        "unlink_run",
+        0,
+        "pub fn unlink_run(&mut self, r: &mut Run) -> bool {",
+    ),
     Target::body("list_run", 0, "pub fn list_run(&mut self, r: &mut Run) {"),
     Target::body("park", 0, "pub fn park(&mut self, r: &mut Run) -> bool {"),
     Target::body(

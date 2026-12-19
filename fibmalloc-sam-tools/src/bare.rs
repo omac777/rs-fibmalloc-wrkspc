@@ -79,7 +79,8 @@ use regex::Regex;
 /// Extensions accepted as citation targets: the retired script's `exts` list. The earlier qualified-only gate used
 /// a narrower set, which excluded 56 of `arena.rs`'s numbered citations (54 `.hpp`, 2 `.h`).
 pub const TARGET_EXTS: &[&str] = &[
-    "h", "hpp", "hh", "c", "cc", "cpp", "cxx", "rs", "md", "toml", "txt", "sh", "py", "yml", "yaml", "json",
+    "h", "hpp", "hh", "c", "cc", "cpp", "cxx", "rs", "md", "toml", "txt", "sh", "py", "yml",
+    "yaml", "json",
 ];
 
 /// Prefixes handed to `git ls-files`. The same three the script passed.
@@ -251,7 +252,11 @@ impl fmt::Display for Check {
             self.target,
             self.atom.value,
             match &self.target_path {
-                Some(p) => format!("(max candidate {} lines at {})", self.target_lines, p.display()),
+                Some(p) => format!(
+                    "(max candidate {} lines at {})",
+                    self.target_lines,
+                    p.display()
+                ),
                 None => "(no candidate resolved)".to_string(),
             }
         )
@@ -425,7 +430,6 @@ impl Sweep {
     }
 }
 
-
 /// A file a citation could mean, and how long it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -476,7 +480,14 @@ impl Repo {
         let out = Command::new("git")
             .arg("-C")
             .arg(&self.root)
-            .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"])
+            .args([
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+            ])
             .args(SWEEP_PREFIXES)
             .output()
             .map_err(|e| format!("could not run git ls-files: {e}"))?;
@@ -501,7 +512,13 @@ impl Repo {
 
     /// Every path a citation could mean, deduped: upstream roots, then ours, then the repository root.
     pub fn candidates(&self, written: &str) -> Vec<Candidate> {
-        let ext = written.rsplit('/').next().unwrap_or(written).rsplit('.').next().unwrap_or("");
+        let ext = written
+            .rsplit('/')
+            .next()
+            .unwrap_or(written)
+            .rsplit('.')
+            .next()
+            .unwrap_or("");
         if !TARGET_EXTS.contains(&ext) {
             return Vec::new();
         }
@@ -509,7 +526,10 @@ impl Repo {
         if written.contains('/') {
             // A written path is honoured as a path. A basename fallback here once matched a short workspace
             // manifest against a citation for the longer crate one and reported a correct citation as broken.
-            for base in [Some(self.root.clone()), self.upstream.clone()].into_iter().flatten() {
+            for base in [Some(self.root.clone()), self.upstream.clone()]
+                .into_iter()
+                .flatten()
+            {
                 push_candidate(&mut out, &base.join(written));
             }
             if let Some(tail) = written.strip_prefix("fibmalloc-core/") {
@@ -1151,14 +1171,23 @@ impl<'a> Sweeper<'a> {
     /// The same two passes over text that is not on disk, so a caller can assert behaviour on shapes the corpus
     /// happens not to contain. Names still resolve against the real tree, which is what makes a synthetic marker or
     /// unresolved-name case a fair test of the sweep rather than of a fixture.
-    pub fn scan_lines<'t>(&mut self, path: &Path, lines: impl Iterator<Item = &'t str>) -> (FileTally, Vec<LineScan>) {
+    pub fn scan_lines<'t>(
+        &mut self,
+        path: &Path,
+        lines: impl Iterator<Item = &'t str>,
+    ) -> (FileTally, Vec<LineScan>) {
         self.resolved.clear();
         let lines: Vec<&str> = lines.collect();
         let mut scanned: Vec<LineCitations> = Vec::with_capacity(lines.len());
         for l in &lines {
             scanned.push(self.scanner.scan(l));
         }
-        let names = self.pass1(&scanned.iter().flat_map(|s| s.citations.clone()).collect::<Vec<_>>());
+        let names = self.pass1(
+            &scanned
+                .iter()
+                .flat_map(|s| s.citations.clone())
+                .collect::<Vec<_>>(),
+        );
 
         let mut t = FileTally::default();
         let mut scans = Vec::with_capacity(lines.len());
@@ -1287,13 +1316,15 @@ impl<'a> Sweeper<'a> {
         }
 
         t.names_resolved = names.len();
-        t.names_unresolved = self
-            .unresolved_names(&scans, &names)
-            .len();
+        t.names_unresolved = self.unresolved_names(&scans, &names).len();
         (t, scans)
     }
 
-    fn unresolved_names(&self, scans: &[LineScan], names: &BTreeMap<String, Candidate>) -> BTreeSet<String> {
+    fn unresolved_names(
+        &self,
+        scans: &[LineScan],
+        names: &BTreeMap<String, Candidate>,
+    ) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for s in scans {
             for c in &s.citations {
@@ -1458,7 +1489,11 @@ impl<'a> Sweeper<'a> {
 
     /// Sweep synthetic text as if it were one file. Used to prove the exemptions and the counters, which cannot be
     /// shown by sweeping a tree whose state is whatever it happens to be.
-    pub fn sweep_texts(&mut self, lines: &[String], label: &str) -> (Sweep, Vec<(FileTally, Vec<LineScan>)>) {
+    pub fn sweep_texts(
+        &mut self,
+        lines: &[String],
+        label: &str,
+    ) -> (Sweep, Vec<(FileTally, Vec<LineScan>)>) {
         let path = PathBuf::from(label);
         let (t, scans) = self.scan_lines(&path, lines.iter().map(String::as_str));
         let mut s = Sweep {

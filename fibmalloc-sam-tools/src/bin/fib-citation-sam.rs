@@ -110,7 +110,13 @@ fn main() -> ExitCode {
     if ops.json {
         println!(
             "{}",
-            json_summary(&repo, &tally, &findings, ops.drift.then_some(ops.baseline.as_str()), &work)
+            json_summary(
+                &repo,
+                &tally,
+                &findings,
+                ops.drift.then_some(ops.baseline.as_str()),
+                &work
+            )
         );
     } else {
         report(&repo, &tally, &findings, ops.drift, &work);
@@ -120,7 +126,10 @@ fn main() -> ExitCode {
         match citation::write_report(p, &findings, &tally.describe()) {
             Ok(n) => eprintln!("report: {n} finding(s) -> {}", p.display()),
             Err(e) => {
-                eprintln!("fib-citation-sam: could not write report to {}: {e}", p.display());
+                eprintln!(
+                    "fib-citation-sam: could not write report to {}: {e}",
+                    p.display()
+                );
                 return ExitCode::from(2);
             }
         }
@@ -134,7 +143,11 @@ fn main() -> ExitCode {
     }
 
     let hard = findings.iter().filter(|f| f.kind.is_hard()).count();
-    if hard == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    if hard == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// `Some` means run, `None` means the user asked for help. An unknown flag is an error rather than a silent
@@ -153,7 +166,10 @@ fn parse(args: &[String]) -> Result<Option<Ops>, String> {
     while i < args.len() {
         let a = args[i].as_str();
         let mut take = |what: &str| -> Result<String, String> {
-            let v = args.get(i + 1).cloned().ok_or_else(|| format!("{what} needs a value"))?;
+            let v = args
+                .get(i + 1)
+                .cloned()
+                .ok_or_else(|| format!("{what} needs a value"))?;
             i += 1;
             Ok(v)
         };
@@ -221,7 +237,11 @@ fn report(
         println!("  soft {f}");
     }
     let hard = findings.len() - soft.len();
-    println!("\nhard={hard} soft={} ({} shown)", soft.len(), soft.len().min(5));
+    println!(
+        "\nhard={hard} soft={} ({} shown)",
+        soft.len(),
+        soft.len().min(5)
+    );
     if drift {
         // State the coverage, not just the verdict. `drift=0` is also what an unrun comparison prints, so a
         // line that only says "no drift" is the vacuous-green failure this tool exists to prevent, rendered as
@@ -255,8 +275,16 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
         qualified: name.to_string(),
         // No span: this citation is a probe built from a command-line name, not text read out of a file, so
         // there is nothing for a repair to write back into.
-        coords: vec![citation::Coord { line: 1, role: citation::Role::Single, span: None }],
-        site: citation::Site { path: repo.root().to_path_buf(), line: 0, text: String::new() },
+        coords: vec![citation::Coord {
+            line: 1,
+            role: citation::Role::Single,
+            span: None,
+        }],
+        site: citation::Site {
+            path: repo.root().to_path_buf(),
+            line: 0,
+            text: String::new(),
+        },
         anchors: Vec::new(),
         // A name typed on the command line carries no prose, so it asserts no provenance. `--show` is a probe
         // for what the author left ambiguous, which is only meaningful when there is nothing to disambiguate.
@@ -268,10 +296,16 @@ fn show(repo: &Repo, name: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
     for p in &cands {
-        let n = citation::read_lines(p).map(|v| v.len()).unwrap_or(usize::MAX);
+        let n = citation::read_lines(p)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX);
         println!("{} ({} lines)", p.display(), n);
     }
-    println!("{} candidate(s), ambiguous: {}", cands.len(), cands.len() > 1);
+    println!(
+        "{} candidate(s), ambiguous: {}",
+        cands.len(),
+        cands.len() > 1
+    );
     ExitCode::SUCCESS
 }
 
@@ -323,9 +357,17 @@ fn shift(repo: &Repo, target: &Path, baseline: &str, apply: bool) -> ExitCode {
     // The per-coordinate detail is opt-in because 112 rows would bury the summary a reviewer is checking, while
     // the count is what has to reconcile against the drift report either way.
     if std::env::var("FIBMALLOC_SHIFT_VERBOSE").is_ok() {
-        let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = target
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         for (path, line, coord, why) in &plan.skips {
-            println!("  skip {}:{} {name}:{coord} ({why:?})", path.display(), line);
+            println!(
+                "  skip {}:{} {name}:{coord} ({why:?})",
+                path.display(),
+                line
+            );
         }
     }
     if apply {
@@ -341,7 +383,11 @@ fn shift(repo: &Repo, target: &Path, baseline: &str, apply: bool) -> ExitCode {
     }
     // A plan with no edits is not success-by-default: it means either nothing referenced the target, or every
     // reference was excused. The caller reads the counts above and decides.
-    if plan.edits.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+    if plan.edits.is_empty() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn json_summary(
@@ -385,8 +431,11 @@ fn json_summary(
     ));
     // Built from the engine's own field list rather than a second literal one, so `describe()` and `--json`
     // always report the same set of counters under the same names.
-    let tally: Vec<String> =
-        t.fields().iter().map(|(name, value)| format!("\"{name}\":{value}")).collect();
+    let tally: Vec<String> = t
+        .fields()
+        .iter()
+        .map(|(name, value)| format!("\"{name}\":{value}"))
+        .collect();
     out.push_str(&tally.join(","));
     out.push_str("},");
     // Work counters are emitted alongside the tally rather than folded into it, because they describe the cost
