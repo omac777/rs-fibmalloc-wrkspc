@@ -17,8 +17,8 @@
 //     mitts test -p fibmalloc-sam-tools --test runner_gate_sam --release
 
 use fibmalloc_sam_tools::runner::{
-    FeatureRun, Pins, Verdicts, aborted_by_signal, count_doc_warnings, doc_warning_line,
-    find_orphans, parse_feature_run,
+    FeatureRun, Pins, Verdicts, aborted_by_signal, count_doc_warnings, count_source_doc_warnings,
+    doc_warning_line, find_orphans, is_rustdoc_rollup, parse_feature_run,
 };
 use std::path::{Path, PathBuf};
 
@@ -84,6 +84,96 @@ fn doc_warning_lines_extract_their_text_sam() {
     assert_eq!(doc_warning_line("this warning is mid-line"), None);
 }
 
+/// rustdoc's roll-up is not a source warning, and the shell counted it as one.
+///
+/// The fixture is the real `fib-doc-sam.log` extract: nine source warnings plus the closing
+/// ``warning: `fibmalloc-core` (lib doc) generated 9 warnings``. The retired stage reported
+/// `source_warnings=10`, which is the number [`count_doc_warnings`] still returns for parity, and the
+/// corrected stage uses [`count_source_doc_warnings`], which returns nine. Both are pinned here because the
+/// divergence is the point: a stage whose counter cannot reach zero on a clean tree is not measuring the
+/// invariant it claims to measure.
+#[test]
+fn doc_warning_rollup_is_excluded_from_the_source_count_sam() {
+    let log = read("doc-warnings-sam.log");
+    assert_eq!(
+        count_source_doc_warnings(&log),
+        9,
+        "nine real rustdoc warnings on a ten-line `^warning` log"
+    );
+    // The gap is exactly the roll-up, and it is the last line of the fixture.
+    let rollups: Vec<&str> = log.lines().filter(|l| is_rustdoc_rollup(l)).collect();
+    assert_eq!(rollups.len(), 1, "one summary line, not one per warning");
+    assert!(
+        rollups[0].ends_with("generated 9 warnings"),
+        "and it is rustdoc's own total: {}",
+        rollups[0]
+    );
+    assert_eq!(
+        count_doc_warnings(&log) - count_source_doc_warnings(&log),
+        rollups.len(),
+        "the shell-parity count exceeds the source count by exactly the roll-ups"
+    );
+}
+
+/// A clean build still has a roll-up, and it must count as zero, not one.
+///
+/// This is the case the retired shell could not express: with no source warnings rustdoc prints
+/// `generated 0 warnings` (or nothing, depending on version), and a counter that includes the summary would
+/// report a violation on a tree with no defect. The `0` form is tested because the digit scan accepts any
+/// count, and rejecting it would mean the exclusion only half worked.
+#[test]
+fn doc_warning_rollup_counts_zero_on_a_clean_log_sam() {
+    let clean = "warning: `fibmalloc-core` (lib doc) generated 0 warnings\n";
+    assert_eq!(
+        count_source_doc_warnings(clean),
+        0,
+        "a summary of nothing is not a warning"
+    );
+    assert_eq!(
+        count_doc_warnings(clean),
+        1,
+        "the shell-parity counter sees the roll-up line, which is the bug being fixed"
+    );
+    assert_eq!(count_source_doc_warnings(""), 0, "no lines, no warnings");
+}
+
+/// The roll-up test is on the *shape*, not on any line that merely mentions the phrase.
+///
+/// A source warning whose text contains `generated 3 warnings` is still a warning about the source, and a
+/// rule keyed on the substring alone would silently delete real findings. The plural and the end anchor are
+/// what keep this narrow, and both directions are pinned.
+#[test]
+fn doc_warning_rollup_does_not_swallow_a_real_warning_sam() {
+    assert!(
+        is_rustdoc_rollup("warning: `fibmalloc-core` (lib doc) generated 12 warnings"),
+        "the canonical rustdoc summary"
+    );
+    assert!(
+        !is_rustdoc_rollup("warning: unresolved link to `64`"),
+        "a real warning is not a summary"
+    );
+    assert!(
+        !is_rustdoc_rollup("warning: this note says it generated 3 warnings somewhere"),
+        "the phrase must end the line, or a genuine finding could be filtered out"
+    );
+    assert!(
+        !is_rustdoc_rollup("warning: generated 3 warning"),
+        "singular is not the roll-up form"
+    );
+    assert!(
+        !is_rustdoc_rollup("warning: generated many warnings"),
+        "the count must be digits"
+    );
+    assert!(
+        !is_rustdoc_rollup("error: `fibmalloc-core` (lib doc) generated 9 warnings"),
+        "the prefix has to be `warning:`"
+    );
+    assert!(
+        !is_rustdoc_rollup("note: it generated 9 warnings"),
+        "and the line must start at column zero with the warning prefix"
+    );
+}
+
 /// The `--all-features` stage, which selects the batch magazine type no other stage exercises.
 #[test]
 fn feature_run_matches_the_shell_run_sam() {
@@ -118,6 +208,51 @@ fn feature_run_empty_is_a_violation_sam() {
     assert!(
         parse_feature_run("test result: ok. 0 passed; 0 failed").violation(),
         "zero tests is zero evidence"
+    );
+}
+
+/// A partial sweep is a violation, whatever its totals look like.
+///
+/// `--no-fail-fast` lets a run reach every target, but a compile failure starts none and an interrupted run
+/// starts some. The retired stage read cargo's exit code and the first `N passed` figure, so a profile that
+/// never built produced no line and no complaint beyond the rc. `incomplete` is the guard that does not
+/// depend on a test total: the bound is a binary count, which can only fall, so adding a suite cannot make a
+/// clean run look guilty.
+#[test]
+fn feature_run_incomplete_guard_sam() {
+    let full = parse_feature_run(
+        "test result: ok. 371 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+         test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+         test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+         test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+    );
+    assert_eq!(
+        full.binaries, 4,
+        "the workspace's three targets plus the doc-test"
+    );
+    assert!(
+        !full.incomplete(4),
+        "all four reported, so the sweep is whole"
+    );
+
+    // The fail-fast shape the retired stage could not tell apart from a clean run: the first target passed
+    // and the rest never started.
+    let masked = parse_feature_run(
+        "test result: ok. 371 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+    );
+    assert!(
+        masked.incomplete(4),
+        "one binary of four is a partial sweep even though nothing failed"
+    );
+    assert!(
+        FeatureRun::default().incomplete(4),
+        "and a run that compiled nothing is maximally incomplete"
+    );
+    // Raising the bound as suites are added never produces a false violation on a complete run.
+    assert!(!full.incomplete(0), "a bound of zero is always satisfied");
+    assert!(
+        full.incomplete(5),
+        "a fifth suite would show up as a missing binary"
     );
 }
 

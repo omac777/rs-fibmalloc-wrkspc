@@ -27,17 +27,49 @@ library is listed as a member even though it is also the root package of its own
 ## Verified state at handoff
 
 - Runner `scripts/run-gates-sam.sh` (release) is the entry point, not the retired shell. Its gate stages:
-  `gate_tests` 245 pass / 0 fail across 7/7 gate binaries (the full 246 minus `gate_drift_against_head_sam`,
+  `gate_tests` 249 pass / 0 fail across 7/7 gate binaries (the full 250 minus `gate_drift_against_head_sam`,
   excluded by design; the stage passes `--no-fail-fast` and refuses a run that started fewer than seven
   binaries, because cargo otherwise stops at the first failing target and silently skips the rest); `gate_clippy`
-  cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal. Whole run ends `GATES: FAILED` on
-  `doc=1` and `features=1` only - both pre-existing and outside the G12 lane.
-- Tools crate, unskipped: 246 pass / 0 fail / 1 ignored across seven binaries - bare 38, citation 27 (+1
-  ignored), disasm 13, mutate 82, quote 47, runner 23, topology 16. Combined with the library release run
-  (376 + 11 + 11) that is 644 pass / 0 fail / 1 ignored.
+  cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal (14 hunks: 13 `src/runner.rs`,
+  1 `src/repo.rs`, all pre-existing - my additions are fmt-clean). Whole run ends **`GATES: all passed`** with
+  `doc=0 source_warnings=0` and `feature run-batch passed=393 failed=0 binaries=4` - G1 closed these two
+  (see below); before this session they were the only failures (`doc=1 features=1`).
+- Tools crate, unskipped: 250 pass / 0 fail / 1 ignored across seven binaries - bare 38, citation 27 (+1
+  ignored), disasm 13, mutate 82, quote 47, runner 27, topology 16. Combined with the library release run
+  (376 + 11 + 11) that is 648 pass / 0 fail / 1 ignored.
 - `gate_fmt` drift is pre-existing, 14 hunks, 13 in `src/runner.rs` and 1 in `src/repo.rs`. `tests/runner_gate_sam.rs`
   is rustfmt-clean. It stays a separate commit by design; `fmt` has always been reported-not-fatal.
 - Citation audit after the G12 commits: 72 files, 2854 coords, `hard=0`, drift 957 compared / 0 changed.
+  Re-run after G1: `fib-quote-sam --full` = 3391 citations, `out_of_range=0`, `quote_mismatch=104` (baseline);
+  `fib-bare-sam` = 42 files, 6264 citations, `0 range failures`.
+
+## G1 (closed this session)
+
+The `doc` and `feature-run-batch` stages used to report a verdict from cargo's exit code and a single grepped
+number, not from parsed counters. Two defects and one honesty gap:
+
+- **doc stage over-counted.** It ran `grep -c '^warning'`, which also matches rustdoc's own roll-up line
+  (`... generated 9 warnings`), so nine real warnings read as ten. The real warnings are now fixed in
+  `fibmalloc-core/src/arena.rs` (public docs linked to private items; converted to code spans, line-neutral,
+  6133 lines held). The stage now excludes the roll-up before counting. `count_doc_warnings` is kept as the
+  shell-parity figure (returns 10 on the fixture); `count_source_doc_warnings` is the honest count (returns 9,
+  and 0 on a clean tree) and is what the stage asserts. Full reasoning: harness doc 4.8; three new gate tests
+  pin the roll-up rule (fixture yields 9, a clean log yields 0, real text containing the phrase is not
+  swallowed).
+- **`--all-features` failed on five arena tests.** These encoded default-magazine behavior; with `run-batch`
+  enabled, `BatchMagazine::refill` adopts the whole vacancy word, which upstream `run_batch.cpp:17` documents
+  as intended (`used == cached ? 64 : 1`), not an allocator bug. Four tests are now `#[cfg(not(feature =
+  "run-batch"))]` with a reason comment; `allocate_tier_boundaries_are_exclusive_then_inclusive` keeps its
+  boundary assertion but witnesses it through `mapped_bytes` (319488 vs 61440), which holds in both profiles,
+  instead of `active[cls]` (default-only, retained under `cfg`). The four gated tests all still run in the
+  default profile, so nothing is silently skipped there.
+- **features stage under-reported.** No `--no-fail-fast` meant a library failure stopped the integration
+  targets from starting, and it printed the *first* `N passed`, one binary's count under a total-shaped label.
+  It now runs `--no-fail-fast`, sums every `test result:` line, counts result-line binaries, and fails a
+  partial sweep. `fibmalloc-core` is one lib + two integration (`gate_test`, `mpsc_test`) + doc-test = exactly
+  four result lines: 371 + 11 + 11 + 0 = **393 passed / 0 failed across 4 binaries**. `FeatureRun::incomplete`
+  is the same guard in Rust. The floor is a binary count, not a passing-test total, so adding a suite cannot
+  manufacture a violation (harness doc 4.9).
 
 ## G12 (closed this session)
 

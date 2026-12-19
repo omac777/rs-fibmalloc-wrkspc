@@ -53,6 +53,42 @@ pub fn count_doc_warnings(log: &str) -> usize {
     log.lines().filter(|line| line.starts_with("warning")).count()
 }
 
+/// Whether a line is rustdoc's own summary rather than a warning about the source.
+///
+/// rustdoc ends a run with ``warning: `fibmalloc-core` (lib doc) generated 9 warnings``, and that line starts
+/// with `warning` like every real one. It is a count *of* the others, not another defect, so a stage that
+/// includes it can never report zero on a log that had at least one warning, and reports one on a build that
+/// had none but printed a zero-count roll-up. The retired shell made exactly that mistake, which is why it
+/// recorded `source_warnings=10` for nine warnings; this is the divergence clause of section 2.3 applied to
+/// that count.
+pub fn is_rustdoc_rollup(line: &str) -> bool {
+    // `generated N warnings` with the plural, and `warning` as the last field, so a source warning that merely
+    // mentions the phrase mid-sentence is not mistaken for the summary.
+    let Some(rest) = line.strip_prefix("warning:") else {
+        return false;
+    };
+    let Some(pos) = rest.find(" generated ") else {
+        return false;
+    };
+    let tail = rest[pos + " generated ".len()..].trim();
+    let Some(count) = tail.strip_suffix(" warnings") else {
+        return false;
+    };
+    !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// How many real source doc warnings a log holds, excluding [`is_rustdoc_rollup`].
+///
+/// This is the doc stage's actual decision: the invariant is "the crate's own docs produced nothing to fix", and
+/// [`count_doc_warnings`] cannot express it because it counts the roll-up too. Both are kept because they answer
+/// different questions, the shell-parity number and the true one, and a reader of a recorded run needs the
+/// second while a reader comparing tools needs the first.
+pub fn count_source_doc_warnings(log: &str) -> usize {
+    log.lines()
+        .filter(|line| line.starts_with("warning") && !is_rustdoc_rollup(line))
+        .count()
+}
+
 /// A line's warning text, when the line is one of cargo's `warning:` lines.
 ///
 /// Separate from [`count_doc_warnings`] because the runner also prints the first few hits, and a count alone sends a
@@ -89,6 +125,18 @@ impl FeatureRun {
     /// checked-nothing bug the citation stage documents.
     pub fn violation(&self) -> bool {
         self.binaries == 0 || self.failed > 0 || self.passed == 0
+    }
+
+    /// Whether fewer test binaries reported than a profile is expected to have.
+    ///
+    /// `--no-fail-fast` makes a run complete, but a crate that does not compile still starts nothing, and a run
+    /// that is cut short starts some. Counting result lines is the guard that does not depend on a test total,
+    /// which is the property the `gate_tests` stage needed for the same reason: a floor sized to a passing-test
+    /// count has to be re-tuned whenever a test is added, and degrades into a number chosen to pass. A binary
+    /// count can only ever fall, so a lower bound catches masking without ever producing a false violation when a
+    /// suite is added.
+    pub fn incomplete(&self, expected_binaries: usize) -> bool {
+        self.binaries < expected_binaries
     }
 }
 

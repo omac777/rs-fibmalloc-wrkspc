@@ -84,7 +84,7 @@ fn announce_upstream(repo: &Repo) -> Result<(), String> {
 const SELFTEST_FIXTURE: &str = "scripts/quote-selftest-sam.md";
 
 /// The success line, copied from `check-citations-sam.sh`. It is the whole of the selftest's stdout, and
-/// `run-gates-sam.sh:431` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
+/// `run-gates-sam.sh:471` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
 const SELFTEST_OK: &str = "selftest: ok, QUOTE_MISMATCH reports fabrications (bare and inside expressions), \
                            tolerates correct, nearby, and real macros";
 
