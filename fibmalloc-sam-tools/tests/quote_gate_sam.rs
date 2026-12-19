@@ -12,8 +12,10 @@
 //! *invariants* - the counters equal what the rendered events contain, the screen is not vacuous, coverage
 //! clears a floor - because the corpus being screened includes `docs-sam/` and the Rust sources, which are
 //! the files a port writes to, so absolute totals move under ordinary documentation work (see
-//! `docs-sam/fibmalloc-harness-port-sam.md` 5.2.1). And parity against the live shell is asserted on a small
-//! always-on subset plus a whole-tree survey that is selected explicitly.
+//! `docs-sam/fibmalloc-harness-port-sam.md` 5.2.1). Parity against the shell was proved byte-for-byte on a
+//! live oracle and on a whole-tree survey; those gates retired in the same commit that deleted the script, and
+//! that byte equality now lives on as the captured log this suite is compared against, together with the
+//! checked-in fixture selftest.
 //!
 //! A gate that only asserted "no mismatches" would be satisfied by a screen that found no spans either,
 //! which is exactly how the previous version of this check was retired: it matched nothing and reported
@@ -27,13 +29,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The shell's measured verdict on its own fixture (`target/.harness-baseline-sam/quote-fixture-sam.txt`):
-/// `quote_spans=6 quote_mismatch=3`. Eight citations, three planted defects.
+/// `quote_spans=6 quote_mismatch=3`. Eight citations, three planted defects. The `absent` count is 1 since
+/// `check-citations-sam.sh` was retired: the fixture names it on line 3, and a mention of a file that no longer
+/// exists is an `ABSENT` row, the same tolerated informational debt as every other reference to a retired script.
 const FIXTURE_SPANS: usize = 6;
 const FIXTURE_MISMATCHES: usize = 3;
 const FIXTURE_CITATIONS: usize = 8;
 
 /// The shell's measured verdict over the whole tree, as of the capture in
-/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=445 quote_mismatch=104`.
+/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=444 quote_mismatch=104`.
 ///
 /// Only `quote_mismatch` is kept as an absolute. It counts the screen's verdicts, which are a property of the
 /// code being quoted, so it is the number that would move if the screen's reach or accuracy changed. The earlier
@@ -46,9 +50,15 @@ const FIXTURE_CITATIONS: usize = 8;
 /// cited as the reason to avoid absolute totals.
 const FULL_MISMATCHES: usize = 104;
 
-/// The span count as of the same capture. Asserted as a floor with a stated tolerance rather than an equality:
-/// it catches a screen that stops extracting spans (a reach change, the real risk) while allowing prose to grow.
-const FULL_MIN_SPANS: usize = 445;
+/// The span count as of the same capture, re-measured after `check-citations-sam.sh` was retired. Asserted as a
+/// floor with a stated tolerance rather than an equality: it catches a screen that stops extracting spans (a reach
+/// change, the real risk) while allowing prose to grow. It moved from 445 to 444 on the deletion because a span is
+/// counted only once its citation's target file loads (quote.rs:1041), and the corpus cited coordinates into the
+/// script; with that file gone no such citation can load its target, so the span beside it is no longer extracted.
+/// The cited coordinates were then rewritten to bare filenames (the retired-script convention this tree already
+/// uses for `check-cited-drift-sam.sh`), and the floor was re-measured against the result. A permanent property of
+/// the retired corpus, not a regression.
+const FULL_MIN_SPANS: usize = 444;
 
 /// Floors rather than equalities, so that growth is allowed and a screen going blind is not. `citations` cannot
 /// fall below the span count, because every span was found inside a citation.
@@ -427,7 +437,7 @@ fn word_matches_is_grep_fqw_sam() {
 #[test]
 fn show_lines_follow_the_verdict_for_a_citation_sam() {
     // Under `SHOW=1` the shell prints the QUOTE_MISMATCH first and the cited line second, because the SHOW block
-    // is at `check-citations-sam.sh:404`, after the quote screen's closing `fi` at `:403`. A port that hoisted
+    // is placed after the quote screen's closing `fi`, at the end of the citation body. A port that hoisted
     // SHOW to the top of the citation would produce a log with identical counts and identical lines in the wrong
     // order, so a diff would be all noise while every count stayed green. Pinning the adjacency is the only way
     // to see that.
@@ -844,7 +854,7 @@ fn out_of_range_needs_the_number_past_every_candidate_sam() {
     // never produces, because every citation in it happens to point inside its file. An unexercised branch in
     // the only failing check of the screen is the worst possible combination, so it is planted deliberately.
     //
-    // The rule is *all candidates*, not the preferred one: `check-citations-sam.sh:287-302` takes the maximum
+    // The rule is *all candidates*, not the preferred one: the retired `check-citations-sam.sh` took the maximum
     // `wc -l` over everything the name could mean, so "this citation cannot be correct whatever the author
     // meant" is the statement being tested. Two files of different lengths under one basename is what pins that.
     let dir = scratch("oor");
@@ -1061,7 +1071,7 @@ fn fixture_parity_sam() {
     );
     assert_eq!(
         rep.summary(),
-        "check-citations: 8 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=6 quote_mismatch=3"
+        "check-citations: 8 citations; out_of_range=0 unvendored=0 absent=1 quote_spans=6 quote_mismatch=3"
     );
 }
 
@@ -1205,13 +1215,13 @@ fn full_tree_output_matches_captured_shell_log_sam() {
     // A whole-summary equality is deliberately *not* asserted here. `citations`, `unvendored`, and `absent` are
     // prose inventory and this corpus contains prose, so pinning them to a capture makes a documentation edit
     // fail the suite with no defect anywhere. Field names and their binding to values are pinned from the live
-    // run by `full_tree_parity_sam`, and byte-for-byte agreement with the shell on the current tree is
-    // `live_shell_subset_parity_sam`, which is the comparison that cannot go stale.
+    // run by `full_tree_parity_sam`, and byte-for-byte agreement with the shell was established against a live
+    // oracle before retirement; the current tree is pinned by the captured log this gate compares against.
 }
 
 /// The shell's SHOW placement rule, as a check over an event stream.
 ///
-/// The citation loop closes with `fi` (`check-citations-sam.sh:403`) before the cited-line block (`:404-408`)
+/// The citation loop closed with `fi` before the cited-line block
 /// runs, so the log can only ever read "one or more QUOTE_MISMATCH sharing a citation, then one SHOW row naming
 /// that same citation". Returns the number of verdict groups seen and one description per group that is not
 /// followed by its own row. A group that ends the stream is not a violation: a citation whose target cannot be
@@ -1325,9 +1335,9 @@ fn full_tree_show_output_matches_captured_shell_log_sam() {
     // What this gate protects is *placement*: the shell prints each cited-line row after the verdicts for the
     // same citation (`:404-408` sits after the screen's closing `fi` at `:403`), so a port that hoisted SHOW
     // above the verdicts would report identical counts and produce a differently ordered log. The unit tests
-    // (`show_lines_follow_the_verdict_for_a_citation_sam` and friends) plant that on a scratch tree, and
-    // `live_shell_subset_parity_sam` proves it byte-for-byte against the live shell; this gate holds it over
-    // the whole corpus, where the interesting cases are the ones no fixture contains.
+    // (`show_lines_follow_the_verdict_for_a_citation_sam` and friends) plant that on a scratch tree, the live
+    // shell proved it byte-for-byte before retirement, and the captured SHOW log still pins the verdict text;
+    // this gate holds placement over the whole corpus, which has cases no fixture contains.
     //
     // The invariant is stated per citation rather than as a full-log diff, and that distinction is the reason
     // this gate does not rot. SHOW rows accompany *every* citation, including the ABSENT and UNVENDORED ones,
@@ -1378,140 +1388,12 @@ fn full_tree_show_output_matches_captured_shell_log_sam() {
     );
 }
 
-#[test]
-fn live_shell_subset_parity_sam() {
-    // The strongest claim in this file, and the only one that does not depend on a capture: run the shell and
-    // the port over the same documents on the same tree at the same instant and require byte-identical output.
-    //
-    // A captured baseline can only ever prove parity with the tree as it was when someone saved the file. This
-    // corpus contains `docs-sam/` and the Rust sources, so any documentation edit moves the totals, and a
-    // baseline goes stale silently: the port stays green against an old tree while diverging from the shell on
-    // the new one. Measured directly - after one section was added to the port document, the pinned summary
-    // `3357/122` was already wrong (`3372/129`) while every count-based gate that compared Rust to the capture
-    // still reported the old number as truth.
-    //
-    // Scope is a subset chosen for verdict coverage per second of shell time, not for volume. The shell costs
-    // 237 s over the whole corpus because each unresolved name triggers a filesystem walk, and per-document
-    // cost tracks the *cited* files, so a small set of citation-dense documents buys most of the behaviour:
-    //
-    //   scripts/quote-selftest-sam.md          the planted-defect fixture; all three notes
-    //   fibmalloc-core/src/config.rs           41 spans, 3 mismatches, the in_file branch
-    //   fibmalloc-core/src/runs.rs             7 spans, the smallest Rust target
-    //   docs-sam/fibmalloc-rust-port-design-sam.md  both `absent` and `unvendored` verdicts
-    //
-    // Together, 318 citations, 60 spans, 9 mismatches, 7 absent, 3 unvendored, and a SHOW run: about 15 s.
-    // `full_tree_live_parity_sam` covers everything else and is selected explicitly.
-    let r = Repo::discover().expect("repository not found");
-    let script = r.root().join("scripts/check-citations-sam.sh");
-    assert!(
-        script.is_file(),
-        "no shell oracle at {}: this gate compares against the live script, so it retires in the same commit \
-         that removes it. Do not convert the failure into a skip - that is how the screen went blind once \
-         already. See docs-sam/fibmalloc-harness-port-sam.md 5.2.1.",
-        script.display()
-    );
-    let subset = [
-        "scripts/quote-selftest-sam.md",
-        "fibmalloc-core/src/config.rs",
-        "fibmalloc-core/src/runs.rs",
-        "docs-sam/fibmalloc-rust-port-design-sam.md",
-    ];
-    // SHOW=1 in one pass: stripping the indented rows from a SHOW log reproduces the plain log byte for byte,
-    // which was verified against the script (`grep -v '^   '` on a SHOW run equals a plain run), so this buys
-    // both comparisons for one shell invocation instead of two.
-    // 15 s measured for one SHOW run of this subset, so 180 s is a twelve-fold margin that still distinguishes
-    // a hang from normal work.
-    let out = run_shell_citation(&r, &script, &subset, true, 180);
-    let docs: Vec<PathBuf> = subset.iter().map(|d| r.root().join(d)).collect();
-    for d in &docs {
-        assert!(d.is_file(), "subset document missing: {}", d.display());
-    }
-    let rep = quote::screen_show_at(&r, &docs, r.root());
-    let got_text = rep.render();
-    let got: Vec<&str> = got_text.lines().collect();
-    let want: Vec<&str> = out.stdout.lines().collect();
-    let first = got
-        .iter()
-        .zip(want.iter())
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| got.len().min(want.len()));
-    assert_eq!(
-        got.len(),
-        want.len(),
-        "SHOW log length differs (got {} want {}); first divergence at line {}:\n  got  {:?}\n  want {:?}",
-        got.len(),
-        want.len(),
-        first + 1,
-        got.get(first),
-        want.get(first)
-    );
-    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
-        assert_eq!(g, w, "SHOW log differs at line {}", i + 1);
-    }
-    // The plain run, derived from the same pass by dropping the SHOW rows on both sides. Rebuilding it this way
-    // rather than running the shell twice keeps the two comparisons honest about seeing identical input.
-    let got_plain: Vec<String> = rep
-        .events
-        .iter()
-        .filter(|e| !matches!(e, quote::Event::Show(_)))
-        .map(quote::Event::render)
-        .chain(std::iter::once(rep.summary()))
-        .collect();
-    let want_plain: Vec<&str> = want
-        .iter()
-        .filter(|l| !l.starts_with("   "))
-        .copied()
-        .collect();
-    assert_eq!(
-        got_plain.len(),
-        want_plain.len(),
-        "plain log length differs: got {} want {}",
-        got_plain.len(),
-        want_plain.len()
-    );
-    for (i, (g, w)) in got_plain.iter().zip(want_plain.iter()).enumerate() {
-        assert_eq!(g, w, "plain log differs at line {}", i + 1);
-    }
-    // stderr is part of the interface because the runner captures `> log 2>&1`. The shell canonicalises via
-    // `readlink -f` (`:92`), so the comparison has to canonicalise too or the same tree spells differently.
-    let up = fs::canonicalize(r.upstream().expect("upstream tree")).expect("canonical upstream");
-    assert_eq!(
-        out.stderr,
-        format!("check-citations: upstream {}\n", up.display()),
-        "the header must name the same tree, on the same stream"
-    );
-    assert_eq!(
-        out.status, 0,
-        "the shell exits nonzero only on out_of_range"
-    );
-}
-
-/// Run `check-citations-sam.sh` over `docs` from the repository root, as the gate runner does, and return what
-/// it printed. An empty `docs` gives the script's own default corpus.
-///
-/// stdout and stderr go to files rather than pipes so the wait can be bounded with `try_wait`: a pipe plus
-/// `wait` has no deadline, and the shell's resolution cost is a filesystem walk over a tree that may be cold,
-/// so a hang is a plausible failure mode and a hung gate is worse than a failed one.
-///
-/// `budget` is how long the caller is willing to wait, and the two callers differ by more than an order of
-/// magnitude: the four-document subset measures 15 s, the whole corpus measures 4 m 11 s on this box. One fixed
-/// timeout would either make the subset gate unable to tell a hung script from a slow one, or let the survey
-/// burn twenty minutes before saying anything, so the caller states which it wants.
-fn run_shell_citation(r: &Repo, script: &Path, docs: &[&str], show: bool, budget: u64) -> ShellRun {
-    let mut cmd = std::process::Command::new("bash");
-    cmd.arg(script).current_dir(r.root()).args(docs);
-    if show {
-        cmd.env("SHOW", "1");
-    }
-    run_capture(cmd, budget, "shell oracle")
-}
-
 /// Run an already-configured command to completion with a deadline, returning what it printed.
 ///
-/// Shared by the shell oracle and the ported binary because the point of sharing is that both are measured the
-/// same way: separate stdout and stderr files rather than pipes, so a `2>&1` consumer of either is reproduced, and
-/// a bounded `try_wait` so a hang reports instead of wedging the gate. `what` names the subject in the failure
-/// text, because "shell oracle exceeded its budget" is a misleading message about a Rust binary.
+/// Shared with the ported binary because the point of the harness is that every subprocess is measured the
+/// same way: separate stdout and stderr files rather than pipes, so a `2>&1` consumer of either is reproduced,
+/// and a bounded `try_wait` so a hang reports instead of wedging the gate. `what` names the subject in the
+/// failure text, because "exceeded its budget" with no name is a misleading message about a Rust binary.
 fn run_capture(mut cmd: std::process::Command, budget: u64, what: &str) -> ShellRun {
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1578,55 +1460,6 @@ struct ShellRun {
     stdout: String,
     stderr: String,
     status: i32,
-}
-
-#[test]
-#[ignore = "survey: runs the live shell over the whole corpus (~4 min); select it when retiring the script"]
-fn full_tree_live_parity_sam() {
-    // The whole-tree version of the subset gate above, kept out of the default run purely for wall clock. This
-    // is the comparison that has to pass before `check-citations-sam.sh` is deleted, so it exists and is
-    // selectable rather than being approximated by a capture:
-    //
-    //   cargo test -p fibmalloc-sam-tools --release --test quote_gate_sam -- \
-    //       full_tree_live_parity --ignored --nocapture
-    let r = Repo::discover().expect("repository not found");
-    let script = r.root().join("scripts/check-citations-sam.sh");
-    assert!(script.is_file(), "no shell oracle at {}", script.display());
-    // Measured at 4 m 11 s for the plain run and a similar cost for the SHOW pass, so the budget is fifteen
-    // minutes: enough for a cold cache or a loaded board, short enough that a genuine hang still reports.
-    let out = run_shell_citation(&r, &script, &[], true, 900);
-    let rep = quote::screen_show_at(&r, &quote::default_docs(&r), r.root());
-    let got_text = rep.render();
-    let got: Vec<&str> = got_text.lines().collect();
-    let want: Vec<&str> = out.stdout.lines().collect();
-    let first = got
-        .iter()
-        .zip(want.iter())
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| got.len().min(want.len()));
-    assert_eq!(
-        got.len(),
-        want.len(),
-        "whole-tree SHOW log length differs (got {} want {}); first divergence at line {}:\n  got  {:?}\n  want {:?}",
-        got.len(),
-        want.len(),
-        first + 1,
-        got.get(first),
-        want.get(first)
-    );
-    for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
-        assert_eq!(g, w, "whole-tree SHOW log differs at line {}", i + 1);
-    }
-    assert_eq!(
-        out.stderr,
-        format!(
-            "check-citations: upstream {}\n",
-            fs::canonicalize(r.upstream().expect("upstream"))
-                .expect("canonical")
-                .display()
-        ),
-        "the header line is byte-identical, including the canonicalised path"
-    );
 }
 
 #[test]
@@ -1750,7 +1583,7 @@ fn cli_out_of_range_exits_1_with_the_shell_failure_line_sam() {
     // The branch the live corpus never produces, and the one where getting the order wrong turns a finding into
     // a silent pass. A document citing past the end of a real file, with no backticked span anywhere, gives
     // `out_of_range=1` alongside `quote_spans=0`: vacuous by the screen's own rule, and a violation besides. The
-    // shell reports the violation (`check-citations-sam.sh:413-416`, then `exit $((oor > 0))`), and so must the
+    // shell reports the violation, then `exit $((oor > 0))`, and so must the
     // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:441` reports as "SKIPPED,
     // NO citation was checked" and clears to success: a real defect, reported as a no-op.
     //
@@ -1893,8 +1726,8 @@ fn cli_show_rows_interleave_and_strip_back_to_full_sam() {
         0,
         "--full alone prints verdicts, not cited text"
     );
-    // Stripping indented rows reproduces the --full stream, the property the live-subset gate exploits to get
-    // both comparisons from a single shell invocation.
+    // Stripping indented rows reproduces the --full stream, the property the captured `SHOW` log relies on to
+    // hold both the plain and the merged comparison from a single run.
     let stripped: Vec<&str> = lines
         .into_iter()
         .filter(|l| !l.starts_with("   "))
@@ -1905,7 +1738,7 @@ fn cli_show_rows_interleave_and_strip_back_to_full_sam() {
     assert_eq!(
         plain.stdout,
         format!(
-            "check-citations: {FIXTURE_CITATIONS} citations; out_of_range=0 unvendored=0 absent=0 \
+            "check-citations: {FIXTURE_CITATIONS} citations; out_of_range=0 unvendored=0 absent=1 \
              quote_spans={FIXTURE_SPANS} quote_mismatch={FIXTURE_MISMATCHES}\n"
         ),
         "the default invocation is one summary line"
@@ -2001,7 +1834,7 @@ fn cli_citation_free_doc_is_a_skip_where_the_shell_passes_sam() {
     // runner wiring has to survive. `check-citations-sam.sh` only exits 2 for an absent upstream, an empty doc
     // list, a missing fixture, or a failed `mktemp`; a document that parses to zero citations and zero spans
     // prints `quote_spans=0` and exits 0. The port judges that a skip instead, because this screen has gone green
-    // while matching nothing three times (`check-citations-sam.sh:208-219` records the history), and an exit
+    // while matching nothing three times (the retired script's history recorded it), and an exit
     // status the caller cannot mistake for a pass is the only defence that survives a silent extraction failure.
     //
     // Measured by hand against the shell on the same fixture: shell rc 0, CLI rc 2. Recorded in
@@ -2071,75 +1904,6 @@ fn cli_citation_free_doc_is_a_skip_where_the_shell_passes_sam() {
 }
 
 #[test]
-fn cli_selftest_matches_the_shell_selftest_byte_for_byte_sam() {
-    // The runner now execs `--selftest` in place of `SELFTEST=1 check-citations-sam.sh` and prints `tail -1` of
-    // the merged log, so the flag has to produce the shell's bytes and exit code, not merely pass an assertion.
-    // Compared as a real `2>&1` capture rather than as two separate streams, because the property the runner
-    // depends on is the order the merged file has: stderr is unbuffered and the header is written first, while
-    // stdout is flushed at exit, so the ok line lands last. Concatenating the two captures in either order would
-    // prove equality of content while saying nothing about that order, and `tail -1` is order-sensitive.
-    let r = Repo::discover().expect("repository not found");
-    let script = r.root().join("scripts/check-citations-sam.sh");
-    if !script.is_file() {
-        eprintln!(
-            "shell oracle absent; the retirement target has been deleted, so there is nothing to compare"
-        );
-        return;
-    }
-    let dir = scratch("selftest-cmp");
-    let sh = dir.join("sh.log");
-    let cli = dir.join("cli.log");
-    // Run through bash with the runner's own redirection, so the file holds what `> log 2>&1` produces rather
-    // than a reconstruction of it.
-    let shell_rc = std::process::Command::new("bash")
-        .current_dir(r.root())
-        .env("SELFTEST", "1")
-        .arg("-c")
-        .arg(format!(
-            "bash '{}' > '{}' 2>&1",
-            script.display(),
-            sh.display()
-        ))
-        .status()
-        .expect("run shell selftest")
-        .code()
-        .unwrap_or(-1);
-    let cli_rc = std::process::Command::new("bash")
-        .current_dir(r.root())
-        .arg("-c")
-        .arg(format!(
-            "'{}' --selftest > '{}' 2>&1",
-            quote_bin().display(),
-            cli.display()
-        ))
-        .status()
-        .expect("run cli selftest")
-        .code()
-        .unwrap_or(-1);
-    let sh_bytes = fs::read(&sh).expect("read shell log");
-    let cli_bytes = fs::read(&cli).expect("read cli log");
-    assert_eq!(
-        cli_rc, shell_rc,
-        "same exit code, or the runner's branch changes meaning"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&cli_bytes),
-        String::from_utf8_lossy(&sh_bytes),
-        "the merged log is byte-identical, header line first"
-    );
-    let last = sh_bytes
-        .split(|b| *b == b'\n')
-        .rfind(|l| !l.is_empty())
-        .expect("non-empty log");
-    assert!(
-        last.starts_with(b"selftest: ok, QUOTE_MISMATCH reports fabrications"),
-        "the line `run-gates-sam.sh` prints as the stage's verdict is the last one: {:?}",
-        String::from_utf8_lossy(last)
-    );
-    fs::remove_dir_all(&dir).expect("cleanup");
-}
-
-#[test]
 fn cli_selftest_fails_when_the_fixture_cannot_match_sam() {
     // A selftest that cannot notice a broken screen is not a selftest, so this is the negative control. The
     // fixture cites upstream headers by line number, so the planted defect is an upstream tree that still holds
@@ -2191,7 +1955,7 @@ fn cli_selftest_fails_when_the_fixture_cannot_match_sam() {
 
 #[test]
 fn cli_selftest_missing_fixture_is_a_skip_not_a_pass_sam() {
-    // `check-citations-sam.sh:115` exits 2 when the fixture file is gone. The stage cannot have run, so it must
+    // The retired `check-citations-sam.sh` exited 2 when the fixture file was gone. The stage cannot have run, so it must
     // not look like a pass, and it must be distinguishable from a violation: rc 2 with the fixture path in the
     // message is what the runner's upstream branch would need, and here it is what tells a reader to restore the
     // file rather than to fix the screen.

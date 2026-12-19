@@ -113,7 +113,7 @@ All of it reproduces on the CLI, measured this session:
 - stdout and stderr are byte-identical when kept in separate streams, which is the property the merged
   `2>&1` capture in the runner depends on.
 - So a wired selftest can be `fib-quote-sam --full scripts/quote-selftest-sam.md` with the same greps, or better,
-  the assertions already in `fixture_parity_sam` (`quote_gate_sam.rs:1035`) plus a `--selftest` flag on the CLI.
+  the assertions already in `fixture_parity_sam` (`quote_gate_sam.rs:1045`) plus a `--selftest` flag on the CLI.
 
 ## Why the earlier on-disk result had to be ignored, kept for the lesson
 
@@ -197,7 +197,7 @@ first assumed:
   the first assertion would be indistinguishable from a binary that always skips; it exits 0 carrying
   `quote_spans=1 quote_mismatch=1`, which also pins that a mismatch is informational without `--fatal`.
 
-## Retirement: wiring is done, one coupling is left
+## Retirement: wiring done, script deleted
 
 The runner no longer calls `check-citations-sam.sh` anywhere. It builds the port in a `quote-build` stage
 (`run-gates-sam.sh:301`), runs `fib-quote-sam --selftest` at `:368` and `fib-quote-sam --full` at `:412`, and
@@ -219,7 +219,7 @@ are therefore finished:
 4. ~~Split the rc 2 branch by message.~~ Done via `cite_skip_reason` (`:348`): `upstream tree not found` clears to
    a skip, anything else is reported as `citations -> VACUOUS` and keeps failing.
 
-What is *not* done is deleting the script. The reason recorded here previously, that
+What *is* done now is deleting the script. The reason recorded here previously, that
 `check-bare-citations-sam.sh:69` extracted `cite_re` from the citation script so the two screeners could not
 disagree, was only half right and is now fixed. The extraction existed and did gate the bare stage's exit status,
 but nothing ever expanded `CITE_RE` after the guard, so it asserted the other file's existence rather than sharing
@@ -227,12 +227,16 @@ a grammar with it. A/B on the live corpus: corrupting `cite_re` left the bare ru
 6279 citations, and the same test on the unused `tok_re` variable was also inert. Both are gone; the bare stage
 keeps its own awk patterns at `:176`/`:201` and no longer skips when the citation script is absent.
 
-Three things still block deleting `check-citations-sam.sh`, and the first is the one to respect:
-`live_shell_subset_parity_sam` (`quote_gate_sam.rs:1382`) asserts the script exists and is *not* ignored, so it
-runs in the default `cargo test`; it retires in the same commit as the script and its assert must not become a
-skip. `mutate-head-sam` and `mutate-verify-sam` each still exec the shell checker from their own unwired runner
-revisions. And the bare sweep scans `scripts`, so deleting the file legitimately drops 7 citations and one file
-from its own reported total.
+The three couplings that had to be cleared before `check-citations-sam.sh` could go, and how each went:
+`live_shell_subset_parity_sam` (a default, non-ignored gate in `fibmalloc-sam-tools/tests/quote_gate_sam.rs`, now
+retired) asserted the script exists and is *not* ignored, so it ran in the default `cargo test`; it retired in the
+same commit as the script, together with the other
+live-oracle gates (`full_tree_live_parity_sam`, the byte-comparison selftest gate), not softened into a skip. The
+remaining coverage is transitive (captured logs, fixtures, port selftest). `mutate-head-sam` and `mutate-verify-sam`
+each still exec the shell checker from their own unwired runner revisions, but they are separate trees pinned to
+their own revisions, so master's deletion does not strand them; they take the same rewiring when they merge. And
+the bare sweep scans `scripts`, so deleting the file legitimately drops a few citations and one file from its own
+reported total; the captured baseline and pinned counters are re-measured after the deletion for exactly that.
 
 5. Prove the wired runner's log against the current shell's. Done for the stage region: extracted from the
    committed file by line range and run across six tree shapes (green, explicit bad `UPSTREAM`, lane worktree
@@ -241,19 +245,19 @@ from its own reported total.
    `quote_mismatch=104` and rc 0; a bad upstream and a missing crate are cleared skips that say which; a crate
    that fails to build leaves rc 1 and reports `NOT RUN`, never a skip. Harness kept at
    `$JCODE_SCRATCH_DIR/stage-harness-sam.sh` (scratch, so regenerate rather than trust it later).
-   Deleting the script and its `SHOW`/`FATAL_QUOTES` notes in `docs-sam/fibmalloc-harness-port-sam.md` 2.2 still
-   waits on the bare-stage coupling above.
-6. Do it in the runner lane. The runner itself is unported (gap G1); retiring the citation script inside an unported
-   runner leaves the harness half shell anyway. That is why the script stays for now: it costs nothing to keep a
-   file nothing calls, and deleting it breaks a gate that is still live.
+   Deleting the script and retiring the `SHOW`/`FATAL_QUOTES` live-oracle notes in
+   `docs-sam/fibmalloc-harness-port-sam.md` 2.2/5.2.1 cleared the last coupling, the bare-stage one above.
+6. Do it in the runner lane. The runner itself is unported (gap G1), but the citation screen no longer depends on
+   it: both screens run in `fib-quote-sam`, so the shell script is dead weight, not a live oracle. Keeping a checker
+   whose dependents already point at the port is the half-shell state the retirement removes.
 
 ## Commands (from the workspace root)
 
 ```sh
-cargo test -p fibmalloc-sam-tools --release                        # 234 pass, 2 ignore
-cargo test -p fibmalloc-sam-tools --release --test quote_gate_sam  # 46 pass, 1 ignore
-cargo test -p fibmalloc-sam-tools --release -- --ignored           # + whole-tree live parity, ~5 min
-cd rs-fibmalloc && bash scripts/check-citations-sam.sh | tail -1   # the live oracle, ~4 min
+cargo test -p fibmalloc-sam-tools --release                        # 235 pass, 1 ignore (the citation drift count)
+cargo test -p fibmalloc-sam-tools --release --test quote_gate_sam  # 47 pass, 0 ignore (no live-shell gate remains)
+cargo test -p fibmalloc-sam-tools --release -- --ignored           # only the citation drift count, no live parity
+cd rs-fibmalloc && ../target/release/fib-quote-sam --full | tail -1 # the port, ~0.6 s (was the ~4 min live shell)
 rustfmt --check --edition 2024 <files>                             # edition 2024, not 2021
 ```
 

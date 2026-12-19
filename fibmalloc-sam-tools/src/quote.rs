@@ -14,7 +14,7 @@
 //! A backtick beside a citation is a claim to be quoting code; a backtick beside a *range*, or beside two or
 //! more numbered citations, is not, because then it is guesswork which coordinate the identifier came from. So
 //! the screen runs only when the line holds exactly one numbered citation and that citation names one line. The
-//! original comments at `check-citations-sam.sh:303-307` and `:321-333` state the measurements behind each
+//! original comments in the retired `check-citations-sam.sh` state the measurements behind each
 //! restriction, and those measurements are reproduced here rather than tidied away:
 //!
 //! * Table rows are skipped, because a cell's identifier is not a quotation of the row's single coordinate. The
@@ -554,7 +554,7 @@ impl Mismatch {
 pub struct Report {
     /// Spans that raised a checkable symbol claim. This is the denominator that makes `quote_mismatch=0` mean
     /// something: `quote_spans=0` is a screen that matched nothing, not a clean tree, which is the exact failure
-    /// the self-test was written to catch (`check-citations-sam.sh:61-65`).
+    /// the self-test was written to catch (`check-citations-sam.sh`).
     pub spans: usize,
     pub mismatch: usize,
     /// Every line the shell would have printed, in the order it prints them. The four verdict kinds interleave,
@@ -674,7 +674,7 @@ impl Report {
             .collect()
     }
 
-    /// The shell's summary line (`check-citations-sam.sh:413`). Field names and their order are load-bearing:
+    /// The shell's summary line (`check-citations-sam.sh`). Field names and their order are load-bearing:
     /// the gate runner greps `quote_mismatch=[0-9]+` and `[0-9]+ citations` out of this exact text.
     pub fn summary(&self) -> String {
         format!(
@@ -734,7 +734,7 @@ impl Target {
 
 /// The candidate set for one cited name, using the shell's search bounds rather than the audit's.
 ///
-/// `resolve_candidates_uncached` (`check-citations-sam.sh:151-177`) is what the verdicts were measured against,
+/// `resolve_candidates_uncached` (`check-citations-sam.sh`) is what the verdicts were measured against,
 /// so its directory list and depth bounds are transcribed here: a path-qualified name resolves against the repo
 /// root, the upstream root, and the working directory only; a bare name additionally searches the upstream
 /// subdirectories without a depth bound and our own bases with `-maxdepth 2`. Deliberately *not* a recursive
@@ -1018,8 +1018,8 @@ fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<Path
                         break;
                     }
                 }
-                // The quote screen runs first, then SHOW, in that order. The shell's `SHOW=1` block is at
-                // `:404-408`, *after* the quote screen's closing `fi` at `:403`, so in a captured `--show` log a
+                // The quote screen runs first, then SHOW, in that order. The shell's `SHOW=1` block was
+                // *after* the quote screen's closing `fi`, so in a captured `--show` log a
                 // QUOTE_MISMATCH is followed by the line it claims to quote rather than preceded by it. Getting
                 // this backwards is invisible in a counts-only comparison and obvious in a diff, which is the only
                 // reason the two orderings are worth arguing about.
@@ -1226,7 +1226,7 @@ pub fn default_docs(repo: &Repo) -> Vec<PathBuf> {
         "rs",
         &mut out,
     );
-    // The shell sorts this list under the ambient collation (`scripts/check-citations-sam.sh:209`), and the list
+    // The shell sorts this list under the ambient collation (`scripts/check-citations-sam.sh`), and the list
     // order is the order verdict lines print in, so a byte-order sort here would show up as a diff against the
     // script's log even with identical content. Measured on this tree the two agree, but agreement by accident is
     // not a parity argument.
@@ -1268,7 +1268,7 @@ pub fn is_vacuous(rep: &Report) -> Option<String> {
 /// The ordering the shell's `sort -u` imposes, reproduced in-process.
 ///
 /// This is load-bearing, not cosmetic. The reference implementation pipes candidates through `sort -u`
-/// (`scripts/check-citations-sam.sh:191`) and takes `head -1` as the file a citation is compared against
+/// (`scripts/check-citations-sam.sh`) and takes `head -1` as the file a citation is compared against
 /// (`:277`), so the order decides a verdict whenever a name resolves to more than one file, and it also decides
 /// the order verdict lines print in. Replacing it with byte order was measured to move verdict lines and to
 /// reorder a substantial fraction of the lines that cite more than one file on this tree, which breaks the

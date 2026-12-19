@@ -57,7 +57,7 @@ Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mism
       2 when nothing could be screened, 1 for a --selftest assertion failure.
 ";
 
-/// The shell's preamble (`check-citations-sam.sh:105-106`), written to stderr.
+/// The shell's preamble (`check-citations-sam.sh`), written to stderr.
 ///
 /// It belongs on stderr because that is where the shell puts it, and the shell puts it there because a run is
 /// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:412` does exactly that. Moving a line between
@@ -80,16 +80,16 @@ fn announce_upstream(repo: &Repo) -> Result<(), String> {
 }
 
 /// The fixture the selftest screens, relative to the repository root. Same path the shell hard-codes
-/// (`check-citations-sam.sh:114`), because the two must agree on what is being tested.
+/// (`check-citations-sam.sh`), because the two must agree on what is being tested.
 const SELFTEST_FIXTURE: &str = "scripts/quote-selftest-sam.md";
 
-/// The success line, copied from `check-citations-sam.sh:146`. It is the whole of the selftest's stdout, and
+/// The success line, copied from `check-citations-sam.sh`. It is the whole of the selftest's stdout, and
 /// `run-gates-sam.sh:379` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
 const SELFTEST_OK: &str = "selftest: ok, QUOTE_MISMATCH reports fabrications (bare and inside expressions), \
                            tolerates correct, nearby, and real macros";
 
 /// Counters the fixture must produce: six quote spans, of which exactly three mismatch. Derived from the fixture's
-/// text before running it, and recorded at `check-citations-sam.sh:117-124`.
+/// text before running it, and recorded at `check-citations-sam.sh`.
 const EXPECT_SPANS: usize = 6;
 const EXPECT_MISMATCH: usize = 3;
 
@@ -111,11 +111,11 @@ fn selftest_fail(why: &str, summary: &str, verdicts: &[String]) -> ExitCode {
 ///
 /// Asserted over the rendered `--full` verdict stream rather than the counters alone, because four of the six
 /// checks are about *which* symbols were reported. A screen that mismatched three unrelated identifiers on other
-/// lines would hit the same counts, which is exactly the case the shell's comment at `:125-126` calls out.
+/// lines would hit the same counts, which is exactly the case the retired shell's own comment calls out.
 fn selftest(repo: &Repo) -> ExitCode {
     let fixture = repo.root().join(SELFTEST_FIXTURE);
     if !fixture.is_file() {
-        // The shell exits 2 for this (`check-citations-sam.sh:115`): a missing fixture means the stage did not
+        // The shell exits 2 for this (`check-citations-sam.sh`): a missing fixture means the stage did not
         // run, which is a skip, not a pass.
         eprintln!("selftest: missing fixture {}", fixture.display());
         return ExitCode::from(2);

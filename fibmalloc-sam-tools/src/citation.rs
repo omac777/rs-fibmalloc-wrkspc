@@ -903,7 +903,7 @@ fn build_name_index(root: &Path, max: u32) -> NameEntries {
     map
 }
 
-/// Where the upstream tree lives, mirroring `check-citations-sam.sh:101` exactly.
+/// Where the upstream tree lives, mirroring `check-citations-sam.sh` exactly.
 ///
 /// An explicit `UPSTREAM` wins and is honoured even when it names a directory that does not exist: the caller set
 /// it deliberately, so falling back to a discovered tree would screen a different source of truth than the one
