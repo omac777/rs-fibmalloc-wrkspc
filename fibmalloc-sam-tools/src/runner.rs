@@ -322,14 +322,36 @@ pub struct Verdicts {
     pub coordination_ran: i32,
     pub collisions: usize,
     pub stale_lanes: usize,
+    /// The tooling crate's own gate suites, which no earlier stage ran: `test --workspace` resolves the library
+    /// workspace at `$PROJECT_DIR`, and `fibmalloc-sam-tools` is its sibling rather than a member of it.
+    pub gate_tests: i32,
+    /// Whether the suites actually executed. Absent tooling is the normal shape of a library-only worktree, so
+    /// this separates "ran and passed" from "nothing was available to run".
+    pub gate_tests_ran: i32,
+    /// Tests passed, so a stage that silently matched no suite cannot read as a clean run.
+    pub gate_tests_passed: usize,
+    /// Cold clippy on the tooling crate. The library `clippy_cold` stage resolves the workspace at
+    /// `$PROJECT_DIR`, which contains only `fibmalloc-core`, so the crate that holds every gate suite was
+    /// never linted. Fatal, because a lint finding in the checker code is a defect in the checker.
+    pub gate_clippy: i32,
+    /// Whether the lint actually ran, mirroring `gate_tests_ran`. A warm cache can return rc=0 having checked
+    /// nothing, which is why the stage uses a throwaway target dir and reports the unit count.
+    pub gate_clippy_ran: i32,
+    /// rustfmt drift on the tooling crate. Reported and not fatal, matching `fmt`: a reformat belongs in its
+    /// own deliberate commit. Kept separate from `fmt` so that field keeps naming only the core crate.
+    pub gate_fmt: i32,
 }
 
 impl Verdicts {
     /// The stage statuses that gate the result, in the order the retired loop tested them.
     ///
-    /// `fmt` is absent on purpose: a reformat is meant to be its own deliberate commit, so drift is reported and not
-    /// fatal. Leaving it out is what keeps that decision visible instead of buried in a loop.
-    pub fn fatal(&self) -> [i32; 15] {
+    /// `fmt` and `gate_fmt` are absent on purpose: a reformat is meant to be its own deliberate commit, so drift
+    /// is reported and not fatal. Leaving them out is what keeps that decision visible instead of buried in a
+    /// loop. The gate-suite stages join last; see the comment in the body for why they are not interleaved.
+    pub fn fatal(&self) -> [i32; 17] {
+        // `gate_tests` and `gate_clippy` are last because that is where the runner's loop tests them: the stages
+        // were appended after the coordination block rather than interleaved, so every field a downstream parser
+        // reads positionally keeps its offset.
         [
             self.test,
             self.clippy,
@@ -346,12 +368,20 @@ impl Verdicts {
             self.orphan,
             self.pins,
             self.coordination,
+            self.gate_tests,
+            self.gate_clippy,
         ]
     }
 
-    /// True when the run passes: no fatal status, and the coordination board actually produced a measurement.
+    /// True when the run passes: no fatal status, and the stages that report a separate "did it measure anything"?
+    /// flag have each produced one. A board that errored yields `coordination=0`, and a tooling crate that was
+    /// never found yields `gate_tests=0` and `gate_clippy=0`, so neither field alone distinguishes a clean sweep
+    /// from no sweep at all.
     pub fn all_passed(&self) -> bool {
-        self.fatal().iter().all(|rc| *rc == 0) && self.coordination_ran == 1
+        self.fatal().iter().all(|rc| *rc == 0)
+            && self.coordination_ran == 1
+            && self.gate_tests_ran == 1
+            && self.gate_clippy_ran == 1
     }
 
     /// The fields both summary lines carry, from the clippy-cold field onward, spelled with `cold_key`.
@@ -366,7 +396,8 @@ impl Verdicts {
         format!(
             "{cold_key}={} doc={} features={} fmt={} footprint={} banner={} citations={} citations_checked={} \
              cite_selftest={} cite_selftest_ran={} bare_citations={} bare_checked={} bare_files={} orphan={} \
-             pins={} coordination={} coordination_ran={} collisions={} stale_lanes={}",
+             pins={} coordination={} coordination_ran={} collisions={} stale_lanes={} gate_tests={} \
+             gate_tests_ran={} gate_tests_passed={} gate_clippy={} gate_clippy_ran={} gate_fmt={}",
             self.clippy_cold,
             self.doc,
             self.features,
@@ -386,6 +417,12 @@ impl Verdicts {
             self.coordination_ran,
             self.collisions,
             self.stale_lanes,
+            self.gate_tests,
+            self.gate_tests_ran,
+            self.gate_tests_passed,
+            self.gate_clippy,
+            self.gate_clippy_ran,
+            self.gate_fmt,
         )
     }
 

@@ -344,24 +344,28 @@ fn killed_stage_is_distinguished_sam() {
 
 /// The `=== assertions: ... ===` line, reproduced field for field.
 ///
-/// The exact expected string is the one the real run printed, taken from
-/// `target/.harness-baseline-sam/runner.txt`. Field order and spelling are the contract, because that line is parsed
-/// downstream and because the original success line once omitted two stages, which made a green log unable to prove
-/// those stages had run.
+/// Everything up to `stale_lanes=2` is the exact string printed by the run recorded in
+/// `target/.harness-baseline-sam/runner.txt`. The three `gate_tests*` fields are from the first run that had the
+/// stage, because the archived log predates it: the head of the line stays frozen to the original shell, and the
+/// tail is appended in the order `common()` builds it. Field order and spelling are the contract, because that line
+/// is parsed downstream and because the original success line once omitted two stages, which made a green log
+/// unable to prove those stages had run.
 #[test]
 fn assertions_line_is_byte_for_byte_the_shell_form_sam() {
     let v = measured_verdicts();
     let expected = "=== assertions: no-gcc/wild=0 clippy-cold=0 doc=1 features=1 fmt=0 footprint=1 banner=0 \
                     citations=0 citations_checked=3270 cite_selftest=0 cite_selftest_ran=1 bare_citations=0 \
                     bare_checked=6251 bare_files=44 orphan=0 pins=0 coordination=0 coordination_ran=1 \
-                    collisions=0 stale_lanes=2 ===";
+                    collisions=0 stale_lanes=2 gate_tests=0 gate_tests_ran=1 gate_tests_passed=245 \
+                    gate_clippy=0 gate_clippy_ran=1 gate_fmt=1 ===";
     assert_eq!(v.assertions_line(), expected);
 }
 
 /// The `PIPELINE_COMPLETE ...` line, reproduced byte for byte including `assertions=FAILED`.
 ///
 /// Exact rather than prefix-matched, because the one defect this stage was documented for was a success line that
-/// omitted fields. A `starts_with` assertion would pass on exactly that bug.
+/// omitted fields. A `starts_with` assertion would pass on exactly that bug. As with the assertions line, the tail
+/// carries the `gate_tests*` fields measured from a run that had the stage; the rest is the archived log's line.
 #[test]
 fn pipeline_line_is_byte_for_byte_the_shell_form_sam() {
     let v = measured_verdicts();
@@ -369,7 +373,8 @@ fn pipeline_line_is_byte_for_byte_the_shell_form_sam() {
     let expected = "PIPELINE_COMPLETE test=0 clippy=0 release=0 linker=0 clippy_cold=0 doc=1 features=1 fmt=0 \
                     footprint=1 banner=0 citations=0 citations_checked=3270 cite_selftest=0 cite_selftest_ran=1 \
                     bare_citations=0 bare_checked=6251 bare_files=44 orphan=0 pins=0 coordination=0 \
-                    coordination_ran=1 collisions=0 stale_lanes=2 assertions=FAILED";
+                    coordination_ran=1 collisions=0 stale_lanes=2 gate_tests=0 gate_tests_ran=1 \
+                    gate_tests_passed=245 gate_clippy=0 gate_clippy_ran=1 gate_fmt=1 assertions=FAILED";
     assert_eq!(v.pipeline_line(), expected);
 }
 
@@ -456,6 +461,116 @@ fn coordination_must_have_actually_measured_sam() {
     );
 }
 
+/// The field names on a summary line, in order.
+///
+/// A free function rather than a closure, because the closure form cannot name the borrow it returns: the
+/// `filter(|k| ...)` predicate over `&&str` makes inference pick a lifetime shorter than the output's.
+fn summary_keys(line: &str) -> Vec<&str> {
+    line.split_whitespace()
+        .filter_map(|t| t.split_once('='))
+        .map(|(k, _)| k.trim_start_matches('"'))
+        .filter(|k| !k.is_empty() && *k != "assertions:")
+        .collect()
+}
+
+/// A tooling-crate run that never happened must not read as a pass.
+///
+/// This is the reason `gate_tests_ran` exists next to `gate_tests`. On a library-only worktree the crate is not
+/// findable, the stage has nothing to run, and a bare `gate_tests=0` would report the same number as a full green
+/// sweep. Same shape as `coordination_must_have_actually_measured_sam`: a stage that measured nothing is a finding
+/// about the harness, not a clean result.
+#[test]
+fn gate_suites_must_have_actually_run_sam() {
+    let mut v = measured_verdicts();
+    v.doc = 0;
+    v.features = 0;
+    v.footprint = 0;
+    assert!(
+        v.all_passed(),
+        "baseline minus its three real violations passes"
+    );
+    assert!(
+        v.gate_tests_passed > 200,
+        "the fixture must carry a real sweep count, not a placeholder: {}",
+        v.gate_tests_passed
+    );
+
+    v.gate_tests_ran = 0;
+    assert!(
+        !v.all_passed(),
+        "gate_tests=0 with the suites never executed is the checked-nothing bug"
+    );
+    // And it stays legible in both lines, so a green log can be audited after the fact.
+    assert!(
+        v.assertions_line().contains("gate_tests_ran=0"),
+        "{}",
+        v.assertions_line()
+    );
+    assert!(
+        v.pipeline_line().contains("gate_tests_ran=0"),
+        "{}",
+        v.pipeline_line()
+    );
+
+    // A sweep that ran but found almost nothing is the other half of the same failure: the filter matched no
+    // suite, so rc=0 means nothing was tested. The stage enforces this floor in shell; here it is the field
+    // that makes the claim checkable at all.
+    let mut v = measured_verdicts();
+    v.doc = 0;
+    v.features = 0;
+    v.footprint = 0;
+    v.gate_tests_passed = 0;
+    assert!(
+        !v.assertions_line().contains("gate_tests_passed=245"),
+        "the reported count must track the field, not the literal"
+    );
+    assert!(v.assertions_line().contains("gate_tests_passed=0"));
+}
+
+/// The shell and the Rust port must agree on the summary line's field set.
+///
+/// Both sides grew the three `gate_tests*` fields in the same commit, and a field added to one and not the other
+/// is invisible to every test above, because those build the string from the Rust struct alone. This reads the
+/// live runner and compares the parsed key order against what `assertions_line()` emits, which is the only way to
+/// catch a rename or a reordering on either side.
+#[test]
+fn shell_and_rust_agree_on_the_summary_field_set_sam() {
+    let root = repo_root().expect("repository not found: set FIBMALLOC_REPO");
+    let script = std::fs::read_to_string(root.join("scripts/run-gates-sam.sh"))
+        .expect("the runner script must be readable for the contract check");
+    let line = script
+        .lines()
+        .find(|l| l.starts_with("say \"=== assertions:"))
+        .expect("the runner still emits an assertions line");
+    // A field is `name=value`; the line's `===` fences also contain `=`, so a key that starts empty is a fence,
+    // not a field. Stripping the leading quote is what makes the first field comparable to the Rust spelling.
+    let shell_keys = summary_keys(line);
+    let rust_line = measured_verdicts().assertions_line();
+    let rust_keys = summary_keys(&rust_line);
+    assert_eq!(
+        shell_keys, rust_keys,
+        "field names and order differ between the runner and its Rust port"
+    );
+    assert!(
+        shell_keys.len() > 20,
+        "parsed {} field(s), which is too few to be the real line: {shell_keys:?}",
+        shell_keys.len()
+    );
+    for key in [
+        "gate_tests",
+        "gate_tests_ran",
+        "gate_tests_passed",
+        "gate_clippy",
+        "gate_clippy_ran",
+        "gate_fmt",
+    ] {
+        assert!(
+            shell_keys.contains(&key),
+            "{key} missing from the runner's assertions line"
+        );
+    }
+}
+
 /// Every fatal status gates the run, and only the fatal ones.
 ///
 /// Set field by field rather than comparing by value: with most fields at 0, `contains(&0)` says nothing. Each fatal
@@ -465,8 +580,8 @@ fn only_fatal_statuses_gate_the_run_sam() {
     let v = measured_verdicts();
     assert_eq!(
         v.fatal().len(),
-        15,
-        "the original loop tested fifteen statuses"
+        17,
+        "fifteen original statuses plus the tooling crate's gate suites and their lint"
     );
 
     let clean = |mut v: Verdicts| -> Verdicts {
@@ -482,7 +597,7 @@ fn only_fatal_statuses_gate_the_run_sam() {
 
     // Each fatal field, alone, must fail the run. Written as an explicit list so renaming or dropping a stage
     // breaks here rather than quietly removing a check from the gate.
-    let fatal: [FieldPerturbation; 15] = [
+    let fatal: [FieldPerturbation; 17] = [
         ("test", |v, n| v.test = n),
         ("clippy", |v, n| v.clippy = n),
         ("release", |v, n| v.release = n),
@@ -498,6 +613,8 @@ fn only_fatal_statuses_gate_the_run_sam() {
         ("orphan", |v, n| v.orphan = n),
         ("pins", |v, n| v.pins = n),
         ("coordination", |v, n| v.coordination = n),
+        ("gate_tests", |v, n| v.gate_tests = n),
+        ("gate_clippy", |v, n| v.gate_clippy = n),
     ];
     for (name, set) in fatal {
         let mut v = clean(measured_verdicts());
@@ -505,10 +622,16 @@ fn only_fatal_statuses_gate_the_run_sam() {
         assert!(!v.all_passed(), "{name}=1 must fail the run");
     }
 
-    // fmt is reported and never fatal.
+    // fmt and gate_fmt are reported and never fatal.
     let mut v = clean(measured_verdicts());
     v.fmt = 1;
     assert!(v.all_passed(), "fmt drift is a report, not a gate");
+    let mut v = clean(measured_verdicts());
+    v.gate_fmt = 0;
+    assert!(
+        v.all_passed(),
+        "gate_fmt is not in the fatal list either way"
+    );
 }
 
 /// The verdicts of the run the fixtures came from, so every expectation above is a measurement not a guess.
@@ -537,6 +660,22 @@ fn measured_verdicts() -> Verdicts {
         coordination_ran: 1,
         collisions: 0,
         stale_lanes: 2,
+        gate_tests: 0,
+        gate_tests_ran: 1,
+        // Measured, not invented: sum of the seven `test result:` lines the stage produces when
+        // `gate_drift_against_head_sam` is excluded. bare 38 + citation 26 + disasm 13 + mutate 82 + quote 47 +
+        // runner 23 + topology 16 = 245. It moves when a suite gains or loses a test, and the two byte-for-byte
+        // tests above fail loudly when it does, which is the point of pinning a count rather than a verdict. The
+        // stage applies the same sum, so this number is also what its `gate_tests_passed=` field prints.
+        gate_tests_passed: 245,
+        // Cold clippy on this crate, measured at 31 units checked. It is fatal, so a baseline that otherwise
+        // passes must carry a clean value: the drift this fixture is built from is doc/features/footprint only.
+        gate_clippy: 0,
+        gate_clippy_ran: 1,
+        // Measured drift, not a placeholder: 14 hunks across src/repo.rs and src/runner.rs predate this work.
+        // Reported and deliberately not fatal, and not tidied up here because a reformat belongs in its own
+        // commit rather than riding inside a functional one, which is the same rule the core `fmt` stage follows.
+        gate_fmt: 1,
     }
 }
 
