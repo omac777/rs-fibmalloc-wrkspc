@@ -219,11 +219,20 @@ are therefore finished:
 4. ~~Split the rc 2 branch by message.~~ Done via `cite_skip_reason` (`:348`): `upstream tree not found` clears to
    a skip, anything else is reported as `citations -> VACUOUS` and keeps failing.
 
-What is *not* done is deleting the script, and the reason is a coupling found while doing step 3:
-`check-bare-citations-sam.sh:69` reads `cite_re` out of `check-citations-sam.sh` with `sed`, deliberately, so the
-qualified and bare screeners cannot disagree about what a citation is. Removing the file makes the live bare stage
-exit 2, turning a gate into a skip. The bare port (`fibmalloc-sam-tools/src/bare.rs`) already carries its own
-equivalent pattern, so the resolution is to retire the shell bare stage too, not to preserve the extraction.
+What is *not* done is deleting the script. The reason recorded here previously, that
+`check-bare-citations-sam.sh:69` extracted `cite_re` from the citation script so the two screeners could not
+disagree, was only half right and is now fixed. The extraction existed and did gate the bare stage's exit status,
+but nothing ever expanded `CITE_RE` after the guard, so it asserted the other file's existence rather than sharing
+a grammar with it. A/B on the live corpus: corrupting `cite_re` left the bare run byte-identical at 45 files and
+6279 citations, and the same test on the unused `tok_re` variable was also inert. Both are gone; the bare stage
+keeps its own awk patterns at `:176`/`:201` and no longer skips when the citation script is absent.
+
+Three things still block deleting `check-citations-sam.sh`, and the first is the one to respect:
+`live_shell_subset_parity_sam` (`quote_gate_sam.rs:1382`) asserts the script exists and is *not* ignored, so it
+runs in the default `cargo test`; it retires in the same commit as the script and its assert must not become a
+skip. `mutate-head-sam` and `mutate-verify-sam` each still exec the shell checker from their own unwired runner
+revisions. And the bare sweep scans `scripts`, so deleting the file legitimately drops 7 citations and one file
+from its own reported total.
 
 5. Prove the wired runner's log against the current shell's. Done for the stage region: extracted from the
    committed file by line range and run across six tree shapes (green, explicit bad `UPSTREAM`, lane worktree
@@ -286,6 +295,15 @@ diffs for the wrong reason. The workspace pins edition 2024 (`Cargo.toml:20`).
   (`sed -n 'Np'` against what the citing sentence claims) rather than by re-running the gate. This is why
   `locks-sam.sh:400`'s `run-gates-sam.sh:421` was still false at `c289df5` and only found by grepping the tree for
   every `run-gates-sam.sh:N` claim: it pointed at `fi` in that commit too.
+- `run-gates-sam.sh --stage citation` reports `GATES: FAILED` at `0fa47c9` with `doc=1 footprint=1`, and both are
+  pre-existing, not caused by any prose edit. Verified against a clean tree. `doc=1` is nine intra-doc warnings,
+  all in `fibmalloc-core/src/arena.rs` (private-link warnings, lines span 442 to 5116); `cargo doc` reads only
+  `.rs` and manifest sources, so a `.md`/`.sh` change cannot move it. `footprint=1` is the gate reading only the
+  `cgu.0` codegen object while the four topology tables (`TOPOLOGY`, `LAYOUTS`, `RANKS`, `YIELDS`) now emit into
+  `cgu.1` (checked `scripts/check-topology-footprint-sam.sh`); across all CGU objects each table is present exactly
+  once at its expected byte size, so the single-copy invariant holds and only the gate's object selection is
+  stale. Neither is in the citation port's scope; both are logged here so the next session does not re-derive them
+  or attribute them to the script it is about to delete.
 
 ## Environment: the ramdisk is not what made this fast
 

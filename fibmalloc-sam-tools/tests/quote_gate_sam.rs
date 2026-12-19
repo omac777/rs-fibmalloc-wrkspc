@@ -33,7 +33,7 @@ const FIXTURE_MISMATCHES: usize = 3;
 const FIXTURE_CITATIONS: usize = 8;
 
 /// The shell's measured verdict over the whole tree, as of the capture in
-/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=446 quote_mismatch=104`.
+/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=445 quote_mismatch=104`.
 ///
 /// Only `quote_mismatch` is kept as an absolute. It counts the screen's verdicts, which are a property of the
 /// code being quoted, so it is the number that would move if the screen's reach or accuracy changed. The earlier
