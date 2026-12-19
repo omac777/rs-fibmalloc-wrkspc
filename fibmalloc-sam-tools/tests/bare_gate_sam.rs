@@ -1559,3 +1559,395 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
         swept2.len()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Process level: what `run-gates-sam.sh` actually consumes from `fib-bare-sam`.
+//
+// Everything above drives the library. That is not the interface the runner uses: it execs the program, merges
+// the two streams into a log (`run-gates-sam.sh:495`), reads `tail -1` for `N citation(s)` and
+// `N file(s) scanned` by exact pattern, greps for a line beginning `RANGE_FAIL`, and branches on the exit code
+// (0 ok, 2 loud skip, otherwise violation). A library test cannot observe an exit code, a stream assignment, or
+// the summary's *wording*, all of which are the contract. So those are asserted here by spawning the binary.
+//
+// # Why the oracle is a checked-in shell log, not a live shell run
+//
+// `tests/data/bare-shell-sam.log` is the verbatim output of `scripts/check-bare-citations-sam.sh` captured at the
+// clean submodule commit, on the same tree this gate sweeps. It is the shell's recorded answer, pinned as text,
+// exactly as `tests/data/doc-warnings-sam.log` pins the doc stage for `runner_gate_sam.rs`. The gates below check
+// the binary against that oracle and against the *runner's own extraction regexes*, so they keep passing after
+// the script is deleted: a fixture written by hand would only prove the Rust agrees with itself, whereas this
+// proves it agrees with what the shell recorded, which is what had to be true before deletion.
+//
+// The counts are floors, not equalities, because the engine is deliberately a superset: it finds every cluster
+// on a line and every coordinate in a dash span, where the shell's tokenizer held at most one coordinate per
+// token and examined only the first cluster. On the captured tree that is 6270 citations against the shell's
+// 6257. `range_fail` is asserted equal (both zero here) because that is the fatal field the runner branches on;
+// growth in the non-fatal citation count is allowed, a fall in the checked population is not.
+
+use std::fs;
+use std::path::Path;
+
+/// The built `fib-bare-sam`, so a gate asserts about the process and not only the library. Cargo sets this for
+/// integration tests of the same package; it is the only supported way to reach the binary under test.
+fn bare_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_fib-bare-sam"))
+}
+
+/// A checked-in fixture path under `tests/data`.
+fn data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join(name)
+}
+
+struct ProcRun {
+    stdout: String,
+    stderr: String,
+    status: i32,
+}
+
+/// Run `args` through the binary from the repository root, capturing the two streams separately with a budget,
+/// so a hang is distinguishable from normal work. The merged log the runner greps is `stdout + stderr`; keeping
+/// them apart here lets a gate assert which stream a line belongs on.
+fn run_bare(r: &Repo, args: &[&str], budget: u64) -> ProcRun {
+    let mut cmd = std::process::Command::new(bare_bin());
+    // FIBMALLOC_REPO must be explicit: cargo hands every spawned test a CARGO_MANIFEST_DIR, and the binary's
+    // discovery prefers the sibling checkout that implies over the cwd. Pinning it keeps a scratch-cwd run
+    // pointing at the real tree, which is what the citation floors were measured against.
+    cmd.current_dir(r.root())
+        .env("FIBMALLOC_REPO", r.root())
+        .args(args);
+    // A per-invocation suffix, because these tests run on threads that share one process id: the pid alone would
+    // make two runs collide on the same capture directory and one would delete the other's output mid-read.
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fib-baresam-cap-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("capture scratch");
+    let outp = dir.join("stdout");
+    let errp = dir.join("stderr");
+    cmd.stdout(std::process::Stdio::from(
+        fs::File::create(&outp).expect("stdout file"),
+    ))
+    .stderr(std::process::Stdio::from(
+        fs::File::create(&errp).expect("stderr file"),
+    ));
+    let mut child = cmd.spawn().expect("spawn fib-bare-sam");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(budget);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(&dir);
+                panic!("fib-bare-sam exceeded its {budget} s budget");
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir);
+                panic!("wait on fib-bare-sam: {e}");
+            }
+        }
+    };
+    let stdout = fs::read_to_string(&outp).expect("captured stdout");
+    let stderr = fs::read_to_string(&errp).expect("captured stderr");
+    let _ = fs::remove_dir_all(&dir);
+    ProcRun {
+        stdout,
+        stderr,
+        status: status.code().unwrap_or(-1),
+    }
+}
+
+/// Reproduce the runner's two extractions verbatim: `[0-9]+ citation(s)` and `[0-9]+ file(s) scanned` off the
+/// last line of the merged log. Returns (files, citations) or None if either pattern fails, which is itself the
+/// gate: a reworded summary that the shell matched but the port does not would read to the runner as `0`.
+fn runner_extracts(merged_tail: &str) -> Option<(usize, usize)> {
+    let num = |pat: &str| -> Option<usize> {
+        let re = regex::Regex::new(pat).expect("valid regex");
+        re.find(merged_tail)
+            .and_then(|m| regex::Regex::new("[0-9]+").unwrap().find(m.as_str()))
+            .and_then(|m| m.as_str().parse().ok())
+    };
+    let cites = num(r"[0-9]+ citation\(s\)");
+    let files = num(r"[0-9]+ file\(s\) scanned");
+    Some((files?, cites?))
+}
+
+/// The shell oracle, parsed once: per-file (name, citations, range_fail) and the aggregate (files, citations,
+/// range_failures). The oracle is text the shell produced; the gate compares the binary to it.
+struct Oracle {
+    files: Vec<(String, usize, usize)>,
+    agg: (usize, usize, usize),
+    range_fail_rows: usize,
+}
+
+fn parse_log(text: &str) -> Oracle {
+    let re_file = regex::Regex::new(r"check-bare-citations: (\d+) in (\S+); range_fail=(\d+)")
+        .expect("valid");
+    let re_agg = regex::Regex::new(
+        r"check-bare-citations: (\d+) file\(s\) scanned, (\d+) citation\(s\), (\d+) range failure\(s\)",
+    )
+    .expect("valid");
+    let mut files = Vec::new();
+    let mut agg = (0, 0, 0);
+    for line in text.lines() {
+        if let Some(caps) = re_file.captures(line) {
+            files.push((
+                caps[2].to_string(),
+                caps[1].parse().unwrap(),
+                caps[3].parse().unwrap(),
+            ));
+        } else if let Some(caps) = re_agg.captures(line) {
+            agg = (
+                caps[1].parse().unwrap(),
+                caps[2].parse().unwrap(),
+                caps[3].parse().unwrap(),
+            );
+        }
+    }
+    let rows = text.lines().filter(|l| l.starts_with("RANGE_FAIL")).count();
+    Oracle {
+        files,
+        agg,
+        range_fail_rows: rows,
+    }
+}
+
+/// The retired checker's own path inside the swept tree. The shell logged it as one of the 44 files it scanned
+/// (`scripts/check-bare-citations-sam.sh`, 10 citations, range_fail 0), so deleting it drops the port's sweep to
+/// 43 files and removes those 10 from any citation total. The oracle itself stays frozen: it is the shell's
+/// recorded answer, the whole point of the durable proof. The assertions below therefore subtract the file's
+/// contribution *only once it is absent*, so one helper is exact against the live shell during the parity window
+/// and still true after `git rm`, rather than encoding 44 and 6257 as if the tree were immutable.
+const RETIRED_SCRIPT: &str = "scripts/check-bare-citations-sam.sh";
+
+/// Presence-aware parity expectation derived from the frozen oracle:
+/// `(files_to_expect, citation_floor, oracle rows the port must still match)`. When the script is present nothing
+/// is dropped, so this asserts byte-for-byte the shell's own sweep; when it is gone its one file and its own 10
+/// citations are removed from the comparison, and every other file is still checked against the shell's number.
+fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, usize, usize)>) {
+    if r.root().join(RETIRED_SCRIPT).exists() {
+        return (oracle.agg.0, oracle.agg.1, oracle.files.clone());
+    }
+    let mut rows = Vec::with_capacity(oracle.files.len());
+    let mut dropped_cites = 0usize;
+    let mut dropped = false;
+    for (name, c, f) in &oracle.files {
+        if name == RETIRED_SCRIPT {
+            dropped_cites += c;
+            dropped = true;
+            continue;
+        }
+        rows.push((name.clone(), *c, *f));
+    }
+    assert!(
+        dropped,
+        "the oracle must still name the retired script it swept; a capture that never had it proves nothing"
+    );
+    (oracle.agg.0 - 1, oracle.agg.1 - dropped_cites, rows)
+}
+
+/// The decisive parity gate: the binary's default sweep satisfies the runner contract and matches the shell
+/// oracle on every field the runner actually branches or prints on.
+#[test]
+fn cli_default_sweep_satisfies_the_runner_contract_sam() {
+    let r = repo();
+    let oracle = parse_log(&fs::read_to_string(data("bare-shell-sam.log")).expect("shell oracle"));
+    // The oracle must itself be a complete run; a truncated capture would make every comparison below vacuous.
+    assert_eq!(oracle.agg.0, oracle.files.len(), "oracle is a whole sweep");
+    assert!(oracle.agg.1 > 0, "oracle checked citations");
+
+    let out = run_bare(&r, &[], 120);
+    assert_eq!(
+        out.status, 0,
+        "a clean tree exits 0 for the port as it did for the shell; stderr:\n{}",
+        out.stderr
+    );
+    // The merged log's tail is what `tail -1` sees; findings and summaries both go to stdout, so tail of stdout
+    // is the summary. Assert that, then run the runner's own extractions on it.
+    let tail = out
+        .stdout
+        .lines()
+        .last()
+        .expect("a summary line is printed");
+    let (cli_files, cli_cites) = runner_extracts(tail)
+        .expect("the summary line must parse by the runner's exact citation(s) and file(s) scanned patterns");
+    let (exp_files, exp_floor, _) = oracle_expectation(&oracle, &r);
+    assert_eq!(
+        cli_files, exp_files,
+        "the file count is the sweep's reach; the port scans the same set the shell did, less the retired checker itself once it is deleted"
+    );
+    assert!(
+        cli_cites >= exp_floor,
+        "the port is a superset scanner; it may find more clusters and span coordinates than the shell, never fewer: port {cli_cites} vs shell floor {exp_floor}"
+    );
+
+    // RANGE_FAIL is what the runner greps and branches on. The number of column-zero rows must equal the
+    // aggregate's `range failure(s)`, and both must be zero on this clean tree. This self-consistency is the
+    // defect the shell's separate counter could not guarantee; the port derives one from the other.
+    let cli_rows = out
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("RANGE_FAIL"))
+        .count();
+    let (_, _, cli_bad) = {
+        let o = parse_log(&out.stdout);
+        o.agg
+    };
+    assert_eq!(
+        cli_rows, cli_bad,
+        "printed RANGE_FAIL rows must equal the summary's range failure(s); a mismatch means a counter drifts \
+         from the rows"
+    );
+    assert_eq!(
+        cli_bad, 0,
+        "this tree is clean; a stale coordinate now exists"
+    );
+    assert_eq!(cli_bad, oracle.agg.2, "matches the shell's fatal count");
+    assert_eq!(
+        oracle.range_fail_rows, cli_rows,
+        "the shell printed no RANGE_FAIL rows and neither may the port"
+    );
+}
+
+/// Every file the shell swept, the port sweeps too, with the same fatal count and at least one citation where the
+/// shell found any. This pins the *per-file* agreement the aggregate could hide: a port that scanned one file
+/// deeply and skipped the rest would still print a plausible total.
+///
+/// It deliberately does NOT assert a per-file citation-count floor against the shell. The oracle is a frozen
+/// snapshot of files as they stood when it was captured; the corpus is alive. Removing a dead coordinate from a
+/// file (which the in-range gate requires, e.g. dropping a line-number reference to the bare script once that
+/// file is deleted) lowers that file's live count below its frozen number for reasons that are the opposite of a scanner
+/// regression. On frozen content the port is a strict superset - it saw 22 in this file where the shell recorded
+/// 21 - and that superset is asserted where it is safe to assert it: at the aggregate level in
+/// `cli_default_sweep_satisfies_the_runner_contract_sam`, whose floor is derived from the same oracle. What is
+/// durable per file, and survives any edit, is the fatal verdict and non-blindspot presence; those are checked here.
+#[test]
+fn cli_per_file_matches_the_shell_oracle_sam() {
+    let r = repo();
+    let oracle = parse_log(&fs::read_to_string(data("bare-shell-sam.log")).expect("shell oracle"));
+    let out = run_bare(&r, &[], 120);
+    let cli = parse_log(&out.stdout);
+    let by_name: std::collections::BTreeMap<&str, (usize, usize)> = cli
+        .files
+        .iter()
+        .map(|(n, c, r)| (n.as_str(), (*c, *r)))
+        .collect();
+    let (exp_files, _, exp_rows) = oracle_expectation(&oracle, &r);
+    assert_eq!(
+        cli.files.len(),
+        exp_files,
+        "the port scanned a different number of files than the shell recorded (less the retired checker once it is deleted)"
+    );
+    for (name, o_cites, o_fail) in &exp_rows {
+        let (c_cites, c_fail) = by_name
+            .get(name.as_str())
+            .unwrap_or_else(|| panic!("the port skipped a file the shell swept: {name}"));
+        // A file the shell found citations in must not be blind to the port: presence, not a frozen count.
+        if *o_cites > 0 {
+            assert!(
+                *c_cites > 0,
+                "the port found no citations in {name} where the shell found {o_cites}; a per-file blind spot \
+                 hidden by a plausible aggregate"
+            );
+        }
+        assert_eq!(
+            c_fail, o_fail,
+            "fatal range_fail count diverged from the shell for {name}: port {c_fail} shell {o_fail}"
+        );
+    }
+}
+
+/// The exit-1 / RANGE_FAIL path, proved deterministically on a synthetic out-of-range citation. A clean whole-tree
+/// sweep never exercises it, so without this the fatal behaviour of the gate is untested at process level.
+#[test]
+fn cli_out_of_range_is_fatal_and_self_consistent_sam() {
+    let r = repo();
+    // `arena.rs` is a real file in the sweep set; a coordinate far past its end is out of range by construction.
+    // The prose file lives outside the repository so it cannot perturb any concurrent whole-tree sweep, and the
+    // citation still resolves because candidate resolution walks the repo, not the prose file's directory.
+    let dir = std::env::temp_dir().join(format!("fib-baresam-oor-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("scratch");
+    let probe = dir.join("probe-sam.md");
+    // A qualified citation to a line no file holds: the port must print a RANGE_FAIL row and exit 1.
+    fs::write(&probe, "see `lib.rs:999999`.\n").expect("write probe");
+
+    let out = run_bare(&r, &[probe.to_str().expect("utf8")], 60);
+    assert_eq!(
+        out.status, 1,
+        "an out-of-range coordinate is a violation, exit 1; got {} stderr:{}",
+        out.status, out.stderr
+    );
+    let rows = out
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("RANGE_FAIL"))
+        .count();
+    assert!(
+        rows >= 1,
+        "the RANGE_FAIL row the runner greps must be present, on stdout"
+    );
+    let agg = parse_log(&out.stdout).agg;
+    assert_eq!(
+        agg.2, rows,
+        "the summary's range failure(s) equals the rows printed, not a separate counter"
+    );
+    assert!(agg.2 >= 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The exit-2 conditions a runner treats as a loud skip, not a pass: a named file that does not exist, and a
+/// named file that exists but holds no citation (the scanner-not-working guard). Both must be 2, not 0.
+#[test]
+fn cli_usage_errors_are_a_skip_not_a_pass_sam() {
+    let r = repo();
+    // A path that does not exist.
+    let missing = "fibmalloc-core/src/no-such-file-xyz-sam.rs";
+    let out = run_bare(&r, &[missing], 30);
+    assert_eq!(
+        out.status, 2,
+        "a named-but-missing file is a usage error the runner reports as SKIPPED; got {}",
+        out.status
+    );
+    assert!(
+        out.stderr.contains("no such file"),
+        "the skip names why: {}",
+        out.stderr
+    );
+
+    // A file that exists but has no citation-shaped text: the zero-citation guard, scoped to an explicit file.
+    let dir = std::env::temp_dir().join(format!("fib-baresam-zero-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("scratch");
+    let probe = dir.join("plain-sam.md");
+    fs::write(&probe, "just prose, no citations at all here.\n").expect("write");
+    let out = run_bare(&r, &[probe.to_str().expect("utf8")], 30);
+    assert_eq!(
+        out.status, 2,
+        "a named file with zero citations means the scanner matched nothing: exit 2, not a clean 0; got {}",
+        out.status
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `--help` exits 0 and prints usage on stdout, and an unknown option exits 2: the two argument-handling shapes
+/// a human at a terminal relies on, neither of which a library test can observe.
+#[test]
+fn cli_help_and_unknown_option_exit_codes_sam() {
+    let r = repo();
+    let help = run_bare(&r, &["--help"], 15);
+    assert_eq!(help.status, 0, "--help is not an error");
+    assert!(
+        help.stdout.contains("file(s) scanned") || help.stdout.contains("fib-bare-sam"),
+        "usage text reaches stdout: {:?}",
+        help.stdout
+    );
+    let bad = run_bare(&r, &["--not-an-option"], 15);
+    assert_eq!(bad.status, 2, "an unknown option is a usage error: exit 2");
+}

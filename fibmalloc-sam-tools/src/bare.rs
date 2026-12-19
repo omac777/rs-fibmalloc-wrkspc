@@ -657,7 +657,7 @@ pub fn count_lines(path: &Path) -> u32 {
     BufReader::new(f).lines().map_while(Result::ok).count() as u32
 }
 
-/// Where the upstream tree lives, mirroring `check-bare-citations-sam.sh:60`.
+/// Where the upstream tree lives, mirroring the retired `check-bare-citations-sam.sh`.
 ///
 /// An explicit `UPSTREAM` is honoured even when it does not exist, with no fallback to a discovered tree, so a
 /// caller who set it cannot be handed a pass computed against a different source of truth. Same convention as
@@ -1196,6 +1196,11 @@ impl<'a> Sweeper<'a> {
 
         let mut t = FileTally::default();
         let mut scans = Vec::with_capacity(lines.len());
+        // A bare coordinate inherits the most recent name at or before it, the convention this corpus uses for
+        // itself. The anchor is file-scoped, not line-scoped: the script's `ctx` survived line breaks, and a
+        // filename cited on one line legitimately anchors a bare `:NNN` on the next. Declaring it here rather than
+        // inside the loop is what keeps a bare continuation from being miscounted as unanchored.
+        let mut anchor: Option<String> = None;
 
         for (idx, line) in lines.iter().enumerate() {
             let site = Site {
@@ -1210,10 +1215,8 @@ impl<'a> Sweeper<'a> {
             let ignored = line.contains(IGNORE_MARKER);
             t.lines_ignored += usize::from(ignored);
 
-            // A bare coordinate inherits the most recent name at or before it, the convention this corpus uses for
-            // itself. The anchor resets per file, not per line, as the script's anchor survived line breaks.
-            let mut anchor: Option<String> = None;
             // The most recent anchor coordinate in this cluster, for reversing-span detection across the gap.
+            // Unlike `anchor` this is per line: a span does not straddle lines.
             let mut span_start: Option<u32> = None;
             let mut last_cluster = 0usize;
             let mut checks: Vec<Check> = Vec::new();
