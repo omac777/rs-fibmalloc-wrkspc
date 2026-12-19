@@ -1483,34 +1483,39 @@ fn live_shell_subset_parity_sam() {
 /// timeout would either make the subset gate unable to tell a hung script from a slow one, or let the survey
 /// burn twenty minutes before saying anything, so the caller states which it wants.
 fn run_shell_citation(r: &Repo, script: &Path, docs: &[&str], show: bool, budget: u64) -> ShellRun {
-    // The process id is not unique across threads, and cargo runs these tests concurrently, so the tag also
-    // carries a counter. Two tests writing the same stdout file would produce a confusing failure rather than
-    // an honest one.
-    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("fib-quotesam-oracle-{}-{n}", std::process::id()));
-    fs::create_dir_all(&dir).expect("oracle scratch");
-    let (out_path, err_path) = (dir.join("stdout"), dir.join("stderr"));
     let mut cmd = std::process::Command::new("bash");
-    cmd.arg(script)
-        .current_dir(r.root())
-        .args(docs)
-        .stdout(std::process::Stdio::from(
-            fs::File::create(&out_path).expect("stdout file"),
-        ))
-        .stderr(std::process::Stdio::from(
-            fs::File::create(&err_path).expect("stderr file"),
-        ));
+    cmd.arg(script).current_dir(r.root()).args(docs);
     if show {
         cmd.env("SHOW", "1");
     }
-    let mut child = cmd.spawn().expect("spawn the shell oracle");
+    run_capture(cmd, budget, "shell oracle")
+}
+
+/// Run an already-configured command to completion with a deadline, returning what it printed.
+///
+/// Shared by the shell oracle and the ported binary because the point of sharing is that both are measured the
+/// same way: separate stdout and stderr files rather than pipes, so a `2>&1` consumer of either is reproduced, and
+/// a bounded `try_wait` so a hang reports instead of wedging the gate. `what` names the subject in the failure
+/// text, because "shell oracle exceeded its budget" is a misleading message about a Rust binary.
+fn run_capture(mut cmd: std::process::Command, budget: u64, what: &str) -> ShellRun {
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fib-quotesam-cap-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).expect("capture scratch");
+    let (out_path, err_path) = (dir.join("stdout"), dir.join("stderr"));
+    cmd.stdout(std::process::Stdio::from(
+        fs::File::create(&out_path).expect("stdout file"),
+    ))
+    .stderr(std::process::Stdio::from(
+        fs::File::create(&err_path).expect("stderr file"),
+    ));
+    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("spawn {what}: {e}"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(budget);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = fs::read_to_string(&out_path).expect("read oracle stdout");
-                let stderr = fs::read_to_string(&err_path).expect("read oracle stderr");
+                let stdout = fs::read_to_string(&out_path).expect("read captured stdout");
+                let stderr = fs::read_to_string(&err_path).expect("read captured stderr");
                 let _ = fs::remove_dir_all(&dir);
                 return ShellRun {
                     stdout,
@@ -1525,14 +1530,33 @@ fn run_shell_citation(r: &Repo, script: &Path, docs: &[&str], show: bool, budget
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_dir_all(&dir);
-                panic!("shell oracle exceeded its {budget} s budget");
+                panic!("{what} exceeded its {budget} s budget");
             }
             Err(e) => {
                 let _ = fs::remove_dir_all(&dir);
-                panic!("wait on shell oracle: {e}");
+                panic!("wait on {what}: {e}");
             }
         }
     }
+}
+
+/// The built `fib-quote-sam` binary, so a gate can assert about the *process* and not only the library.
+///
+/// `CARGO_BIN_EXE_<name>` is set by cargo for integration tests of the same package, and it is the only
+/// supported way to reach the binary under test. A gate that drove `quote::screen_*` directly could never see an
+/// exit code, a stream assignment, or a flag that the CLI forgot to pass down, and all three are the interface
+/// `run-gates-sam.sh` actually consumes.
+fn quote_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_fib-quote-sam"))
+}
+
+/// A CLI invocation over `args`, from the repository root, with a generous-but-finite budget.
+fn run_cli(r: &Repo, args: &[&str]) -> ShellRun {
+    let mut cmd = std::process::Command::new(quote_bin());
+    cmd.current_dir(r.root()).args(args);
+    // 60 s against a default-corpus run measured at 0.57 s: enough for a cold page cache, short enough that a
+    // hang is distinguishable from normal work inside one test run.
+    run_capture(cmd, 60, "fib-quote-sam")
 }
 
 struct ShellRun {
@@ -1621,4 +1645,409 @@ fn summary_line_shape_sam() {
         rep.summary(),
         "check-citations: 0 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=0 quote_mismatch=0"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Process level: what `run-gates-sam.sh` actually consumes.
+//
+// Everything above drives the library. That is not the interface the gate runner uses: it execs a program,
+// merges its two streams into a log file, greps numbers out of the last line, and branches on the exit code
+// (`:289-323`). A library test cannot observe an exit code, which stream a line went to, or whether a flag was
+// ever handed to the screen, so those three are asserted here by spawning the binary.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
+    // The retirement-blocking assertion, at process level. Measured on this tree: the shell takes 4 m 11 s over
+    // the default corpus, so this test runs the *port* over it (0.57 s, which is the whole point of the port) and
+    // checks the pins the shell was itself measured against, rather than re-running the shell.
+    let r = Repo::discover().expect("repository not found");
+    let out = run_cli(&r, &["--full"]);
+    assert_eq!(
+        out.status, 0,
+        "exit status is the runner's verdict channel, and the shell exits 0 while out_of_range is 0. stderr:\n{}",
+        out.stderr
+    );
+    let summary = out
+        .stdout
+        .lines()
+        .last()
+        .expect("the binary prints a summary line");
+    let nums = summary_numbers(summary).expect("summary field names parse back");
+    // nums is [citations, out_of_range, unvendored, absent, quote_spans, quote_mismatch], in the shell's order.
+    assert_eq!(
+        nums[1], 0,
+        "the tree gained an out-of-range citation, so exit 0 is no longer expected: {summary}"
+    );
+    assert_eq!(nums[5], FULL_MISMATCHES, "quote_mismatch moved: {summary}");
+    assert_eq!(nums[4], FULL_SPANS, "quote_spans moved: {summary}");
+    assert!(nums[0] >= FULL_MIN_CITATIONS, "citation floor: {summary}");
+
+    // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:291-294`), because a wording
+    // change that keeps the fields but breaks the grep is exactly what a library-level test cannot see.
+    let re_cites = regex::Regex::new("[0-9]+ citations").expect("valid");
+    let re_nums = regex::Regex::new("[0-9]+").expect("valid");
+    let re_mismatch = regex::Regex::new("quote_mismatch=[0-9]+").expect("valid");
+    let cite_extract = || -> Option<usize> {
+        re_cites
+            .find(summary)
+            .and_then(|m| re_nums.find(m.as_str()))
+            .and_then(|m| m.as_str().parse().ok())
+    };
+    let mismatch_extract = || -> Option<usize> {
+        re_mismatch
+            .find(summary)
+            .and_then(|m| re_nums.find(m.as_str()))
+            .and_then(|m| m.as_str().parse().ok())
+    };
+    assert_eq!(
+        cite_extract(),
+        Some(nums[0]),
+        "`grep -oE '[0-9]+ citations'` must extract the citation count"
+    );
+    assert_eq!(
+        mismatch_extract(),
+        Some(FULL_MISMATCHES),
+        "`grep -oE 'quote_mismatch=[0-9]+'` must extract the counter the runner branches on"
+    );
+
+    // Stream assignment. The runner captures with `> log 2>&1`, so which stream a line goes to decides the merged
+    // order, and a header that moved to stdout would reorder every log while leaving counts alone.
+    for line in out.stdout.lines() {
+        assert!(
+            !line.starts_with("check-citations: upstream "),
+            "the upstream header leaked to stdout: {line}"
+        );
+    }
+    let up = fs::canonicalize(r.upstream().expect("upstream tree")).expect("canonical");
+    assert_eq!(
+        out.stderr,
+        format!("check-citations: upstream {}\n", up.display()),
+        "stderr is exactly the canonicalised header on a clean run"
+    );
+}
+
+#[test]
+fn cli_out_of_range_exits_1_with_the_shell_failure_line_sam() {
+    // The branch the live corpus never produces, and the one where getting the order wrong turns a finding into
+    // a silent pass. A document citing past the end of a real file, with no backticked span anywhere, gives
+    // `out_of_range=1` alongside `quote_spans=0`: vacuous by the screen's own rule, and a violation besides. The
+    // shell reports the violation (`check-citations-sam.sh:413-416`, then `exit $((oor > 0))`), and so must the
+    // port. Consulted first, `is_vacuous` would exit 2 here, which `run-gates-sam.sh:301` reports as "SKIPPED,
+    // NO citation was checked" and clears to success: a real defect, reported as a no-op.
+    //
+    // The fixture is the same one the shell was measured against by hand: shell rc 1, stdout two lines, stderr
+    // header plus FAILED. Pinned verbatim rather than compared live because the shell side takes minutes.
+    let dir = scratch("oor-cli");
+    write(
+        &dir.join("fibmalloc-core/src/tiny.rs"),
+        "line one\nline two\n",
+    );
+    write(
+        &dir.join("docs-sam/t.md"),
+        "see `tiny.rs:999` for the thing\n",
+    );
+    // The screen refuses to run without the upstream tree, so the scratch needs one. An empty directory is
+    // enough for this fixture: the citation resolves through the repo's own `fibmalloc-core/src`.
+    fs::create_dir_all(dir.join("upstream")).expect("upstream dir");
+    write(&dir.join("upstream/placeholder.hpp"), "nothing here\n");
+    let out = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        // FIBMALLOC_REPO must be explicit: cargo hands every spawned test CARGO_MANIFEST_DIR, and the CLI's
+        // discovery prefers the sibling checkout that implies over the cwd, which would silently screen the
+        // real tree from a scratch directory.
+        cmd.current_dir(&dir)
+            .env("FIBMALLOC_REPO", &dir)
+            .env("UPSTREAM", dir.join("upstream"))
+            .arg("--full");
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    assert_eq!(
+        out.status, 1,
+        "out-of-range is a violation, not a skip; stderr was {:?}",
+        out.stderr
+    );
+    assert_eq!(
+        out.stdout,
+        "OUT_OF_RANGE docs-sam/t.md:1 -> tiny.rs:999 (tiny.rs has 2 lines at most)\n\
+         check-citations: 1 citations; out_of_range=1 unvendored=0 absent=0 quote_spans=0 quote_mismatch=0\n",
+        "verdict and summary go to stdout, as the shell's do"
+    );
+    assert_eq!(
+        out.stderr,
+        format!(
+            "check-citations: upstream {}\n\
+             check-citations: FAILED (1 citation(s) point past the end of an existing file)\n",
+            dir.join("upstream").display()
+        ),
+        "the FAILED line is the shell's wording, on stderr, because a reader greps the merged log for it"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cli_fatal_flag_exits_1_with_the_shell_failure_line_sam() {
+    // `--fatal` is the port's spelling of `FATAL_QUOTES=1`. The fixture is a checked-in static document that
+    // always yields three mismatches, so this covers the whole opt-in failure path in one fast pair of runs.
+    // Measured against the shell by hand: `FATAL_QUOTES=1` over the fixture exits 1, plain exits 0.
+    let r = Repo::discover().expect("repository not found");
+    let plain = run_cli(&r, &["--full", "scripts/quote-selftest-sam.md"]);
+    assert_eq!(
+        plain.status, 0,
+        "without --fatal, mismatches are informational"
+    );
+    let fatal = run_cli(&r, &["--full", "--fatal", "scripts/quote-selftest-sam.md"]);
+    assert_eq!(
+        fatal.status, 1,
+        "--fatal fails on the fixture's three mismatches"
+    );
+    assert_eq!(fatal.stdout, plain.stdout, "--fatal changes no output text");
+    assert_eq!(
+        fatal.stderr,
+        format!(
+            "check-citations: upstream {}\n\
+             check-citations: FAILED ({} quote(s) not matching the cited line)\n",
+            fs::canonicalize(r.upstream().expect("upstream"))
+                .expect("canonical")
+                .display(),
+            FIXTURE_MISMATCHES
+        ),
+        "the shell's wording, so an existing log reader's grep still matches"
+    );
+    assert!(
+        !plain.stderr.contains("FAILED"),
+        "an informational run must print no failure line: {:?}",
+        plain.stderr
+    );
+}
+
+#[test]
+fn cli_show_rows_interleave_and_strip_back_to_full_sam() {
+    // Flag plumbing. `--show` has to reach the screen, not just the printer: a CLI that dropped it would still
+    // print correct verdicts and a correct summary, and every counts-only comparison would pass while the SHOW
+    // rows were silently absent. That was a real bug in this binary's first version (see the comment at the
+    // screen call in the binary).
+    let r = Repo::discover().expect("repository not found");
+    let show = run_cli(&r, &["--show", "scripts/quote-selftest-sam.md"]);
+    assert_eq!(show.status, 0);
+    let rows_check: Vec<&str> = show
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("   "))
+        .collect();
+    assert!(!rows_check.is_empty(), "--show produced no SHOW rows");
+    // Placement is checked on the process's own stdout rather than over the library's event stream, because the
+    // byte order a reader sees is what the runner's `grep -E '^QUOTE_MISMATCH'` and any human scrolling the log
+    // depend on. Note the rows are a *block* under their citation: only the first follows a QUOTE_MISMATCH, the
+    // rest follow another row. Asserting that every row sits directly after a verdict is wrong, and was the
+    // assumption that failed this gate the first time it ran.
+    let lines: Vec<&str> = show.stdout.lines().collect();
+    // A SHOW row is only ever a continuation of its own citation's block: it follows a QUOTE_MISMATCH or another
+    // row. A row that follows anything else (the summary, or nothing) means the rows were hoisted out of their
+    // groups, which is the reorder `show_placement_rule_rejects_a_reorder_and_accepts_the_shell_shape_sam`
+    // plants at library level and the same defect visible in the bytes a reader sees.
+    let mut blocks = 0usize;
+    for (i, l) in lines.iter().enumerate() {
+        if !l.starts_with("   ") {
+            continue;
+        }
+        let before = lines[i - 1];
+        if before.starts_with("QUOTE_MISMATCH") {
+            blocks += 1;
+        } else {
+            assert!(
+                before.starts_with("   "),
+                "SHOW row at line {} follows a non-verdict line {before:?}",
+                i + 1
+            );
+        }
+    }
+    assert_eq!(
+        blocks,
+        FIXTURE_MISMATCHES,
+        "one SHOW block per reported citation, over {} rows",
+        rows_check.len()
+    );
+    // Without the flag, the same document yields no rows at all.
+    let full = run_cli(&r, &["--full", "scripts/quote-selftest-sam.md"]);
+    assert_eq!(
+        full.stdout.lines().filter(|l| l.starts_with("   ")).count(),
+        0,
+        "--full alone prints verdicts, not cited text"
+    );
+    // Stripping indented rows reproduces the --full stream, the property the live-subset gate exploits to get
+    // both comparisons from a single shell invocation.
+    let stripped: Vec<&str> = lines
+        .into_iter()
+        .filter(|l| !l.starts_with("   "))
+        .collect();
+    assert_eq!(stripped, full.stdout.lines().collect::<Vec<_>>());
+    // And the plain invocation (no flag at all) is exactly the summary line, nothing more.
+    let plain = run_cli(&r, &["scripts/quote-selftest-sam.md"]);
+    assert_eq!(
+        plain.stdout,
+        format!(
+            "check-citations: {FIXTURE_CITATIONS} citations; out_of_range=0 unvendored=0 absent=0 \
+             quote_spans={FIXTURE_SPANS} quote_mismatch={FIXTURE_MISMATCHES}\n"
+        ),
+        "the default invocation is one summary line"
+    );
+}
+
+#[test]
+fn cli_usage_and_skip_are_exit_2_and_never_a_pass_sam() {
+    // Exit 2 means "did not screen", so it must be reachable by typo and by missing tree, and must print no
+    // summary that a parser could read as zero findings. The shell treats an unknown option as a document name
+    // (`$@` is the DOC list); the CLI rejecting it instead is recorded as intended divergence.
+    let r = Repo::discover().expect("repository not found");
+    let bad = run_cli(&r, &["--nope"]);
+    assert_eq!(bad.status, 2, "unknown option is a usage error");
+    assert!(bad.stderr.contains("unknown option: --nope"));
+    assert!(
+        bad.stderr.contains("Exit:"),
+        "a usage error prints the usage block: {:?}",
+        bad.stderr
+    );
+    assert_eq!(bad.stdout, "", "a usage error prints no summary");
+    let help = run_cli(&r, &["--help"]);
+    assert_eq!(help.status, 0, "--help is not an error");
+    assert_eq!(help.stderr, "");
+    assert!(help.stdout.starts_with("fib-quote-sam - "));
+    // FIBMALLOC_REPO is how a lane points the tool at a specific checkout, and it has to win over discovery
+    // from the cwd, which for a spawned test is whatever directory cargo happened to run in. The document is
+    // given absolute because both tools resolve a relative DOC against the *cwd*, not the repo, and cwd here is
+    // deliberately unrelated: passing a bare name would measure the skip path, not the discovery path.
+    let fixture = r
+        .root()
+        .join("scripts/quote-selftest-sam.md")
+        .display()
+        .to_string();
+    let fixture = fixture.as_str();
+    let pointed = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(std::env::temp_dir())
+            .env("FIBMALLOC_REPO", r.root())
+            .args(["--full", fixture]);
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    assert_eq!(
+        pointed.status, 0,
+        "FIBMALLOC_REPO must locate the tree from an unrelated cwd: {:?}",
+        pointed.stderr
+    );
+    assert_eq!(
+        pointed.stdout,
+        run_cli(&r, &["--full", fixture]).stdout,
+        "and it must screen the same tree the normal discovery finds"
+    );
+    // The same absolute path through discovery from the repo root renders its events repo-relatively, so an
+    // absolute DOC does not leak a machine-specific prefix into the log a human reads.
+    assert!(
+        pointed
+            .stdout
+            .contains("QUOTE_MISMATCH scripts/quote-selftest-sam.md:"),
+        "verdicts name the document relative to the root: {:?}",
+        pointed.stdout
+    );
+    // A repository that exists but has no upstream must exit 2, because the C++ coordinates would otherwise all
+    // read as unvendored: a wrong answer rather than a partial one. This is the shell's exit 2 at :105.
+    let noups = scratch("noups");
+    let missing = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(&noups)
+            .env("FIBMALLOC_REPO", &noups)
+            .env("UPSTREAM", "/nonexistent-upstream-tree-sam");
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    assert_eq!(
+        missing.status, 2,
+        "no upstream is a skip, never a pass: {:?}",
+        missing.stdout
+    );
+    assert!(
+        missing.stderr.contains("upstream tree not found"),
+        "the skip says why: {:?}",
+        missing.stderr
+    );
+    assert!(
+        !missing.stdout.contains("citations;"),
+        "a skip prints no summary line to parse: {:?}",
+        missing.stdout
+    );
+    fs::remove_dir_all(&noups).expect("cleanup");
+}
+
+#[test]
+fn cli_citation_free_doc_is_a_skip_where_the_shell_passes_sam() {
+    // The one place the port is intentionally stricter, pinned at process level because it is the divergence the
+    // runner wiring has to survive. `check-citations-sam.sh` only exits 2 for an absent upstream, an empty doc
+    // list, a missing fixture, or a failed `mktemp`; a document that parses to zero citations and zero spans
+    // prints `quote_spans=0` and exits 0. The port judges that a skip instead, because this screen has gone green
+    // while matching nothing three times (`check-citations-sam.sh:208-219` records the history), and an exit
+    // status the caller cannot mistake for a pass is the only defence that survives a silent extraction failure.
+    //
+    // Measured by hand against the shell on the same fixture: shell rc 0, CLI rc 2. Recorded in
+    // `HANDOFF-quote-sam.md` under the retirement steps: `run-gates-sam.sh` reads 2 as "upstream absent", so a
+    // citation-free corpus would be diagnosed with advice that does not apply to it.
+    let dir = scratch("vacuous-cli");
+    write(&dir.join("fibmalloc-core/src/tiny.rs"), "line one\n");
+    write(&dir.join("upstream/placeholder.hpp"), "nothing here\n");
+    // Prose that names no file and holds no backticked identifier: nothing for the screen to compare.
+    write(
+        &dir.join("docs-sam/prose.md"),
+        "This page describes the allocator in words only.\n",
+    );
+    let run = |args: &[&str]| {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(&dir)
+            .env("FIBMALLOC_REPO", &dir)
+            .env("UPSTREAM", dir.join("upstream"))
+            .args(args);
+        run_capture(cmd, 60, "fib-quote-sam")
+    };
+    let out = run(&["--full", "docs-sam/prose.md"]);
+    assert_eq!(
+        out.status, 2,
+        "a doc the screen cannot use is a skip, not a pass: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stderr
+            .contains("no citation was parsed by the quote screen"),
+        "the skip names the vacuous field: {:?}",
+        out.stderr
+    );
+    // The summary still prints first, on stdout, so a reader sees what was counted before being told it means
+    // nothing. That is the shell's ordering; only the exit code diverges.
+    assert!(
+        out.stdout.contains(
+            "check-citations: 0 citations; out_of_range=0 unvendored=0 absent=0 \
+             quote_spans=0 quote_mismatch=0"
+        ),
+        "the zero-count summary is still emitted: {:?}",
+        out.stdout
+    );
+    // The control: a document that gives the screen something to compare must not exit 2, or the assertion above
+    // would be indistinguishable from a binary that always skips. `tiny.rs:1` is in range, and `unquoted` is a
+    // span that matches nothing on that line, so `quote_spans` is non-zero - which is what vacuity tests - while
+    // the resulting mismatch stays informational because `--fatal` was not given. This also separates the two
+    // vacuous fields: `citations == 0` skips above, whereas the out-of-range fixture has one citation and zero
+    // spans, where a finding outranks the skip and the exit is 1.
+    write(
+        &dir.join("docs-sam/quoted.md"),
+        "see `tiny.rs:1` and the word `unquoted` here\n",
+    );
+    let cited = run(&["--full", "docs-sam/quoted.md"]);
+    assert_eq!(
+        cited.status,
+        0,
+        "a citation plus a comparable span is a real screen: {:?}",
+        (cited.status, &cited.stderr)
+    );
+    assert!(
+        cited.stdout.contains("quote_spans=1 quote_mismatch=1"),
+        "the span was compared and failed to match, which is informational: {:?}",
+        cited.stdout
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
 }

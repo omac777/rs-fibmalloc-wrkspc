@@ -657,11 +657,16 @@ pub fn count_lines(path: &Path) -> u32 {
     BufReader::new(f).lines().map_while(Result::ok).count() as u32
 }
 
+/// Where the upstream tree lives, mirroring `check-bare-citations-sam.sh:60`.
+///
+/// An explicit `UPSTREAM` is honoured even when it does not exist, with no fallback to a discovered tree, so a
+/// caller who set it cannot be handed a pass computed against a different source of truth. Same convention as
+/// [`crate::citation::find_upstream`] and [`crate::repo::root`].
 fn find_upstream(root: &Path) -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("UPSTREAM") {
         let p = PathBuf::from(v);
-        if p.is_dir() {
-            return Some(canonical(&p));
+        if !p.as_os_str().is_empty() {
+            return p.is_dir().then(|| canonical(&p));
         }
     }
     let mut d = Some(root.to_path_buf());

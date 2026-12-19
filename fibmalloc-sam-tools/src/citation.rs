@@ -903,11 +903,17 @@ fn build_name_index(root: &Path, max: u32) -> NameEntries {
     map
 }
 
+/// Where the upstream tree lives, mirroring `check-citations-sam.sh:101` exactly.
+///
+/// An explicit `UPSTREAM` wins and is honoured even when it names a directory that does not exist: the caller set
+/// it deliberately, so falling back to a discovered tree would screen a different source of truth than the one
+/// they asked for and print a pass over it. Only an unset or empty `UPSTREAM` allows the ancestor walk. Same
+/// convention as [`crate::repo::root`] for `FIBMALLOC_REPO`, for the same reason.
 fn find_upstream(root: &Path) -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("UPSTREAM") {
         let p = PathBuf::from(v);
-        if p.is_dir() {
-            return Some(p);
+        if !p.as_os_str().is_empty() {
+            return p.is_dir().then_some(p);
         }
     }
     let mut d = Some(root.to_path_buf());

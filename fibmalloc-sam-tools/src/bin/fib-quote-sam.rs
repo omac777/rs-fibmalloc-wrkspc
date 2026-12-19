@@ -14,10 +14,17 @@
 //!
 //! # Exit codes
 //!
-//! `0` clean, `1` quote mismatches with `--fatal`, `2` the screen did not run (repository not found, or a corpus
-//! it examined nothing). The distinction between "checked and clean" and "did not check" is enforced here rather
-//! than left to a summary line, because a `quote_spans=0` reading of "0 mismatches, all good" is exactly how this
-//! check once went green while matching nothing.
+//! `0` clean, `1` out-of-range citations, or quote mismatches when `--fatal` was asked for, `2` the screen could
+//! not have found anything (repository not found, or a corpus holding no citations and no spans). The distinction
+//! between "checked and clean" and "did not check" is enforced here rather than left to a summary line, because a
+//! `quote_spans=0` reading of "0 mismatches, all good" is exactly how this check once went green while matching
+//! nothing.
+//!
+//! A finding outranks the skip. That ordering is load-bearing and was a defect in the first version of this
+//! binary: `run-gates-sam.sh` reads exit 2 as "SKIPPED, NO citation was checked" and clears it, so if vacuity is
+//! consulted first, a run that actually found an out-of-range citation alongside no quote spans is reported to the
+//! caller as a harmless skip. Exit 1 also prints the shell's `check-citations: FAILED` line verbatim, on stderr,
+//! because the runner's log is captured with `2>&1` and a reader greps that text.
 
 use fibmalloc_sam_tools::citation::Repo;
 use fibmalloc_sam_tools::quote;
@@ -36,7 +43,8 @@ fib-quote-sam - check that backticked quotations appear where their citations po
   --full            emit every verdict line, not just the summary
   -h, --help        this text
 
-Exit: 0 clean or informational, 1 with --fatal and mismatches, 2 when nothing could be screened.
+Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mismatches with --fatal),
+      2 when nothing could be screened.
 ";
 
 /// The shell's preamble (`check-citations-sam.sh:105-106`), written to stderr.
@@ -121,21 +129,34 @@ fn main() -> ExitCode {
     }
     println!("{}", rep.summary());
 
+    // Findings first, in the shell's order, and with the shell's exact wording: the caller merges the streams and
+    // greps this text. Both lines can appear, as they can in the shell when out_of_range and FATAL_QUOTES are both
+    // live, so neither arm returns early.
+    let mut violation = false;
+    if rep.out_of_range > 0 {
+        violation = true;
+        eprintln!(
+            "check-citations: FAILED ({} citation(s) point past the end of an existing file)",
+            rep.out_of_range
+        );
+    }
+    // Out-of-range is the one finding the shell fails a build on without an opt-in flag, so the port keeps that
+    // severity rather than folding it under --fatal; --fatal is the port of FATAL_QUOTES.
+    if fatal && rep.mismatch > 0 {
+        violation = true;
+        eprintln!(
+            "check-citations: FAILED ({} quote(s) not matching the cited line)",
+            rep.mismatch
+        );
+    }
+    if violation {
+        return ExitCode::FAILURE;
+    }
+    // Only a run with nothing to report gets to be judged vacuous, and then exit 2 outranks a clean 0. Checked
+    // after the findings, never before: see the module header.
     if let Some(why) = quote::is_vacuous(&rep) {
         eprintln!("fib-quote-sam: {why}");
         return ExitCode::from(2);
-    }
-    if fatal && rep.mismatch > 0 {
-        eprintln!(
-            "fib-quote-sam: FAILED ({} quote(s) not matching the cited line)",
-            rep.mismatch
-        );
-        return ExitCode::FAILURE;
-    }
-    // Out-of-range is the one finding the shell could fail a build on without an opt-in flag, so the port keeps
-    // that severity rather than folding it under --fatal.
-    if rep.out_of_range > 0 {
-        return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
