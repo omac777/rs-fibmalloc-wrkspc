@@ -371,3 +371,33 @@ rows in the repair table were marked `citation-check:ignore` instead: a record o
 `fib-citation-sam --shift` refuses a two-hunk edit ("15 baseline lines lie outside the common prefix
 and suffix"), which is correct behaviour, not a bug: two hunks mean two deltas. `--shift` only
 handles a single pure insertion. Multi-hunk repairs are manual, and `git diff -U0` gives the map.
+
+## State at session exit (2026-12-20, measured not assumed)
+
+Everything from this session is committed and pushed; nothing is left mid-edit.
+
+- Parent `rs-fibmalloc-wrkspc`: HEAD `a0bb558` == `origin/master`. Clean tree.
+- Library `rs-fibmalloc`: HEAD `ba7ec95` == `origin/master`, and that is exactly the gitlink
+  the parent records (`git ls-tree HEAD rs-fibmalloc` -> `ba7ec95`), so a fresh clone resolves.
+- Arena lock released (`locks-sam.sh release` -> "no claims held"). The resume checklist's
+  "acquire arena.rs first" is therefore live again, not a stale instruction.
+- Gate suites at `ba7ec95`, re-run against the committed tree: citation 27 / 0 / 1 ignored,
+  quote 60 / 0, release lib 390 / 0. `--full` renders 3655 / 484 / 104, unchanged by the two
+  doc commits.
+- Live `README.md` on GitHub is byte-identical to local (686 lines).
+
+Library commits added this session, on top of U8b (`ae27e61`, `42021f5`, `1850961`):
+`4b7c9f2`, `1b40a15`, `ba7ec95` - all documentation, no code moved. Parent commits: `0e28e3e`
+(tools-crate comment correction), `a0bb558` (pointer bumps).
+
+**On the next unit (the open thread, not started):** the remote-side candidates are `present`,
+`consume`, `drain_inbox`, `sync_remote`, `pop_overflow`. Do NOT begin by assuming any of them
+is landable - this session's recurring lesson was mistaking "should pass / landable" for
+"measured". First dependency-check each against U12: `sync_remote` and `__remote_drain` (hence
+`launder`, `__maybe_drain`) are the U12-blocked pair and must not be stubbed. Land whichever of
+the five is genuinely unblocked; leave the rest as named gaps.
+
+Scratch (`$JCODE_SCRATCH_DIR/harness-sam/`) holds three throwaway helper scripts from this
+session (`scan-shift-sam.py`, `check-doc-coords-sam.py`, `probe-profiles-sam.sh`). They are
+superseded by the committed `--triage` / `--diff` / `--shift` surfaces and safe to discard; no
+substantive document lives only there.
