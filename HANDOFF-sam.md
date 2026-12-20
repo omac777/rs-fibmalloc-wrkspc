@@ -51,7 +51,7 @@ library is listed as a member even though it is also the root package of its own
 
 ## U8a (closed this session)
 
-Landed `Arena::pop` and `Arena::ts_pop` (`arena.rs:5974`-`:6080`), the six upstream `pop`/`ts_pop` declarations
+Landed `Arena::pop` and `Arena::ts_pop` (`arena.rs:6797`-`:6854`), the six upstream `pop`/`ts_pop` declarations
 at `arena.hpp:1091`-`:1128` collapsed to two Rust methods. This is the site `ArenaState::release`'s deviation
 note had been pointing at - "when U7/U8 add `Arena::free`, that is where the token appears" (`arena.rs:5165`) -
 so U8a is where the `(&mut ArenaState, &Owner<'_>)` shape from shape decision 1 first runs against a real free
@@ -65,7 +65,7 @@ Three things worth carrying forward from how this went:
 
 1. **A scoping claim was wrong and the fix is recorded rather than quietly edited.** The pre-work plan deferred
    `__containing_block` as blocked on a missing region-level `run_at`. It is not blocked: `run_at(range, p)`
-   (`arena.hpp:666`) composes from the landed `window_of` (`arena.rs:5607`) plus `ArenaState::run_at`
+   (`arena.hpp:666`) composes from the landed `window_of` (`arena.rs:6112`) plus `ArenaState::run_at`
    (`arena.rs:4683`). So `push`, `__hot_pop`, `__hint_pop`, `__pop_known` and `__containing_block` are landable
    now as U8b. Only `launder` (`sync_remote`) and `__maybe_drain` (`__remote_drain`) genuinely wait on U12.
 2. **The quote screen cross-checks every backtick on a line against every citation on that line**, inside a
@@ -86,6 +86,41 @@ The anchor was itself the staleness defect section 28 named: it read `6d822ad` w
 said 44 landed, and `6d822ad` defines zero `pop`/`ts_pop` (verified with `git show 6d822ad:fibmalloc-core/src/arena.rs
 | grep -c 'fn ts_pop'` = 0). Measuring also found `arena_test.rs` listed at 9,495 lines when HEAD already had
 9,518, stale from an earlier session rather than from this unit.
+
+## U8b (closed this session)
+
+Landed `Arena::push` (`arena.rs:6590`-`:6746`), `ArenaState::hot_pop` (`:5581`-`:5655`), `hint_pop`
+(`:5698`-`:5749`), `pop_known` (`:5830`-`:5902`) and `containing_block` (`:5960`-`:6026`): upstream
+`arena.hpp:954`-`:1065`. Five names, five single declarations upstream, so the ledger moved 44 to 49 of 74 and no
+overload set is hiding behind any of them. Code is `912bb8b`, docs follow it, matching the U8a two-commit
+precedent so the state anchor names a commit that contains the work.
+
+Thirteen tests (`arena_test.rs:9601` onward), none `cfg`-gated, all behavioural. Full write-up:
+`rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md` section 30.
+
+Four things worth carrying forward:
+
+1. **Five reasoned expectations from the C++ were wrong, and measurement is what caught them.** A fresh grant
+   arrives outstanding in `hot` (so `hot_pop` accepts it, not refuses it); a second `hot_pop` on the armed slot is
+   refused; a `pop` right after a successful `hot_pop` returns false because `release` sees the slot free before
+   it clears `hot`; `hint_pop` hits a fresh grant without an explicit `remember_hint` because `allocate` stamps
+   the hint; and direct `pop_known` parks the region in `direct_cache` rather than unmapping. Had the tests been
+   written to the reading, five would have encoded false behaviour as spec. The lesson is not "read carefully",
+   it is that queue state here is coupled tightly enough that only running it settles it.
+2. **A deviation that borrowck forced is a real behaviour difference and has to be tested as one.** Upstream holds
+   one owner scope across the whole of `push` (`:957`). Rust cannot hold the token across `allocate`, which takes
+   its own, so `push` narrows the scope to the queue fast path and re-enters on the miss. That is not cosmetic: a
+   borrower can observe the gap. `push_reenters_the_gate_it_narrowed` pins it.
+3. **Deferred is not the same as stubbed, and `freeze` shows the difference.** `launder` and `__maybe_drain` wait
+   on U12 and are simply absent, with the `LAUNDER` arm compile-time dead and debug-asserting if the pin flips.
+   `freeze` is different: it is reachable in principle but its frozen-region arm cannot be entered from a unit
+   test without hand-flipping `frozen`, which violates a `release_run` invariant. Both were left undone. Writing a
+   test that broke the invariant to reach the branch would have manufactured a passing suite over unsound code.
+4. **Two README figures were stale before this unit and only a full recount found them.** The `unsafe` table's
+   `arena.rs` row read 7/91 where `5bf7237` actually had 9/123, and the file-size lines read 6133/9495 against a
+   real 6241/9589. Both are counts no gate re-derives. The section also claimed every `unsafe` block has a
+   `// SAFETY:` comment, which measured false for `arena.rs` (106 of 148) and true for the other five files; the
+   claim is now the measurement, with the counting window stated because the answer changes with it.
 
 ## G1 (closed this session)
 
@@ -271,3 +306,60 @@ Earlier this session, before the authorship work: pid-scoped bare temp dir (`00d
    dependency order (the last three need the region-level `run_at(range, p)` wrapper over `window_of` +
    `run_at`, which is landable, not blocked). Do `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; the
    claim was released when U8a landed. `launder` and `__maybe_drain` stay blocked on U12 and must not be stubbed.
+
+## Citation-quality pass, the quote tooling surfaces, and one real defect
+
+Three things happened after U8b landed, and only the first was planned.
+
+**The quote tooling.** `fibmalloc-sam-tools` commit `0eba09f` adds `--rule`, `--triage`, and
+`--diff` to `fib-quote-sam`, plus `triage_all_at` so triage resolves targets against the same CWD
+base as the screen, and `Triage.target_found` so "the symbol is not in the file" is distinguishable
+from "the cited file could not be resolved". 13 new tests (`quote_gate_sam.rs` 47 to 60). This is
+what turned a 114-vs-104 mismatch count into ten named claims in one pass. Clippy clean,
+`cargo clippy --all-targets -- -D warnings`.
+
+**Citation cleanup.** The live corpus had 114 quote mismatches against a pinned baseline of 104.
+`--diff` showed added 10 / removed 0 against the capture, and `--triage` said what each one was:
+seven backticks around prose that is not an identifier at the coordinate (`false`, `release`,
+`evict`, `range`, `take_slot`, `allocate`, `run_at`), one `RUN_SLOTS` claim that needed its
+definition coordinate (`config.rs:167`), and two stale coordinates (`push` to the `RANKS` lookup at
+`arena.rs:6725`, `window_of` to its definition at `arena.rs:6112`). Library `ae27e61`. Every edit
+was line-count-neutral, so no renumbering cascade was needed and the verdict *set* is byte-identical
+to the capture: `QUOTE_DIFF ... no change in the set of verdicts`.
+
+**A real defect, found by re-measuring a claim.** `README.md` said the `run-batch` feature build was
+387 passed / 0 failed. Running it in release gave 384 passed / **1 failed**:
+`take_slot_refuses_a_run_that_has_no_vacancy` panicked in its own setup. Under `run-batch`,
+`BatchMagazine::refill` (`runs.rs:792`) adopts the whole word on the first `take_slot`, charges
+`used` by the popcount, and clears the run's bitmap, so a loop that calls `take_slot` once per slot
+exhausts the bitmap with slots still cached. Debug was worse in kind: `catch_unwind` there catches
+that setup panic and reports it as the expected complaint, so the green debug run had proved nothing
+about the refusal arm. Gated on `not(feature = "run-batch")`, matching the convention this file
+already uses for four other LIFO-shaped tests, with `batch_refill_adopts_a_whole_word_only_when_empty`
+(`runs_test.rs:439`) as the coverage witness. Library `1850961`.
+
+Measured after the fix, all four combinations, `-- --test-threads=1`:
+
+| build | result |
+|---|---|
+| debug | 392 passed, 0 failed |
+| release | 390 passed, 0 failed |
+| debug + `run-batch` | 386 passed, 0 failed |
+| release + `run-batch` | 384 passed, 0 failed |
+
+`-- --list` gives 392 and 386, so the 6-test drop is compile-time. Release clippy under the feature:
+clean. Gate suites: citation 27 passed / 1 ignored, quote 60 passed, bare 38, disasm 13, topology 16,
+mutate 82, runner 27. Total 263 in the tools workspace, 677 across both repos.
+
+**Two lessons worth keeping.** Drift compares HEAD to the tree, so an intentional line-shifting edit
+is indistinguishable from a stale citation until it is committed; a green drift gate after a doc
+commit proves the *commit* reconciled them, not that nothing moved. And the repair has to happen
+before the commit: once HEAD equals the tree, drift goes blind and a shifted coordinate becomes
+silently wrong forever. That is why the two live `arena_test.rs` insertion points in
+`fibmalloc-arena-lane-sam.md` were renumbered by +9 by hand rather than exempted, and why historical
+rows in the repair table were marked `citation-check:ignore` instead: a record of what a coordinate
+*was* should not be rewritten to match a tree it says it does not describe.
+
+`fib-citation-sam --shift` refuses a two-hunk edit ("15 baseline lines lie outside the common prefix
+and suffix"), which is correct behaviour, not a bug: two hunks mean two deltas. `--shift` only
+handles a single pure insertion. Multi-hunk repairs are manual, and `git diff -U0` gives the map.
