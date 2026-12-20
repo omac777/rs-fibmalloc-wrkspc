@@ -71,6 +71,25 @@ number, not from parsed counters. Two defects and one honesty gap:
   is the same guard in Rust. The floor is a binary count, not a passing-test total, so adding a suite cannot
   manufacture a violation (harness doc 4.9).
 
+## G13 (closed this session)
+
+The catalogue regenerators were a dead-end trap: `mutate_gate_sam.rs` and the catalogue
+header both point at `scripts/gen-mutate-rounds-sam.py`, but its `OUT` still named
+`fibmalloc-core/src/tools/mutate_rounds.rs`, a path the Phase 4 tooling split removed, so following the
+instruction crashed at the final write after all the reading had succeeded. Retargeted `OUT` to the live
+sibling crate (`../fibmalloc-sam-tools/src/mutate_rounds.rs`) with a fail-fast guard on the directory.
+Running it then surfaced two more bugs that the never-ran state had hidden: the trailing `rustfmt` was
+passed the *library's* `rustfmt.toml` (`use_small_heuristics = Max`), which collapses the tools crate's
+default-formatted catalogue from 2834 to 2702 lines, so a "correct" regeneration still produced a phantom
+diff and tripped `gate_fmt`; and the summary `print(OUT.relative_to(REPO))` raised because `OUT` now lives
+outside `REPO`. Both fixed (bare `rustfmt --edition 2024`, absolute-path print). Proven idempotent: two
+in-place runs, catalogue byte-identical each time (`sha256 352cd11d`, `git diff` empty), `arena.rs` /
+`arena_test.rs` hashes unchanged, mutate gate 82/0. G13's own write-up in the harness doc also had to be
+corrected: it had claimed the script "rewrites arena.rs in place" (it is read-only; the `// mutated:`
+marker is a cross-lane guard, not this script's write) and that `ARENA_REL`/`TEST_REL` were stale (they
+correctly target the allocator source). Retiring the Python itself stays open as G7; a working path is not
+a retired path.
+
 ## G12 (closed this session)
 
 No gate used to run the Rust suites, so the topology/footprint retirement was enforced only by someone
