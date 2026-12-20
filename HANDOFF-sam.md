@@ -26,6 +26,11 @@ library is listed as a member even though it is also the root package of its own
 
 ## Verified state at handoff
 
+*Superseded figures.* This section records the state at the U8a-era handoff. Since then the quote suite went
+47 to 60, `take_slot_refuses_a_run_that_has_no_vacancy` was gated off the `run-batch` profile, and the library
+line counts moved; the current numbers are in "Citation-quality pass, the quote tooling surfaces, and one real
+defect" at the end of this file. Left intact because the drift and lock history it describes is the point.
+
 - Runner `scripts/run-gates-sam.sh` (release) is the entry point, not the retired shell. Its gate stages:
   `gate_tests` 249 pass / 0 fail across 7/7 gate binaries (the full 250 minus `gate_drift_against_head_sam`,
   excluded by design; the stage passes `--no-fail-fast` and refuses a run that started fewer than seven
@@ -301,11 +306,14 @@ Earlier this session, before the authorship work: pid-scoped bare temp dir (`00d
 
 1. Read `rs-fibmalloc/docs-sam/fibmalloc-tools-workspace-sam.md` (the full record) then this file.
 2. `git -C rs-fibmalloc log --oneline -1` and `git log --oneline -1` - confirm the pointer matches.
-3. Re-run the command block above; expect the gate counts in "Verified state".
-4. Next arena unit is U8b: `push`, `__hot_pop`, `__hint_pop`, `__pop_known`, `__containing_block`, in that
-   dependency order (the last three need the region-level `run_at(range, p)` wrapper over `window_of` +
-   `run_at`, which is landable, not blocked). Do `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; the
-   claim was released when U8a landed. `launder` and `__maybe_drain` stay blocked on U12 and must not be stubbed.
+3. Re-run the command block above; the gate counts in "Verified state at handoff" are a record of
+   that session and are superseded by the citation-pass section at the end of this file.
+4. U8b is landed (`1850961`), so the arena lane's remaining work is the queue drain and the remote side:
+   `present`, `consume`, `drain_inbox`, `sync_remote`, `pop_overflow`, plus `resize`, `freeze`, `launder`,
+   `reclaim_subtree` and the rest of the 25 names listed in `README.md`. `launder` (`sync_remote`) and
+   `__maybe_drain` (`__remote_drain`) stay blocked on U12 and must not be stubbed; `freeze` stays a gap
+   because hand-setting `frozen` violates `release_run`'s tracked-state invariant. Do
+   `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; the claim was released when U8a landed.
 
 ## Citation-quality pass, the quote tooling surfaces, and one real defect
 
