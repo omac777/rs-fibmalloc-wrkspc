@@ -74,7 +74,10 @@ const FIXTURE_EXPECTED: [&str; 3] = [
 ];
 
 /// The captured shell output, when this checkout has it. Optional: the baseline lives under `target/`, which is
-/// not committed, so a fresh clone runs the pinned-count gates and skips the byte diff rather than failing.
+/// not committed, so a fresh clone runs the pinned-count gates and skips the comparison rather than failing.
+/// Note the capture is of the shell's *mismatch verdicts*: it was taken before U8b's prose, so its summary
+/// totals (444 spans, 3381 citations, 628 lines) are lower than a current `--full` run renders (484, 3655,
+/// 716). Only the ordered `QUOTE_MISMATCH` set and the two parity numbers are required to agree.
 fn baseline(name: &str) -> Option<PathBuf> {
     let r = Repo::discover()?;
     let p = r.root().join("../target/.harness-baseline-sam").join(name);
@@ -1170,12 +1173,15 @@ fn full_tree_parity_sam() {
 
 #[test]
 fn full_tree_output_matches_captured_shell_log_sam() {
-    // The strongest form of the claim, when the baseline is on disk: the whole rendered run is byte-identical
-    // to what the shell printed, including the order of reports. Skipped rather than failed otherwise, since
-    // `target/` is not committed.
+    // The strongest comparison a capture of the retired shell can support: every `QUOTE_MISMATCH` line, in
+    // the order the screen emitted them, plus the two summary numbers the shell reported parity on
+    // (`quote_spans` reaching, `quote_mismatch` equal). This is deliberately *not* a whole-file byte
+    // equality: the capture's UNVENDORED and ABSENT lines and its `citations` total belong to a smaller
+    // tree, so they can only grow as prose grows. Skipped rather than failed when the capture is absent,
+    // since `target/` is not committed.
     let Some(base) = baseline("quote-full-sam.txt") else {
         eprintln!(
-            "no captured shell baseline under target/.harness-baseline-sam, skipping byte diff"
+            "no captured shell baseline under target/.harness-baseline-sam, skipping the verdict comparison"
         );
         return;
     };
