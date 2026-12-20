@@ -59,6 +59,39 @@ use icu_locale::Locale;
 /// enclosing struct is normal prose; the shell's window is twelve lines each way (`:373-374`).
 pub const QUOTE_WINDOW: i64 = 12;
 
+/// The screen's contract, stated once so the module header, `--rule`, and any document can quote the same text
+/// instead of each paraphrasing it and drifting.
+///
+/// This exists because the rule was previously only inferable from `screen_applies`, `numbered_count`,
+/// `spec_is_range`, `plain_identifier`, and `contains_near` read together. A triage run that has to reconstruct
+/// the conjunction from five functions cannot tell, from a report line reading `not on or near that line
+/// (in_file)`, that the fix is to move the coordinate twelve lines rather than to change the prose. The wording
+/// here is the wording the tool prints, so the tool and its documentation cannot disagree.
+pub const RULE: &str = concat!(
+    "The quote screen turns one backtick span into a symbol claim only when ALL of these hold:\n",
+    "  1. the line holds exactly one numbered citation: a second `file:NN`, any unnumbered `file.rs`\n",
+    "     mention, or a range `:a-b` / list `:a,b` disables the check for the whole line;\n",
+    "  2. the line is not a table row (leading `|`) and carries no `citation-check:ignore`;\n",
+    "  3. against a Rust target the whole span is one bare identifier of 4+ characters, so `foo`,\n",
+    "     `__x_bar`, `arena.rs:6109`, and `a.b` raise no claim while `window_of` does; against a C++\n",
+    "     target any 4+ character identifier counts if it starts `__`, or is ALL_CAPS_WITH_UNDERSCORE\n",
+    "     standing in parenthesised position;\n",
+    "  4. the identifier must then occur as a whole word (GNU `grep -Fqw`) on the cited line or\n",
+    "     within +-12 lines of it.\n",
+    "\n",
+    "So a bare `release`, `push`, or `allocate` in backticks beside a single-line citation is a claim\n",
+    "that the word appears at that coordinate, not that the prose names the function somewhere in the\n",
+    "file. Three ways to satisfy it, in the order they should be preferred:\n",
+    "  * cite a coordinate where the identifier really is, or move the existing citation toward it\n",
+    "    by up to twelve lines;\n",
+    "  * name it in a range (`file:100-102`), or add a second numbered citation to the line, which\n",
+    "    makes the screen decline;\n",
+    "  * drop the backticks, because prose about a concept is not a quotation of code.\n",
+    "\n",
+    "`in_file` means the identifier is elsewhere in that file, so the coordinate is probably wrong.\n",
+    "`absent_from_file` means it is nowhere in that file, so the claim is wrong.\n",
+);
+
 /// The extensions `cite_re` accepts at the end of a filename. Order is irrelevant here because [`cites`] keeps
 /// the longest parse rather than the first one tried, which is exactly where a shell-side alternation would
 /// have to be ordered carefully.
@@ -596,6 +629,397 @@ impl Shown {
 fn shown_text(line: &str) -> String {
     let trimmed = line.trim_start_matches(|c: char| c.is_whitespace());
     trimmed.chars().take(92).collect()
+}
+
+/// Why a span became a symbol claim, which decides which fix from [`RULE`] applies.
+///
+/// The screen's own message names the identifier and says it was not near the coordinate, and that is all the
+/// shell ever said. It is not enough to act on: moving the citation and deleting the backticks both satisfy a
+/// `in_file` mismatch for different reasons, and only the rule that produced the claim tells you which is true.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// A Rust target whose span is one bare identifier, the [`plain_identifier`] rule.
+    BareIdentifier,
+    /// A C++ target and an identifier starting `__`, which [`cxx_accepts_token`] accepts outright.
+    DoubleUnderscore,
+    /// A C++ target and an ALL_CAPS token in parenthesised position, accepted as a macro quotation.
+    MacroInExpression,
+    /// Neither rule, as reconstructed here, produces this claim.
+    ///
+    /// Reachable only when the caller hands in a span the screen would not have accepted, or when a future
+    /// third accept rule is added without extending this enum. It is a variant rather than an unreachable
+    /// `unreachable!()` because a mislabelled reason sends a reader to the wrong fix, which is the same harm
+    /// as no reason at all, and this one is at least loud in the output.
+    Unknown,
+}
+
+impl Reason {
+    /// The label used in triage rows and `--rule` examples.
+    pub fn label(self) -> &'static str {
+        match self {
+            Reason::BareIdentifier => "bare identifier",
+            Reason::DoubleUnderscore => "__ identifier",
+            Reason::MacroInExpression => "macro in parentheses",
+            Reason::Unknown => "unclassified",
+        }
+    }
+}
+
+/// How many occurrence lines one triage row prints. A symbol defined once and called forty times should not
+/// put forty numbers on the screen, but the *nearest* one is still chosen from the full list.
+pub const TRIAGE_HITS: usize = 6;
+
+/// How many added/removed verdict names a `--diff` report prints per side before saying how many it withheld.
+/// Sized to a screen: the purpose is to notice *which* citation drifted, not to reprint the corpus.
+pub const DIFF_LIMIT: usize = 25;
+
+/// Everything needed to resolve one mismatch without reading the checker's source.
+///
+/// Computed after screening, from the same primitives the screen applied, so it cannot alter a verdict. The
+/// motivation is arithmetic: the commonest mismatch is a coordinate that drifted when an earlier unit inserted
+/// lines above it, and the fix is a number that the verdict line does not contain. Printing the occurrences
+/// turns that lookup from "write a script or re-read the file" into one glance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Triage {
+    /// The mismatch this row explains.
+    pub mismatch: Mismatch,
+    /// The citing line, trimmed and truncated exactly like a `--show` row.
+    pub line_text: String,
+    /// The line the citation names, as the screen computed it (`0` when no coordinate parses).
+    pub cited_line: u32,
+    /// The half-window the screen applied, carried so a test can assert the row agrees with [`QUOTE_WINDOW`].
+    pub window: i64,
+    /// Every line of the target holding the identifier as a whole word, in file order.
+    pub hits: Vec<u32>,
+    /// Whether the cited target file was resolved and read.
+    ///
+    /// Without this a row cannot tell "the name is not in that file" from "there was no such file", and the two
+    /// have opposite fixes: one is an edit to the prose, the other an edit to the citation path.
+    pub target_found: bool,
+    /// Why the span counted as a claim.
+    pub reason: Reason,
+}
+
+impl Triage {
+    /// The occurrence nearest the cited line, or `None` when the identifier is nowhere in the target.
+    pub fn nearest(&self) -> Option<(u32, i64)> {
+        self.hits
+            .iter()
+            .map(|h| (*h, (i64::from(*h) - i64::from(self.cited_line)).abs()))
+            .min_by_key(|(_, d)| *d)
+    }
+
+    /// Whether the nearest occurrence already sits inside the window.
+    ///
+    /// True only for a hand-built value: the screen passes whenever that is possible, so a live report never
+    /// shows it. Used by [`Triage::render`] rather than restated there, because the window predicate is the one
+    /// thing the verdict and the explanation must agree about.
+    pub fn already_close(&self) -> bool {
+        self.nearest().is_some_and(|(_, d)| d <= self.window)
+    }
+
+    /// A one-line explanation. Prefixed `QUOTE_TRIAGE`, never `QUOTE_MISMATCH`, so a grep for verdicts counts
+    /// exactly what the screen reported and cannot double-count its own explanations.
+    pub fn render(&self) -> String {
+        let mut s = format!(
+            "QUOTE_TRIAGE {}:{} -> {} [{}] ({})",
+            self.mismatch.doc,
+            self.mismatch.line,
+            self.mismatch.cite,
+            self.mismatch.ident,
+            self.reason.label(),
+        );
+        if !self.target_found {
+            // Stated first, because it invalidates everything else the row could say about this citation.
+            s.push_str(&format!(
+                "; {} could not be resolved to a file, so no text was checked; fix the path or add it to \
+                 --ignore-file",
+                self.cite_file()
+            ));
+        } else if self.hits.is_empty() {
+            s.push_str(&format!(
+                "; `{}` is nowhere in {}, so the claim is wrong rather than the coordinate",
+                self.mismatch.ident,
+                self.cite_file()
+            ));
+        } else {
+            let shown: Vec<String> = self
+                .hits
+                .iter()
+                .take(TRIAGE_HITS)
+                .map(|h| h.to_string())
+                .collect();
+            let over = self.hits.len().saturating_sub(TRIAGE_HITS);
+            let tail = match self.nearest() {
+                Some((line, d)) if self.already_close() => format!(
+                    "nearest :{line} is {d} lines away, already inside +-{}",
+                    self.window
+                ),
+                Some((line, d)) => format!(
+                    "nearest :{line} is {d} lines away; move the citation there, or drop the backticks \
+                     if the prose names a concept rather than quoting that line"
+                ),
+                None => String::new(),
+            };
+            s.push_str(&format!(
+                "; {} at {}{}; {}",
+                self.cite_file(),
+                shown.join(", "),
+                if over > 0 {
+                    format!(" (+{over} more)")
+                } else {
+                    String::new()
+                },
+                tail
+            ));
+        }
+        if !self.line_text.is_empty() {
+            s.push_str(&format!(" | {}", self.line_text));
+        }
+        s
+    }
+
+    /// The cited file without its coordinate, for rows that name the target rather than a position in it.
+    fn cite_file(&self) -> &str {
+        cited_file(&self.mismatch.cite)
+    }
+}
+
+/// The part of a verdict line that identifies *which* finding it is, independent of the wording around it.
+///
+/// Used for baseline comparison. The whole rendered line cannot be the key, because two of the message's
+/// fields are facts about the target file rather than about the claim: a symbol that moves from
+/// `absent_from_file` to `in_file` has not changed what the prose asserts, only where the name now lives, and
+/// diffing on the full text would report that as one finding removed and another added.
+pub fn verdict_key(doc: &str, line: u32, cite: &str, ident: &str) -> String {
+    format!("{doc}:{line} -> {cite} [{ident}]")
+}
+
+impl Mismatch {
+    /// This finding's identity for diffing, from [`verdict_key`].
+    pub fn key(&self) -> String {
+        verdict_key(&self.doc, self.line, &self.cite, &self.ident)
+    }
+}
+
+/// What changed between a captured set of verdicts and a fresh run, as line identities rather than counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Delta {
+    /// Present now, absent in the baseline: regressions, or findings the capture never covered.
+    pub added: Vec<String>,
+    /// Present in the baseline, gone now: fixes, or findings a screen went blind to.
+    pub removed: Vec<String>,
+    /// Baseline lines that did not parse as verdicts, so a malformed capture is visible instead of silent.
+    pub unparsed: usize,
+}
+
+impl Delta {
+    /// Whether the two sets agree.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+
+    /// A reader-facing summary, capped so a large divergence still fits on a screen and says it was capped.
+    pub fn render(&self, limit: usize) -> String {
+        let mut out = String::new();
+        for (tag, list) in [("added", &self.added), ("removed", &self.removed)] {
+            if list.is_empty() {
+                continue;
+            }
+            out.push_str(&format!("{tag} ({}):\n", list.len()));
+            for k in list.iter().take(limit) {
+                out.push_str(&format!("  {k}\n"));
+            }
+            if list.len() > limit {
+                out.push_str(&format!("  ... {} more\n", list.len() - limit));
+            }
+        }
+        if self.unparsed > 0 {
+            out.push_str(&format!(
+                "unparsed baseline lines: {} (not every line was a verdict)\n",
+                self.unparsed
+            ));
+        }
+        if out.is_empty() {
+            out.push_str("no change in the set of verdicts\n");
+        }
+        out
+    }
+}
+
+/// Diff a rendered verdict stream against a captured one, by [`verdict_key`].
+///
+/// Both sides are reduced to their keys first, so a baseline carrying the shell's header, `SHOW`, and summary
+/// lines compares equal to a stream that omits them. Order-insensitive by design: the screen's emission order
+/// is fixed by the document list, and a change of that list is a different question from a change of findings.
+/// Duplicates collapse, which is deliberate for triage but means a count comparison is still the thing that
+/// catches "the same defect reported twice".
+pub fn diff_verdicts(baseline: &str, now: &[String]) -> Delta {
+    let mut unparsed = 0usize;
+    let mut base = std::collections::BTreeSet::new();
+    for l in baseline.lines() {
+        if !l.starts_with("QUOTE_MISMATCH ") {
+            continue;
+        }
+        match parse_verdict_line(l) {
+            Some(k) => {
+                base.insert(k);
+            }
+            None => unparsed += 1,
+        }
+    }
+    let cur: std::collections::BTreeSet<String> =
+        now.iter().filter_map(|l| parse_verdict_line(l)).collect();
+    Delta {
+        added: cur.difference(&base).cloned().collect(),
+        removed: base.difference(&cur).cloned().collect(),
+        unparsed,
+    }
+}
+
+/// Baseline verdict keys, ignoring every other line a capture may hold.
+pub fn verdict_keys(text: &str) -> std::collections::BTreeSet<String> {
+    text.lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH "))
+        .filter_map(parse_verdict_line)
+        .collect()
+}
+
+/// Extract the key from one rendered verdict line, for either producer's output.
+///
+/// Parses rather than requires the caller's structured values because a baseline is text read off disk, and
+/// the shape that text has is the shell's, which the port must not redefine in order to diff against it.
+pub fn parse_verdict_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("QUOTE_MISMATCH ")?;
+    // `<doc>:<line> -> <cite> [<ident>] ...`, and the three parts are delimited by strings the message
+    // itself fixes. ` -> ` cannot appear in a path or a citation, and ` [` opens the identifier.
+    let (loc, tail) = rest.split_once(" -> ")?;
+    let (cite, after) = tail.split_once(" [")?;
+    let ident = after.split_once(']')?.0;
+    let (doc, num) = loc.rsplit_once(':')?;
+    if num.parse::<u32>().is_err() {
+        return None;
+    }
+    Some(verdict_key(doc, num.parse().ok()?, cite, ident))
+}
+
+/// Classify which accept rule turned `span` into a claim for `ident`.
+///
+/// Derived by re-running [`cxx_accepts_token`] and [`plain_identifier`] instead of recording the decision during
+/// screening. That costs a little repeated work and buys the property that matters here: the classification
+/// cannot drift from the rule, because it is the same code path the rule runs.
+pub fn claim_reason(target_is_cxx: bool, span: &str, ident: &str) -> Reason {
+    if target_is_cxx {
+        for t in cxx_tokens(span) {
+            if t.id != ident || !cxx_accepts_token(span, &t) {
+                continue;
+            }
+            if t.id.starts_with("__") {
+                return Reason::DoubleUnderscore;
+            }
+            return Reason::MacroInExpression;
+        }
+        Reason::Unknown
+    } else if plain_identifier(span) == Some(ident) {
+        Reason::BareIdentifier
+    } else {
+        Reason::Unknown
+    }
+}
+
+/// The span a mismatch came from. The bare-identifier branch stores no span because there the span *is* the
+/// identifier, which is the shell's distinction between its two message shapes.
+fn span_of(m: &Mismatch) -> String {
+    m.span.clone().unwrap_or_else(|| m.ident.clone())
+}
+
+/// Read a document by its report-relative name, trying the repo root and then the path as written.
+fn read_doc_lines(repo: &Repo, rel: &str) -> Vec<String> {
+    let direct = repo.root().join(rel);
+    let text = std::fs::read_to_string(&direct)
+        .or_else(|_| std::fs::read_to_string(rel))
+        .unwrap_or_default();
+    text.split('\n').map(str::to_string).collect()
+}
+
+/// Explain every mismatch of a report, resolving each target exactly as the screen resolved it.
+///
+/// Resolution goes through the same [`ShellCandidates`] list and the same [`preferred_target`] pick, because a
+/// triage row that names occurrences in a *different* file than the one that produced the verdict is worse than
+/// no row: it points a reader at the wrong file's line numbers with total confidence. Note that
+/// [`preferred_target`] returns the *last* candidate the shell's sort yields, not the first.
+///
+/// A mismatch whose target cannot be loaded yields a row with no hits rather than being dropped, so the row
+/// count always equals the verdict count and a caller can assert it.
+pub fn triage_all(repo: &Repo, rep: &Report) -> Vec<Triage> {
+    triage_all_at(
+        repo,
+        rep,
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    )
+}
+
+/// [`triage_all`] with the resolution base stated.
+///
+/// It has to be a parameter for the same reason `screen_with_at` takes one: candidate resolution is
+/// CWD-sensitive by inheritance from the shell, so a triage pass run from a different directory than the screen
+/// it explains can resolve `arena.rs` to another file and print line numbers from the wrong tree. A gate that
+/// asserts the two agree must therefore be able to pin both to the same base.
+pub fn triage_all_at(repo: &Repo, rep: &Report, cwd: impl Into<PathBuf>) -> Vec<Triage> {
+    let mut cands = ShellCandidates::at(repo, cwd);
+    let mut cache: HashMap<PathBuf, Option<Target>> = HashMap::new();
+    let mut docs: HashMap<String, Vec<String>> = HashMap::new();
+    rep.mismatches()
+        .into_iter()
+        .cloned()
+        .map(|m| {
+            let chosen = {
+                let list = cands.get(cited_file(&m.cite));
+                preferred_target(&list).map(Path::to_path_buf)
+            };
+            let cited_line = cited_spec(&m.cite).and_then(first_line).unwrap_or(0);
+            let mut hits = Vec::new();
+            let mut is_cxx = is_cxx(cited_file(&m.cite));
+            // `target_found` is whether a file could be *read*, which is a different failure from the name not
+            // being in it, and the two need opposite fixes. A resolved-but-unreadable path arrives here too,
+            // because `preferred_target` only knows the candidate list, not whether the bytes are there.
+            // The borrow of `cache` ends at the close of this block, which is why the flags are set inside it.
+            let target_found = {
+                let t = chosen
+                    .as_deref()
+                    .and_then(|path| load_target(path, &mut cache));
+                if let Some(t) = t {
+                    is_cxx = t.is_cxx;
+                    hits = t
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, l)| word_matches(l, &m.ident))
+                        .map(|(i, _)| (i + 1) as u32)
+                        .collect();
+                    true
+                } else {
+                    false
+                }
+            };
+            let line_text = docs
+                .entry(m.doc.clone())
+                .or_insert_with(|| read_doc_lines(repo, &m.doc))
+                .get((m.line as usize).saturating_sub(1))
+                .map(|l| shown_text(l))
+                .unwrap_or_default();
+            let reason = claim_reason(is_cxx, &span_of(&m), &m.ident);
+            Triage {
+                mismatch: m,
+                line_text,
+                cited_line,
+                window: QUOTE_WINDOW,
+                hits,
+                target_found,
+                reason,
+            }
+        })
+        .collect()
 }
 
 /// One printed verdict, of the kinds the shell interleaves in one pass.

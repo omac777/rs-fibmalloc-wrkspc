@@ -23,7 +23,7 @@
 
 use fibmalloc_sam_tools::citation::Repo;
 use fibmalloc_sam_tools::quote;
-use fibmalloc_sam_tools::quote::{Note, Report};
+use fibmalloc_sam_tools::quote::{Note, QUOTE_WINDOW, Report};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1984,4 +1984,581 @@ fn cli_selftest_missing_fixture_is_a_skip_not_a_pass_sam() {
     );
     assert_eq!(out.stdout, "");
     fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+// ---------------------------------------------------------------------------
+// Triage: the explanation layer, which must never disagree with the screen.
+//
+// The verdict line is parity-locked to the shell and says only that an identifier was not near a coordinate.
+// Everything a reader needs next - where the name actually is, and which rule made it a claim - is computed
+// afterwards by `triage_all`. That separation is what makes these gates worth having: an explanation computed
+// from a *copy* of the rules would drift from the screen silently and then misdirect a fix with confidence.
+// ---------------------------------------------------------------------------
+
+/// Build a target file whose line `at` (1-based) holds `needle` as a whole word, padding elsewhere.
+///
+/// Padding is chosen so no filler line can match a symbol under test: `padding` is four characters and a
+/// lowercase word, which no identifier used here equals.
+fn padded_target(at: usize, needle: &str) -> String {
+    let mut s = String::new();
+    for i in 1..=at {
+        if i == at {
+            s.push_str(&format!("fn {needle}() {{}}\n"));
+        } else {
+            s.push_str("padding\n");
+        }
+    }
+    s
+}
+
+#[test]
+fn triage_names_the_line_the_screen_wanted_sam() {
+    // The whole reason the facility exists: a mismatch is a coordinate that drifted, and the fix is a number the
+    // verdict line does not print. Plant the drift and require the triage row to name the true location.
+    let dir = scratch("triage-near");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &padded_target(40, "far_symbol"),
+        "arena.rs:1",
+        "`far_symbol` is defined elsewhere",
+    );
+    assert_eq!(
+        rep.mismatch, 1,
+        "line 1 is 39 lines from the only occurrence"
+    );
+    let rows = quote::triage_all_at(&Repo::open(&dir), &rep, &dir);
+    assert_eq!(rows.len(), rep.mismatches().len(), "one row per verdict");
+    let r = &rows[0];
+    assert_eq!(r.cited_line, 1);
+    assert_eq!(r.hits, vec![40], "the occurrence is found in the target");
+    assert_eq!(r.nearest(), Some((40, 39)), "and its distance is reported");
+    assert!(
+        !r.already_close(),
+        "39 is outside +-{QUOTE_WINDOW}, which is why the screen failed"
+    );
+    assert_eq!(
+        r.reason,
+        quote::Reason::BareIdentifier,
+        "a Rust target and a bare span is the plain-identifier rule"
+    );
+    let line = r.render();
+    assert!(
+        line.starts_with("QUOTE_TRIAGE "),
+        "prefix distinguishes it: {line}"
+    );
+    assert!(!line.starts_with("QUOTE_MISMATCH"), "and never a verdict");
+    assert!(line.contains("39 lines away"), "states the gap: {line}");
+    assert!(line.contains(":40"), "names the fix target: {line}");
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn triage_row_count_equals_verdict_count_sam() {
+    // The anti-blindness assertion for this layer. A triage pass that silently explained fewer findings than the
+    // screen reported would make a hard triage look clean, which is the same failure the vacuity gate exists for
+    // one level up. Asserted over the real corpus, where targets genuinely fail to resolve for some citations.
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let rep = quote::screen_at(&r, &quote::default_docs(&r), r.root());
+    let rows = quote::triage_all_at(&r, &rep, r.root());
+    assert_eq!(
+        rows.len(),
+        rep.mismatches().len(),
+        "every mismatch must get exactly one explanation"
+    );
+    assert!(
+        !rows.is_empty(),
+        "the corpus currently has mismatches, so an empty triage means the tool broke"
+    );
+    // And each row must describe the verdict it came from, in order.
+    for (row, m) in rows.iter().zip(rep.mismatches()) {
+        assert_eq!(&row.mismatch, m, "row and verdict pair up positionally");
+    }
+}
+
+#[test]
+fn triage_reports_absent_identifier_as_a_wrong_claim_sam() {
+    // `absent_from_file` needs different prose from `in_file`: the first means the quote invented a name, the
+    // second means the coordinate moved. Reusing one message for both sends a reader to edit the wrong thing.
+    let dir = scratch("triage-absent");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        "fn entirely_other() {}\n",
+        "arena.rs:1",
+        "`made_up_name` is claimed",
+    );
+    assert_eq!(rep.mismatch, 1);
+    assert_eq!(rep.mismatches()[0].note, Note::AbsentFromFile);
+    let r = &quote::triage_all_at(&Repo::open(&dir), &rep, &dir)[0];
+    assert!(r.hits.is_empty(), "the name is nowhere in the target");
+    assert!(r.target_found, "the file exists, only the claim is wrong");
+    assert_eq!(r.nearest(), None);
+    assert!(
+        r.render().contains("nowhere in arena.rs"),
+        "and says so: {}",
+        r.render()
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn triage_hit_list_is_capped_but_nearest_is_not_sam() {
+    // Capping what is printed while keeping the full list is the useful half of this design: a symbol called
+    // two hundred times should not push two hundred numbers onto a screen, but the *nearest* occurrence still
+    // has to be found, and printing only the first six would make nearest the first six rather than the closest.
+    let dir = scratch("triage-cap");
+    // 99 filler lines first. Citing `arena.rs:1` only fails because line 1 does not hold the name; had the
+    // occurrences started there the citation would have passed and there would be no row to inspect.
+    let mut body = "padding\n".repeat(99);
+    for i in 1..=60 {
+        body.push_str(&format!("if rep_count_{i} == 0 {{ reused_symbol(); }}\n"));
+    }
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &body,
+        "arena.rs:1",
+        "`reused_symbol` appears often",
+    );
+    assert_eq!(rep.mismatch, 1, "the first occurrence is 99 lines away");
+    let r = &quote::triage_all_at(&Repo::open(&dir), &rep, &dir)[0];
+    assert_eq!(
+        r.hits.len(),
+        60,
+        "triage keeps every occurrence so `nearest` is the true nearest"
+    );
+    assert_eq!(r.hits.first(), Some(&100), "and they are in file order");
+    let shown = r.render();
+    assert!(
+        shown.contains("(+54 more)"),
+        "but prints at most {}: {shown}",
+        quote::TRIAGE_HITS
+    );
+    assert!(
+        shown.contains("nearest :100 is 99 lines away"),
+        "and names the nearest, not merely the first: {shown}"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn triage_row_for_an_unreadable_target_says_so_rather_than_absence_sam() {
+    // A target that cannot be resolved yields no hits for the same *reason* a missing symbol does, and reporting
+    // the latter message for the former would send a reader to rewrite prose that is fine. The screen itself
+    // declines to emit a verdict in this case, so a row is built directly: what is under test is the
+    // explanation, not a verdict the screen never makes.
+    let dir = scratch("triage-nofile");
+    let m = quote::Mismatch {
+        doc: "docs-sam/t.md".into(),
+        line: 1,
+        cite: "no_such_file.rs:40".into(),
+        ident: "some_symbol".into(),
+        span: None,
+        note: Note::AbsentFromFile,
+    };
+    let rep = Report {
+        spans: 1,
+        mismatch: 1,
+        events: vec![quote::Event::Quote(m.clone())],
+        ..Report::default()
+    };
+    let row = quote::Triage {
+        mismatch: m.clone(),
+        line_text: String::new(),
+        cited_line: 40,
+        window: QUOTE_WINDOW,
+        hits: Vec::new(),
+        target_found: false,
+        reason: quote::Reason::BareIdentifier,
+    };
+    let text = row.render();
+    assert!(
+        text.contains("could not be resolved to a file"),
+        "names the real problem: {text}"
+    );
+    assert!(
+        !text.contains("nowhere in"),
+        "and does not blame the prose: {text}"
+    );
+    let live = quote::triage_all_at(&Repo::open(&dir), &rep, &dir);
+    assert_eq!(
+        live.len(),
+        1,
+        "the pass still explains the verdict it was handed"
+    );
+    assert!(
+        !live[0].target_found,
+        "and reaches the same conclusion unaided: {}",
+        live[0].render()
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn claim_reason_matches_the_screen_on_a_cxx_macro_sam() {
+    // The C++ branch accepts an ALL_CAPS token only in parenthesised position, and a `__`-prefixed one outright.
+    // The triage label has to say which, because the first is usually a real quotation whose target moved while
+    // the second is usually a fabricated symbol. Both are driven through one fixture so a widening of either
+    // rule shows up here rather than as a mislabel.
+    let dir = scratch("triage-cxx");
+    write(
+        &dir.join("upstream/abc.hpp"),
+        "line one\nvoid f(int madvise(int x));\n",
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        "see `madvise(MADV_REAL_ENOUGH)` at abc.hpp:2\n\n\
+         and `__fib_totally_made_up` at abc.hpp:2\n",
+    );
+    let rep = quote::screen(&Repo::open(&dir), std::slice::from_ref(&doc));
+    let rows = quote::triage_all_at(&Repo::open(&dir), &rep, &dir);
+    let by = |ident: &str| {
+        rows.iter()
+            .find(|t| t.mismatch.ident == ident)
+            .map(|t| t.reason)
+    };
+    assert_eq!(
+        by("MADV_REAL_ENOUGH"),
+        Some(quote::Reason::MacroInExpression),
+        "a capitalised token inside parentheses is read as a macro quotation"
+    );
+    assert_eq!(
+        by("__fib_totally_made_up"),
+        Some(quote::Reason::DoubleUnderscore),
+        "a double-underscore name is accepted outright"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn verdict_key_ignores_note_and_span_wording_sam() {
+    // Two renderings of the same finding must compare equal, and a different citation of the same line must not.
+    // The message's trailing fields describe the target file, not the claim, so keying on them would turn a
+    // symbol moving from `absent_from_file` to `in_file` into a removal plus an addition.
+    let a =
+        "QUOTE_MISMATCH docs/x.md:7 -> arena.rs:12 [some_name] not on or near that line (in_file)";
+    let b = "QUOTE_MISMATCH docs/x.md:7 -> arena.rs:12 [some_name] in `a some_name b` not on or near that line (absent_from_file)";
+    let ka = quote::parse_verdict_line(a).expect("parses");
+    let kb = quote::parse_verdict_line(b).expect("parses");
+    assert_eq!(ka, kb, "note and span text are not part of the identity");
+    assert_eq!(
+        ka,
+        quote::verdict_key("docs/x.md", 7, "arena.rs:12", "some_name")
+    );
+    assert_ne!(
+        quote::parse_verdict_line(
+            "QUOTE_MISMATCH docs/x.md:7 -> arena.rs:99 [some_name] not on or near that line (in_file)"
+        ),
+        Some(ka),
+        "the coordinate is part of the identity, so a drift reads as a change"
+    );
+    // The lines a capture really holds that are not verdicts.
+    for not in [
+        "check-citations: upstream /tmp/x",
+        "   arena.rs:12                       fn some_name() {}",
+        "check-citations: 10 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=3 quote_mismatch=1",
+        "QUOTE_TRIAGE docs/x.md:7 -> arena.rs:12 [some_name] (bare identifier)",
+    ] {
+        assert_eq!(
+            quote::parse_verdict_line(not),
+            None,
+            "only a QUOTE_MISMATCH verdict parses: {not}"
+        );
+    }
+}
+
+#[test]
+fn rendered_verdicts_parse_back_to_their_own_keys_sam() {
+    // Round trip over the real corpus, which is the only way to be sure the parser and the printer describe the
+    // same grammar: a capture is text, so `--diff` is exactly this function applied to it.
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let rep = quote::screen_at(&r, &quote::default_docs(&r), r.root());
+    let rendered: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    let keys: Vec<Option<String>> = rendered
+        .iter()
+        .map(|l| quote::parse_verdict_line(l))
+        .collect();
+    let bad: Vec<&String> = rendered
+        .iter()
+        .zip(&keys)
+        .filter(|(_, k)| k.is_none())
+        .map(|(l, _)| l)
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "{} rendered verdict(s) do not parse back: {:?}",
+        bad.len(),
+        bad.first()
+    );
+    let want: Vec<String> = rep.mismatches().iter().map(|m| m.key()).collect();
+    let got: Vec<String> = keys.into_iter().flatten().collect();
+    assert_eq!(got, want, "the structured key and the parsed key agree");
+}
+
+#[test]
+fn diff_verdicts_names_what_moved_sam() {
+    // The point of `--diff`: a count that changes is a fact, a set that changes is a to-do list.
+    let base = "\
+check-citations: upstream /tmp/x
+QUOTE_MISMATCH docs/a.md:1 -> arena.rs:10 [alpha] not on or near that line (in_file)
+QUOTE_MISMATCH docs/a.md:2 -> arena.rs:20 [beta] not on or near that line (in_file)
+QUOTE_MISMATCH docs/a.md:3 -> arena.rs:30 [gamma] not on or near that line (absent_from_file)
+check-citations: 9 citations; out_of_range=0 unvendored=0 absent=0 quote_spans=6 quote_mismatch=3
+";
+    let now = vec![
+        "QUOTE_MISMATCH docs/a.md:1 -> arena.rs:10 [alpha] not on or near that line (in_file)"
+            .to_string(),
+        // beta's coordinate moved: one removal, one addition, on the same prose line.
+        "QUOTE_MISMATCH docs/a.md:2 -> arena.rs:25 [beta] not on or near that line (in_file)"
+            .to_string(),
+        "QUOTE_MISMATCH docs/a.md:4 -> arena.rs:40 [delta] not on or near that line (in_file)"
+            .to_string(),
+    ];
+    let d = quote::diff_verdicts(base, &now);
+    assert_eq!(
+        d.added,
+        vec![
+            "docs/a.md:2 -> arena.rs:25 [beta]".to_string(),
+            "docs/a.md:4 -> arena.rs:40 [delta]".to_string(),
+        ],
+        "a moved coordinate and a brand new finding are both additions"
+    );
+    assert_eq!(
+        d.removed,
+        vec![
+            "docs/a.md:2 -> arena.rs:20 [beta]".to_string(),
+            "docs/a.md:3 -> arena.rs:30 [gamma]".to_string(),
+        ]
+    );
+    assert_eq!(
+        d.unparsed, 0,
+        "header and summary lines are ignored, not counted"
+    );
+    assert!(!d.is_empty());
+    let text = d.render(quote::DIFF_LIMIT);
+    assert!(text.contains("added (2)"), "{text}");
+    assert!(text.contains("removed (2)"), "{text}");
+    // Reconstructing a verdict list from the baseline's own keys and diffing it against the baseline is the
+    // identity case, and it must be reported as "no change" rather than as an empty block: a reader who cannot
+    // tell those apart cannot tell a broken diff from a clean one.
+    let round_tripped: Vec<String> = quote::verdict_keys(base)
+        .iter()
+        .map(|k| format!("QUOTE_MISMATCH {k} not on or near that line (in_file)"))
+        .collect();
+    let same = quote::diff_verdicts(base, &round_tripped);
+    assert!(same.is_empty(), "keys round trip through the message shape");
+    assert!(same.render(quote::DIFF_LIMIT).contains("no change"));
+}
+
+#[test]
+fn diff_render_is_capped_and_says_so_sam() {
+    // A cap that truncates silently is worse than a wide report, because the reader cannot tell the two apart.
+    let base = String::new();
+    let now: Vec<String> = (0..40)
+        .map(|i| {
+            format!(
+                "QUOTE_MISMATCH d.md:{i} -> a.rs:1 [sym_{i}] not on or near that line (in_file)"
+            )
+        })
+        .collect();
+    let d = quote::diff_verdicts(&base, &now);
+    assert_eq!(d.added.len(), 40);
+    let text = d.render(3);
+    assert!(
+        text.contains("... 37 more"),
+        "the withheld count is named: {text}"
+    );
+    assert_eq!(
+        text.matches("sym_").count(),
+        3,
+        "and only `limit` rows print"
+    );
+}
+
+#[test]
+fn rule_text_matches_the_window_the_screen_applies_sam() {
+    // `RULE` is prose, and prose about a constant rots when the constant moves. The one number the text commits
+    // to is the window, so tie it to `QUOTE_WINDOW` and to observed behaviour rather than to a reader's eye.
+    assert!(
+        quote::RULE.contains("+-12"),
+        "the rule names twelve lines because the constant is twelve"
+    );
+    assert_eq!(quote::QUOTE_WINDOW, 12);
+    assert!(
+        quote::RULE.contains("citation-check:ignore"),
+        "the escape hatch has to be findable from the rule text"
+    );
+    assert!(
+        quote::RULE.contains("`arena.rs:6109`"),
+        "and so does the fact that a dotted span is not a bare identifier"
+    );
+    // Behaviour check: a line with two numbered citations is exempt, exactly as the text claims.
+    let dir = scratch("rule-two-cites");
+    write(&dir.join("fibmalloc-core/src/arena.rs"), "fn alpha() {}\n");
+    write(&dir.join("fibmalloc-core/src/util.rs"), "fn beta() {}\n");
+    let doc = dir.join("docs-sam/t.md");
+    write(&doc, "see arena.rs:1 and util.rs:1 for `alpha`\n");
+    let rep = quote::screen(&Repo::open(&dir), &[doc]);
+    assert_eq!(
+        rep.spans, 0,
+        "two numbered citations decline the screen, per RULE item 1"
+    );
+    assert_eq!(rep.mismatch, 0);
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn cli_triage_and_rule_and_diff_flags_work_sam() {
+    // The flags are the interface a human uses, so the library tests above are not enough: a flag that parses
+    // but is never handed to the screen would pass every test written so far. Also pins the placement rules the
+    // runner depends on, which only a process-level check can see.
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    // Repo-relative, because `run_cli` sets the working directory to the root and the screen resolves explicit
+    // DOC arguments against it. An absolute path also screens, but it is not the shape a capture holds.
+    let f = "scripts/quote-selftest-sam.md";
+
+    let rule = run_cli(&r, &["--rule"]);
+    assert_eq!(rule.status, 0, "--rule is informational: {:?}", rule.stderr);
+    assert!(rule.stdout.starts_with("The quote screen"));
+    assert!(rule.stdout.contains("+-12"));
+    assert_eq!(
+        rule.stderr, "",
+        "--rule needs no repository, so it says nothing else"
+    );
+
+    // `--rule` must work where the tree cannot even be found, which is the point of handling it first.
+    let stranded = {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(std::env::temp_dir())
+            .env_remove("FIBMALLOC_REPO")
+            .env_remove("CARGO_MANIFEST_DIR")
+            .env_remove("UPSTREAM")
+            .arg("--rule");
+        run_capture(cmd, 60, "fib-quote-sam --rule")
+    };
+    assert_eq!(
+        stranded.status, 0,
+        "the rule is a property of the tool, not of the tree: {:?}",
+        stranded.stderr
+    );
+
+    let t = run_cli(&r, &["--full", "--triage", f]);
+    assert_eq!(t.status, 0, "triage changes no verdicts: {:?}", t.stderr);
+    let verdicts = t.stdout.matches("QUOTE_MISMATCH ").count();
+    let rows = t.stdout.matches("QUOTE_TRIAGE ").count();
+    assert_eq!(
+        verdicts, FIXTURE_MISMATCHES,
+        "the fixture still yields three"
+    );
+    assert_eq!(rows, verdicts, "one explanation per finding");
+    let lines: Vec<&str> = t.stdout.lines().collect();
+    assert!(
+        lines
+            .last()
+            .is_some_and(|l| l.starts_with("check-citations:")),
+        "the summary stays last for the runner's `tail -1`: {:?}",
+        lines.last()
+    );
+    // Order: every verdict precedes every explanation, so the log's verdict block is unchanged.
+    let last_verdict = lines.iter().rposition(|l| l.starts_with("QUOTE_MISMATCH "));
+    let first_triage = lines.iter().position(|l| l.starts_with("QUOTE_TRIAGE "));
+    assert!(
+        match (last_verdict, first_triage) {
+            (Some(v), Some(ti)) => v < ti,
+            (None, None) => true,
+            (None, Some(_)) => false,
+            (Some(_), None) => true,
+        },
+        "verdicts then triage, never interleaved"
+    );
+
+    // Diffing a capture against itself is the empty case, and must be reported as such.
+    let d = run_cli(&r, &["--full", "--diff", f]);
+    // The fixture is not a capture of the corpus, so a diff against it is just a comparison: what matters is
+    // that the flag runs, prints a QUOTE_DIFF block, and leaves the exit code alone.
+    assert_eq!(d.status, 0, "{:?}", d.stderr);
+    assert!(
+        d.stdout.contains("QUOTE_DIFF"),
+        "the diff is reported: {:?}",
+        d.stdout
+    );
+    assert!(
+        d.stdout
+            .lines()
+            .last()
+            .is_some_and(|l| l.starts_with("check-citations:")),
+        "and it too keeps the summary last"
+    );
+    let plain = run_cli(&r, &["--full", f]);
+    let only_verdicts: Vec<&str> = plain
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH "))
+        .collect();
+    let triaged_verdicts: Vec<&str> = t
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH "))
+        .collect();
+    assert_eq!(
+        only_verdicts, triaged_verdicts,
+        "--triage must not alter one byte of the parity-compared verdict stream"
+    );
+
+    // A flag that needs a path and has none is a usage error, not a default-corpus run.
+    let bad = run_cli(&r, &["--diff"]);
+    assert_eq!(
+        bad.status, 2,
+        "a dangling --diff cannot screen anything: {}",
+        bad.stderr
+    );
+    assert!(bad.stderr.contains("--diff needs a captured log path"));
+}
+
+#[test]
+fn hand_invoked_binary_still_finds_the_repository_sam() {
+    // `repo::root` documents the manifest sibling as baked in at build time. It was runtime-only, so invoking a
+    // built binary by hand reported "repository not found" and sent the reader to set FIBMALLOC_REPO for a tool
+    // already sitting inside the tree it audits. This is the regression test for that, and it has to clear the
+    // two inherited variables cargo sets for a spawned test but not for a shell command.
+    let bin = quote_bin();
+    let out = {
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.current_dir(std::env::temp_dir())
+            .env_remove("FIBMALLOC_REPO")
+            .env_remove("CARGO_MANIFEST_DIR")
+            .arg("--rule");
+        run_capture(cmd, 60, "hand-invoked fib-quote-sam")
+    };
+    assert_eq!(
+        out.status, 0,
+        "--rule never needs the tree: {:?}",
+        out.stderr
+    );
+    // Now the flag that does need it. Before the fix this was `repository not found` with exit 2.
+    let probe = {
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.current_dir(std::env::temp_dir())
+            .env_remove("FIBMALLOC_REPO")
+            .env_remove("CARGO_MANIFEST_DIR")
+            .args(["--full", "--diff", "/nonexistent-capture-sam"]);
+        run_capture(cmd, 60, "hand-invoked fib-quote-sam --diff")
+    };
+    assert!(
+        !probe.stderr.contains("repository not found"),
+        "discovery must reach the sibling checkout without help: {:?}",
+        probe.stderr
+    );
+    assert_eq!(
+        probe.status, 2,
+        "and the unreadable capture is then the only complaint: {:?}",
+        probe.stderr
+    );
+    assert!(
+        probe.stderr.contains("cannot read"),
+        "which is stated plainly: {:?}",
+        probe.stderr
+    );
 }

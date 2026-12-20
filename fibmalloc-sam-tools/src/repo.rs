@@ -19,9 +19,13 @@
 //!
 //! 1. `FIBMALLOC_REPO`, if it names a real repository. An explicit override always wins, and a caller that set it
 //!    to a nonexistent path gets a failure rather than a silent fallback to a different tree.
-//! 2. The sibling of the crate that was compiled, from `CARGO_MANIFEST_DIR`. Cargo bakes this in at build time,
-//!    so it names the checkout the gate was built from even when the process runs elsewhere, which is what makes
-//!    `cargo test` from the workspace root work without environment setup.
+//! 2. The sibling of the crate that was compiled, from `CARGO_MANIFEST_DIR` *baked in at build time* by
+//!    [`option_env!`], with the variable of the same name as a fallback. Cargo sets that variable for the
+//!    compilation and for the test processes it spawns, but not for a binary invoked by hand, so reading it at
+//!    runtime alone made the second rule apply only under `cargo test` while this text claimed the build had
+//!    baked it in. The discrepancy was measured rather than argued: `./target/debug/fib-quote-sam --triage
+//!    rs-fibmalloc/...` from the workspace root answered `repository not found`, which sent a reader to set an
+//!    environment variable for a tool whose binary is already sitting inside the tree it audits.
 //! 3. Walking up from the working directory, which still serves a plain checkout of the library on its own, with
 //!    no tooling crate beside it.
 
@@ -38,11 +42,16 @@ pub fn root() -> Option<PathBuf> {
         let p = PathBuf::from(v);
         return is_repo(&p).then_some(p);
     }
-    // `CARGO_MANIFEST_DIR` for anything built from the tooling crate is that crate's directory, and the library
-    // is its sibling. For a build from the library alone the variable points at the library's own manifest
-    // directory, whose sibling test misses the marker and falls through to the walk-up below.
-    if let Some(v) = std::env::var_os("CARGO_MANIFEST_DIR") {
-        let sibling = PathBuf::from(v).join("..").join(REPO_DIR);
+    // Baked in by `option_env!` so the value survives a hand-invoked binary, which cargo never hands a
+    // `CARGO_MANIFEST_DIR` at run time. The runtime variable is consulted second, because a binary copied out of
+    // its build tree should still answer for the checkout it is being run beside over the one it was compiled
+    // in, and because a relocated `target/` makes the baked path stale in exactly the case the variable exists
+    // to cover.
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .or_else(|| option_env!("CARGO_MANIFEST_DIR").map(PathBuf::from));
+    if let Some(v) = manifest {
+        let sibling = v.join("..").join(REPO_DIR);
         if is_repo(&sibling) {
             return Some(normalise(&sibling));
         }

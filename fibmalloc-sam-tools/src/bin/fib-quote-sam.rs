@@ -48,6 +48,9 @@ fib-quote-sam - check that backticked quotations appear where their citations po
   (no options)      screen the shell's default corpus: docs-sam/**.md and fibmalloc-core/src/**.rs
   DOC...            screen the named documents instead
   --show            print the cited line for every citation, for triaging a report
+  --triage          after each mismatch, print where the identifier actually is and what to change
+  --diff PATH       compare the verdict set against a captured log and name what moved
+  --rule            print the screen's accept rule and the three ways to satisfy it, then exit
   --fatal           exit 1 when any quote mismatch is found (default: report and exit 0)
   --full            emit every verdict line, not just the summary
   --selftest        assert the fixture's expected verdicts; takes no other arguments
@@ -55,6 +58,13 @@ fib-quote-sam - check that backticked quotations appear where their citations po
 
 Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mismatches with --fatal),
       2 when nothing could be screened, 1 for a --selftest assertion failure.
+
+Triage rows are prefixed QUOTE_TRIAGE and printed after the verdicts, never among them: the shell's log is
+byte-diffed against a capture, so an explanation must not be able to look like a finding.
+
+A `quote_mismatch` count that moves says the tree changed and nothing about how. `--diff` answers that: it
+reports verdict identities added and removed, keyed on document, line, citation and identifier, so a coordinate
+that drifted reads as one removal plus one addition on the same prose line rather than a net zero.
 ";
 
 /// The shell's preamble (`check-citations-sam.sh`), written to stderr.
@@ -172,13 +182,27 @@ fn selftest(repo: &Repo) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Print one usage error with the help text, on the two streams the existing arms already use: the complaint
+/// to stderr so it survives a `> log` redirect, the usage after it. Returns the shell's exit-2 skip code,
+/// which is what `run-gates-sam.sh` treats as "the stage did not run".
+fn usage_error(why: &str) -> ExitCode {
+    eprintln!("{why}");
+    eprint!("{USAGE}");
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     let mut show = false;
     let mut fatal = false;
     let mut full = false;
     let mut selftest_mode = false;
+    let mut triage = false;
+    let mut diff: Option<PathBuf> = None;
     let mut docs: Vec<PathBuf> = Vec::new();
-    for a in std::env::args().skip(1) {
+    // `peekable` so `--diff PATH` takes its argument from the same walk, and a trailing `--diff` with no path
+    // is a usage error rather than a silently ignored flag that screens the default corpus anyway.
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" => {
                 print!("{USAGE}");
@@ -188,10 +212,20 @@ fn main() -> ExitCode {
             "--fatal" => fatal = true,
             "--full" => full = true,
             "--selftest" => selftest_mode = true,
+            "--triage" => triage = true,
+            "--diff" => match args.next() {
+                Some(p) => diff = Some(PathBuf::from(p)),
+                None => return usage_error("fib-quote-sam: --diff needs a captured log path"),
+            },
+            "--rule" => {
+                // Answers the question a first triage run always asks, and the module source was the only place
+                // the answer was written, spread over the prose of five functions. Handled before the
+                // repository is discovered so it works from anywhere, including a tree the tool cannot audit.
+                println!("{}", quote::RULE);
+                return ExitCode::SUCCESS;
+            }
             other if other.starts_with('-') => {
-                eprintln!("unknown option: {other}");
-                eprint!("{USAGE}");
-                return ExitCode::from(2);
+                return usage_error(&format!("unknown option: {other}"));
             }
             other => docs.push(PathBuf::from(other)),
         }
@@ -235,6 +269,38 @@ fn main() -> ExitCode {
     if full || show {
         for e in &rep.events {
             println!("{}", e.render());
+        }
+    }
+    // Explanations before the summary, and after every verdict. Both halves of that placement are load-bearing:
+    // printing inside the event loop would interleave explanations with the shell's output and break the byte
+    // diff the parity gate performs, while printing after the summary would push it off the last line, which is
+    // what `run-gates-sam.sh:471` reads with `tail -1`. Asserted in `tests/quote_gate_sam.rs` rather than left
+    // to taste, because each mistake fails a different gate silently.
+    if triage {
+        for t in quote::triage_all(&repo, &rep) {
+            println!("{}", t.render());
+        }
+    }
+    // The diff is computed from the rendered verdicts rather than from the structured mismatches, so the same
+    // code path answers for a capture the shell wrote and a capture this port wrote: whatever prints a
+    // QUOTE_MISMATCH line is what `--diff` can consume. Placed before the summary for the same reason the
+    // triage rows are, and reported on stdout because it is a finding the log should carry.
+    if let Some(path) = &diff {
+        let Ok(base) = fs::read_to_string(path) else {
+            eprintln!("fib-quote-sam: cannot read {path:?}");
+            return ExitCode::from(2);
+        };
+        let now: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+        let d = quote::diff_verdicts(&base, &now);
+        if d.is_empty() {
+            println!(
+                "QUOTE_DIFF vs {}: {}",
+                path.display(),
+                d.render(quote::DIFF_LIMIT)
+            );
+        } else {
+            println!("QUOTE_DIFF vs {}:", path.display());
+            print!("{}", d.render(quote::DIFF_LIMIT));
         }
     }
     println!("{}", rep.summary());
