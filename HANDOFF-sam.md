@@ -32,16 +32,60 @@ library is listed as a member even though it is also the root package of its own
   binaries, because cargo otherwise stops at the first failing target and silently skips the rest); `gate_clippy`
   cold, 31 units checked, 0 warnings; `gate_fmt` reports drift, non-fatal (14 hunks: 13 `src/runner.rs`,
   1 `src/repo.rs`, all pre-existing - my additions are fmt-clean). Whole run ends **`GATES: all passed`** with
-  `doc=0 source_warnings=0` and `feature run-batch passed=393 failed=0 binaries=4` - G1 closed these two
+  `doc=0 source_warnings=0` and `feature run-batch passed=396 failed=0 binaries=4` - G1 closed these two
   (see below); before this session they were the only failures (`doc=1 features=1`).
 - Tools crate, unskipped: 250 pass / 0 fail / 1 ignored across seven binaries - bare 38, citation 27 (+1
   ignored), disasm 13, mutate 82, quote 47, runner 27, topology 16. Combined with the library release run
-  (376 + 11 + 11) that is 648 pass / 0 fail / 1 ignored.
+  (377 + 11 + 11) that is 651 pass / 0 fail / 1 ignored.
+- Library after U8a: debug lib 379 pass / 0 fail, release lib 377, `--all-features` lib 374, `--all-features`
+  whole-crate 396 across 4 result-line binaries. The release/debug gap is still exactly 2 (the same two
+  `#[cfg(debug_assertions)]` narrowing tests), which is the profile-neutrality check on U8a's three new tests -
+  none of them is `cfg`-gated, unlike four of U7's default-magazine tests.
 - `gate_fmt` drift is pre-existing, 14 hunks, 13 in `src/runner.rs` and 1 in `src/repo.rs`. `tests/runner_gate_sam.rs`
   is rustfmt-clean. It stays a separate commit by design; `fmt` has always been reported-not-fatal.
 - Citation audit after the G12 commits: 72 files, 2854 coords, `hard=0`, drift 957 compared / 0 changed.
   Re-run after G1: `fib-quote-sam --full` = 3391 citations, `out_of_range=0`, `quote_mismatch=104` (baseline);
   `fib-bare-sam` = 42 files, 6264 citations, `0 range failures`.
+  Re-run after U8a: 3425 citations, `quote_mismatch=104` (still baseline, set byte-identical), `out_of_range=0`,
+  `hard=0`; `fib-bare-sam` = 42 files, 6365 citations, 0 range failures.
+
+## U8a (closed this session)
+
+Landed `Arena::pop` and `Arena::ts_pop` (`arena.rs:5974`-`:6080`), the six upstream `pop`/`ts_pop` declarations
+at `arena.hpp:1091`-`:1128` collapsed to two Rust methods. This is the site `ArenaState::release`'s deviation
+note had been pointing at - "when U7/U8 add `Arena::free`, that is where the token appears" (`arena.rs:5165`) -
+so U8a is where the `(&mut ArenaState, &Owner<'_>)` shape from shape decision 1 first runs against a real free
+caller instead of existing only in prose. Three new tests, none `cfg`-gated. Full write-up:
+`rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md` section 29.
+
+Landed as two commits, code then docs, following the `8c58f81` precedent so the README state anchor names a
+commit that actually contains the work: `5f7236f` (`arena.rs`, `arena_test.rs`) and `5bf7237` (README, lane doc).
+
+Three things worth carrying forward from how this went:
+
+1. **A scoping claim was wrong and the fix is recorded rather than quietly edited.** The pre-work plan deferred
+   `__containing_block` as blocked on a missing region-level `run_at`. It is not blocked: `run_at(range, p)`
+   (`arena.hpp:666`) composes from the landed `window_of` (`arena.rs:5607`) plus `ArenaState::run_at`
+   (`arena.rs:4683`). So `push`, `__hot_pop`, `__hint_pop`, `__pop_known` and `__containing_block` are landable
+   now as U8b. Only `launder` (`sync_remote`) and `__maybe_drain` (`__remote_drain`) genuinely wait on U12.
+2. **The quote screen cross-checks every backtick on a line against every citation on that line**, inside a
+   +/-12-line window from the range start, and table rows are exempt. Writing a name list on the same line as a
+   line range therefore asserts every one of those names occurs near that range's start. That is how U8a's first
+   full-pipeline run failed `gate_tests` (4 `quote_gate_sam` parity tests, 104 -> 109) and how it caught a real
+   content error: I had put `__maybe_drain` inside `arena.hpp:955`-`:1128` when it lives at `:1499`. Check with
+   `cargo run -q -p fibmalloc-sam-tools --bin fib-quote-sam -- --full` before spending two minutes on the whole
+   runner.
+3. **Commit ordering and `git checkout` both cost recoveries here.** I first amended the code commit after
+   writing a README anchor that named it, which turned the anchor into a dead hash; splitting code and docs
+   commits and writing the anchor last means it can name a hash that already exists. Then `git checkout
+   README.md` destroyed uncommitted doc edits when I meant only to unstage them - the work survived because the
+   dangling amended commit was still in the reflog. To unstage, use `git restore --staged` or `git reset`;
+   `git checkout -- <path>` discards the working tree.
+
+The anchor was itself the staleness defect section 28 named: it read `6d822ad` while the ledger on the same page
+said 44 landed, and `6d822ad` defines zero `pop`/`ts_pop` (verified with `git show 6d822ad:fibmalloc-core/src/arena.rs
+| grep -c 'fn ts_pop'` = 0). Measuring also found `arena_test.rs` listed at 9,495 lines when HEAD already had
+9,518, stale from an earlier session rather than from this unit.
 
 ## G1 (closed this session)
 
@@ -223,4 +267,7 @@ Earlier this session, before the authorship work: pid-scoped bare temp dir (`00d
 1. Read `rs-fibmalloc/docs-sam/fibmalloc-tools-workspace-sam.md` (the full record) then this file.
 2. `git -C rs-fibmalloc log --oneline -1` and `git log --oneline -1` - confirm the pointer matches.
 3. Re-run the command block above; expect the gate counts in "Verified state".
-4. Only then touch the arena defect A, in the arena lane, not as a drive-by.
+4. Next arena unit is U8b: `push`, `__hot_pop`, `__hint_pop`, `__pop_known`, `__containing_block`, in that
+   dependency order (the last three need the region-level `run_at(range, p)` wrapper over `window_of` +
+   `run_at`, which is landable, not blocked). Do `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; the
+   claim was released when U8a landed. `launder` and `__maybe_drain` stay blocked on U12 and must not be stubbed.
