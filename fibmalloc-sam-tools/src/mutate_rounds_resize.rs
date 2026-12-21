@@ -35,9 +35,11 @@
 //! `resize_grow_past_the_harden_ceiling_...`, `resize_grow_by_one_past_a_full_grant_...`, and
 //! `resize_leaves_no_owner_on_any_arm_and_reenters_cleanly` landed: `killed=9 survived=3 bad=0 skipped=0
 //! restored=yes`, baseline 16 ok, kill paths `KILLED-RUNTIME=8 KILLED-COMPILE=1`, `equivalences asserted: 3`.
-//! Earlier runs for provenance: the first sweep measured `killed=4 survived=7 bad=1` against an 11-test
-//! baseline; after the engine fix `killed=5 survived=7 bad=0`; after `resize_at_exact_old_...` and
-//! `resize_grow_with_default_keep_clamps_...` (11:31Z) `killed=7 survived=5 bad=0`.
+//! That is the **dev** profile, which is what `mitts test` selects. The same round re-run under **release** at
+//! 14:21Z gives the same twelve verdicts; see the next section. Earlier runs for provenance: the first sweep
+//! measured `killed=4 survived=7 bad=1` against an 11-test baseline; after the engine fix `killed=5 survived=7
+//! bad=0`; after `resize_at_exact_old_...` and `resize_grow_with_default_keep_clamps_...` (11:31Z)
+//! `killed=7 survived=5 bad=0`.
 //!
 //! | mutant | predicted | measured |
 //! |---|---|---|
@@ -79,9 +81,34 @@
 //! trips the copy-bound contract at `:7201`. Both were measured in a scratch probe before being written down.
 //! The lesson is not that the earlier author was careless: an unreachable-looking arm is a claim about the
 //! *input* space, and the input space of a public API that takes a `usize` includes every `usize`. Probing the
-//! ceiling cases costs one test binary and would have closed both rows in the first draft. They are still
-//! unlabelled rather than marked `equiv`, so a profile that stops killing them shows up as a GAP instead of a
-//! satisfied claim.
+//! ceiling cases costs one test binary and would have closed both rows in the first draft.
+//!
+//! # The same sweep under release, which disproved a claim this file used to make
+//!
+//! The same round re-run through `FIBMALLOC_MUTATE_CMD=<wrapper adding --release>` at 14:21Z gives
+//! **`killed=9 survived=3 bad=0 skipped=0 restored=yes`**, baseline 16 ok, `KILLED-RUNTIME=8 KILLED-COMPILE=1`,
+//! `equivalences asserted: 3`. Identical to the dev table, mutant for mutant, and the release run also restores
+//! `arena.rs` byte-for-byte (`restored=yes`, re-verified by md5 against the saved original before this edit).
+//! One wording differs and only one: `grow: null fresh unchecked` reads `test process aborted` under release,
+//! because the process dies by signal mid-run and the summary line the harness parses never gets printed, while
+//! dev named the failing test. Same verdict, different evidence, correctly separated.
+//!
+//! That run falsified two annotations below, which had both said the kill was a *dev-profile fact* resting on
+//! `debug_assert!(fresh.len >= n)` at `:7201` and that release would let the mutant through. It does not:
+//!
+//! - `grow: off-by-one request` dies in release at the test's own
+//!   `assert_eq!(granted, 2 * FIB_UNIT)` inside
+//!   `resize_grow_by_one_past_a_full_grant_rounds_up_not_down` (`arena_test.rs`), failing left 4096 /
+//!   right 8192. That is the test's assertion, not a debug-only check.
+//! - `grow: null fresh unchecked` dies in release with SIGSEGV (cargo: `signal: 11`) at the copy, and dev at
+//!   `:7201`.
+//!
+//! The off-by-one case is the one worth keeping. The kill is profile-independent **only because the assertion
+//! pins the exact grant**; had it been written `assert!(granted >= n)` the mutant would pass in release, since
+//! serving 4096 bytes for a 4097-byte request is precisely what an equality excludes and an inequality allows.
+//! Attributing the kill to the library's `debug_assert!` was a guess about my own test that a five-minute run
+//! would have checked. Rows stay unlabelled rather than `equiv`, which now means something better than it did:
+//! not "expected to survive somewhere" but "killed in both profiles we can measure".
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -213,8 +240,11 @@ const RESIZE_MUTANTS: &[Mutant] = &[
     .compile(),
     // KILLED-RUNTIME, and the reason it used to survive is recorded in the module header: the arm needs no
     // exhaustion. `usize::MAX` is refused inside `allocate` (`arena.rs:6566`), so `fresh.ptr` is null through
-    // the public API. In the dev profile the mutant dies on the copy-bound `debug_assert!` (`:7201`), which is
-    // why the kill is reported as a runtime abort rather than as one of this test's own assertions.
+    // the public API. Killed in BOTH profiles, measured 14:21Z: dev aborts on the copy-bound `debug_assert!`
+    // (`:7201`) and release dies with SIGSEGV (`signal: 11`, cargo's wording) at the copy. No assertion in a
+    // test can catch this one, because with the guard dropped `resize` is undefined before it returns; the
+    // harness counts a crash as a kill, which is the only sound classification for it (`mutate.rs`, the
+    // aborted-test arm that reports "test process aborted (null/UB dereference or panic)").
     Mutant::new(
         "grow: null fresh unchecked",
         "resize",
@@ -223,8 +253,12 @@ const RESIZE_MUTANTS: &[Mutant] = &[
     ),
     // KILLED-RUNTIME. The 11:31Z run had this as a GAP because the claim that bin rounding hides it was never
     // tested; `n = FIB_UNIT + 1` is the boundary where rounding does *not* hide it (`push(n - 1)` grants less
-    // than `n`), so the mutant trips `:7201`. Like every `equiv` row in this battery the result is
-    // profile-bound: a release build has no runtime check at `:7201`, so the kill is a dev-profile fact.
+    // than `n`), so the mutant trips `:7201`. An earlier note here called that a dev-profile fact and said a
+    // release build had no runtime check. Measured false at 14:21Z: release kills it too, at the test's own
+    // `assert_eq!(granted, 2 * FIB_UNIT)` in `resize_grow_by_one_past_a_full_grant_rounds_up_not_down`
+    // (`arena_test.rs`; left 4096 right 8192). The kill survives the
+    // profile only because that assertion pins an exact size; rewrite it as `granted >= n` and the mutant
+    // passes in release while still dying in dev. Worth remembering when a "robust" assertion is loosened.
     Mutant::new(
         "grow: off-by-one request",
         "resize",
