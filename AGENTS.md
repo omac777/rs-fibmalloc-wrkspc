@@ -14,6 +14,16 @@ unverified statements - including claims about my own tools that were wrong in t
 - A number in prose is a promise. `grep -c`, `wc -l`, and the citation gates are cheap; being wrong is not.
 - When you correct yourself, say what the earlier claim was and what falsified it. Silent rewriting
   destroys the audit trail that makes the rest of this project's evidence meaningful.
+- **When you record why a test caught something, name the assertion that fires and verify it in each
+  profile you claim.** Recording only "this kill is a dev-profile fact" is not a mechanism. I wrote that
+  twice about the RESIZE GAPs, attributing both to `debug_assert!(fresh.len >= n)` at `arena.rs:7201`, and
+  both attributions were wrong: release kills the off-by-one mutant on my own
+  `assert_eq!(granted, 2 * FIB_UNIT)` in `resize_grow_by_one_past_a_full_grant_rounds_up_not_down`, which
+  is not a debug-only check. The failure was not checking my own test, which is the cheapest thing in the
+  repo to check. The consequence is not just a wrong comment: the kill is profile-independent *only while
+  that assertion stays an equality*, so a future reader who loosens it to `>=` silently makes the claim
+  true in the opposite direction. A note that says "dev-only" invites a reader to trust the wrong thing in
+  the wrong place, and a note that says "robust" without naming the guard is the same error dressed up.
 
 ## 2. Do not write shell or Python harnesses
 
