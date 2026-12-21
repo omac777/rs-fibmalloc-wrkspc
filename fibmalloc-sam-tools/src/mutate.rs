@@ -225,6 +225,51 @@ pub fn parse_fn_sig(line: &str) -> Option<FnSig> {
     })
 }
 
+/// The line a signature's opening brace actually lands on, given the index of its `fn` line. rustfmt wraps a
+/// long parameter list so `pub fn f(` and `) -> T {` sit on different lines; `ArenaState::release`
+/// (`arena.rs:5167`-`:5173`) is that shape.
+///
+/// Walks the declaration forward to the first line carrying a `{`, and refuses anything that means the
+/// declaration ended without a body: a `;` terminator (a prototype, which must not inherit the *next*
+/// function's body), a blank line, a comment, or an `=` default. Returns the signature line itself when it
+/// already has the brace, which is every single-line signature, so callers that only ever see one stay on the
+/// path they were written against.
+pub fn decl_brace_line(lines: &[String], idx: usize) -> Result<usize, String> {
+    let mut n = idx;
+    while n < lines.len() && !lines[n].contains('{') {
+        let t = lines[n].trim();
+        if t.ends_with(';') || t.is_empty() || t.starts_with('/') || t.contains('=') {
+            return Err(format!(
+                "no opening brace before the body starts (stopped on line {})",
+                n + 1
+            ));
+        }
+        n += 1;
+    }
+    if n >= lines.len() {
+        return Err("no opening brace before the end of the file".to_string());
+    }
+    Ok(n)
+}
+
+/// The signature `parse_fn_sig` should be given for a target string: for a wrapped declaration that is the
+/// `fn` line joined with the parameter lines up to the brace, because `parse_fn_sig` requires the brace on the
+/// text it parses and a lone `pub fn f(` is not a signature it can read.
+pub fn joined_sig(lines: &[String], idx: usize) -> Result<String, String> {
+    let end = decl_brace_line(lines, idx)?;
+    Ok(lines[idx..=end].join(" "))
+}
+
+/// The name a target string denotes, tolerant of a wrapped signature. `last_ident` returns the empty string for
+/// `pub fn release(` because that line does not parse; this is the form scope validation should use when the
+/// signature may span lines.
+pub fn target_fn_name(lines: &[String], idx: usize) -> String {
+    joined_sig(lines, idx)
+        .ok()
+        .and_then(|j| parse_fn_sig(&j))
+        .map_or_else(String::new, |s| s.name)
+}
+
 /// Characters the lexical skipper treats as significant. Backtick is included so a stray one still consumes
 /// exactly one character through the fallback branch instead of being swallowed by a run of plain text.
 fn special(c: char) -> bool {
@@ -462,29 +507,12 @@ pub fn fn_span(text: &str, sig: &str) -> Result<Span, String> {
     }
     let idx = hits[0];
     // A signature whose opening brace sits on a later line (`pub fn f(` / params / `) -> T {`) is the wrapped
-    // form. Two things follow: `parse_fn_sig` needs the brace, so it cannot parse the declaration line on its
-    // own, and the body span must start at the brace, not at the `fn`. Walk the *declaration* forward to the
-    // first line carrying a brace (bounded so it cannot run past the signature into the body: a blank line, a
-    // comment, or an `=` default are all stops), validate the joined signature once, and take the body offset
-    // from the brace line. A single-line signature has `brace_line == idx`, so the join is a no-op and every
-    // existing round resolves exactly as before.
-    let mut brace_line = idx;
-    while brace_line < lines.len() && !lines[brace_line].contains('{') {
-        let t = lines[brace_line].trim();
-        // A declaration ending in `;` is a prototype or trait method with no body: the walk must not run on
-        // into the next function's body, which parse_fn_sig would then accept as this one's.
-        if t.ends_with(';') || t.is_empty() || t.starts_with('/') || t.contains('=') {
-            return Err(format!(
-                "signature {:?} has no opening brace before its body starts (line {}): a wrapped signature \
-                 must not end in a semicolon, a default, or a comment",
-                want, brace_line
-            ));
-        }
-        brace_line += 1;
-    }
-    if brace_line >= lines.len() {
-        return Err(format!("signature {:?} is never followed by a brace", want));
-    }
+    // form; `decl_brace_line` is the one rule for finding it, shared with the scope check in `dry_run` so the
+    // two cannot disagree about whether a scope is real. A single-line signature returns `idx` unchanged, so
+    // every existing round resolves exactly as before.
+    let brace_line = decl_brace_line(&lines, idx)
+        .map_err(|e| format!("signature {want:?} {e}"))?
+        .min(lines.len() - 1);
     let parsed = parse_fn_sig(&lines[idx..=brace_line].join(" ")).ok_or_else(|| {
         format!(
             "line {} is not a parsable fn signature: {}",
@@ -2055,19 +2083,29 @@ pub fn dry_run(view: &RoundView<'_>, root: &Path) -> Result<Report, EngineError>
                 detail: format!("degenerate span of {} line(s)", span.lines()),
             });
         }
-        let sig = parse_fn_sig(text.lines().nth(span.start_line - 1).unwrap_or_default());
-        match sig {
-            Some(s) if s.name == last_ident(t.sig) || t.sig.contains(&s.name) => {}
-            Some(s) => {
-                return Err(EngineError::Scope {
-                    target: t.key.to_string(),
-                    detail: format!("span resolves to {}, not the named function", s.name),
-                });
-            }
-            None => {
+        // Parse the declaration as a whole: a wrapped signature does not parse line by line, and rejecting it
+        // here would make a real, resolvable scope look like prose. `target_fn_name` uses the same
+        // `decl_brace_line` rule the span came from, so the two agree on where the signature ends.
+        let name_lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let got = target_fn_name(&name_lines, span.start_line - 1);
+        let want = last_ident(t.sig);
+        let want = if want.is_empty() {
+            t.sig.trim_end_matches('(').trim()
+        } else {
+            &want
+        };
+        match (got.is_empty(), got == want || t.sig.contains(&got)) {
+            (true, _) => {
                 return Err(EngineError::Scope {
                     target: t.key.to_string(),
                     detail: "signature line does not parse as an fn".to_string(),
+                });
+            }
+            (false, true) => {}
+            (false, false) => {
+                return Err(EngineError::Scope {
+                    target: t.key.to_string(),
+                    detail: format!("span resolves to {got}, not the named function"),
                 });
             }
         }
