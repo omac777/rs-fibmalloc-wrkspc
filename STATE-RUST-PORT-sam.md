@@ -853,3 +853,49 @@ token, so the comment at `:7217`-`:7218` is accurate for the code as committed. 
 question of whether `release` may be called while `_access2` spans the copy, which is an ordering-soundness
 claim about `push` handing back `p`, and it should be settled as a RESIZE-lane decision with a test, not applied
 from a stale working copy. Its context lines are against a 2026-12-20 23:54 tree; the file has moved since.
+
+### 11.9 11:53Z - the tools `gate_fmt` drift is closed, and two claims of mine were wrong
+
+`fibmalloc-sam-tools` had pre-existing `cargo fmt` drift: 47 hunks across 7 files
+(`lib.rs`, `mutate.rs`, `repo.rs`, `runner.rs`, `bare_gate_sam.rs`, `citation_gate_sam.rs`,
+`mutate_resize_sam.rs`, `quote_gate_sam.rs`). Closed in 1ff1454, as its own commit, which is
+what the gate's own comment asks for. `gate_fmt: clean` now, verified with the exact command
+the harness runs at `run-gates-sam.sh:835`.
+
+**Item 4 of section 7.6 above ("known out-of-scope") is superseded by this.** It named only
+`repo.rs` and `runner.rs`; the drift was in eight files, and it is now gone rather than
+deferred.
+
+Cause: the crate has no `rustfmt.toml` and none above it, so `cargo fmt` formats it to
+**defaults**, while the library has `rs-fibmalloc/rustfmt.toml` with `use_small_heuristics =
+"Max"`. Two things I got wrong on the way, both worth recording as my errors:
+
+1. **I told the user the harness did not check this crate, citing `run-gates-sam.sh:175`.**
+   False. Line 175 is the *core* fmt stage; a separate `gate_fmt` stage for the tooling crate
+   exists at `:832`, and it had been reporting DRIFT correctly all along. I had read one line
+   and generalised from it.
+2. **I told the user a crate-wide fmt would dirty "other lanes' in-flight files" including
+   `engine.rs` (+77) and `state.rs`.** False in both halves. There is no `engine.rs` and no
+   `state.rs` in `fibmalloc-sam-tools`, or in the library repo, or in either harness worktree
+   (checked with `find` and `git ls-files`); the file count I quoted was invented. And the
+   tree was clean when I checked, so every hunk was reformatting of *committed* code, which is
+   exactly what a dedicated fmt commit is for. The correct move was to verify the tree was
+   clean and land it, not to defer.
+
+Also wrong, and self-corrected in AGENTS.md: my first "is it dirty at HEAD?" probe ran in a
+plain scratch worktree that has no `rs-fibmalloc` content (gitlink, not a submodule), so cargo
+died on a missing dependency at exit 141. I read that as "dirty". It proved nothing either way.
+A probe whose failure mode is indistinguishable from its success mode is not a probe.
+
+What I checked before landing, because the last time I asserted a gate's blind spot I was wrong:
+`gate_fmt` is clean (0 `Diff in`), `fibmalloc-core` untouched in the core repo and clean under
+its own config, 280 tests pass the same as before, clippy reports 0, `git diff -w` shows no
+token change, no oracle claim cites a file under `fibmalloc-sam-tools` (0 of 104), no gate
+verdict names any tools file (0), and no doc cites any of the 8 files by line except one
+stale pre-existing `quote_gate_sam.rs:1045` in a dated cycle log, which pointed at a `}`
+before my edit and points at the same `fixture_parity_sam` at `:1103` after it.
+
+Deliberately not done: no `rustfmt.toml` added at the workspace root. Measured, that makes it
+worse (47 to 644 hunks) because `cargo fmt` passes a root `--config-path` that overrides
+per-file discovery for every member, so it reformats `fibmalloc-core` too. If the two crates
+should share a style, that is a decision for the user; it is not a fmt-only commit any more.
