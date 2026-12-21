@@ -1161,3 +1161,70 @@ declaration; that was verified by running the bare gate, not assumed. On the cit
 "citation 29", but the gate file is byte-identical between `2640171` and here (`git diff` is empty, 31
 `#[test]`, one `#[ignore]`, so 30 run), which means the 11.13 run was already passing 30 and the note
 transcribed one low. Not worth rewriting 11.13 for; recorded here so the current figure has a source.
+
+### 11.15 23:33Z - row 2 (free) B-half: the sweep claim was true, the matrix claim was half false
+
+Row 2 (`free it`) sat at `B ½` on the section 11.2 recorded reason, the same two-part shape as rows 1 and 3:
+*"no level-1 matrix, no mutation sweep"*. Row 1's two halves had both measured false (11.14), so I audited
+this row's halves separately rather than assuming the pattern repeated. They did not. One half was true and
+needed work; the other was a prior mislabel of mine that needed correcting.
+
+**"No mutation sweep" was true, and I closed it.** Unlike row 1, where a matrix had already landed before the
+absence note, here the sweep genuinely did not exist. I hand-authored the FREE round over `ArenaState::release`
+and the `pop`/`ts_pop` wrappers (`fibmalloc-sam-tools/src/mutate_rounds_free.rs`), the third such round after
+RESIZE and ALLOC and the first whose target has a wrapped signature (that is why `fn_span` was widened,
+`ac9ebd3`). Thirty-five behavioural mutants, no compile-claimed arms.
+
+**"No level-1 matrix" is true but the reason it was *stated* was partly my error.** A prior summary had
+called `tests/uc_slice_test.rs` the row-2 level-1 matrix. It is not. Its own header describes it as "thin and
+tall", one scenario per capability, and 11.4-11.6 records it as the level-0 slice. Measured against the file,
+`uc_slice_test.rs` (`4a3306c`) carries thirteen `pop`/`ts_pop` assertions across eight UC cases (double-free,
+foreign-free, null polarity, churn); that is real level-0 coverage, not a level-1 drill-down, and there is no
+free-specific level-1 matrix file (allocate has `uc01_sizes_test.rs`, resize has `uc02_realloc_test.rs`, free
+has none). So the README's "no level-1 matrix" claim stands. The correction matters because the wrong framing
+had been used to argue breadth was already met.
+
+**The sweep, first pass: `killed=24, survived=11, bad=0`.** Eleven survivors, no bad mutants. I did not label
+them equivalences on the strength of surviving a run, because 11.11 records that the RESIZE lane labelled
+two survivors `equiv` on "no input can kill this" arguments and both later had killing inputs. Instead each
+survivor got a structural source proof or a gap test.
+
+**Four proved equivalent, each on a structural fact, not an input argument.**
+`scrub value dropped`: `_scrub` is assigned at `arena.rs:5265` and never read, a dead binding whose value is
+unobservable. `size source flipped`: `Lengths::get` returns its `capacity` argument unconditionally in this
+profile (`runs.rs:221`, the `__default_redzone == false` erasure), so both arms of the `cls` test denote the
+same value, `r.capacity as usize`. `ts_pop null guard dropped`: dropping the guard routes `ts_pop(null)` into
+`release(null)`, which returns `false` at `:5182` and writes no `ArenaState` field first, exactly what the
+guard did; the sibling `pop null guard dropped` is *not* equivalent and was killed, because pop's guard returns
+`true`, so the asymmetry lives in the two guards' constants (`:1095`/`:1115`), not in an input. `huge tombstone
+dropped`: the tier-3 tombstone conjunct is dominated, taken earlier by the `:807` park branch for a live
+unfrozen grant and nullified by the `&& !frozen` action gate at `:814` otherwise. Each proof is pinned by a
+static test in `mutate_free_sam.rs` (`scrub_binding_is_still_dead_sam`,
+`size_source_flip_is_equal_by_the_lengths_erasure_sam`,
+`ts_pop_null_fallthrough_returns_false_but_pop_true_sam`,
+`huge_tombstone_clause_is_dominated_by_park_and_frozen_gate_sam`), so a claim that stops holding fails
+loudly rather than rotting into a comment.
+
+**Seven were real gaps, each killed by a new dedicated test** in `fibmalloc-core/src/arena_test.rs`:
+`release_refuses_an_interior_offset_within_a_classed_run` (slot index sign, dev-profile OOB panic on the
+mutant), `release_drops_a_frozen_retiring_direct_rather_than_parking_it`,
+`release_drops_an_over_cap_direct_instead_of_caching_it`,
+`release_clears_an_unclassed_temporal_memo_by_its_rank_key`,
+`release_does_not_quarantine_a_frozen_retiring_whole_grant`,
+`pop_parks_a_whole_grant_rather_than_quarantining_it`,
+`ts_pop_quarantines_a_whole_grant_rather_than_parking_it`. One of these (the frozen whole-grant witness) first
+panicked because I froze a still-tracked window; the fix was to call `untrack_window` before setting `frozen`,
+which is what the real freeze protocol does and what the `tracked == !frozen` debug invariant demands. The test
+was wrong, not the code.
+
+**Re-sweep: `killed=31, survived=4, bad=0, skipped=0, restored=yes`,** and the four survivors are exactly the
+four labelled equivalences, zero unlabelled survivors. `arena.rs` carries no mutation marker after the run.
+The full library suite is 421 passed with the new tests; the static FREE gate is 11 passed; the whole
+`fibmalloc-sam-tools` suite is clean across all sixteen binaries with no failures after I formatted my three
+owned files to the workspace edition (the residual crate `gate_fmt` drift is the pre-existing `lib.rs` module
+reorder and `mutate_alloc_sam.rs`, neither touched this round, both non-fatal per 11.9).
+
+**Row 2 clears `B ½` to `B ✓`, score 63 to 75, capability mean 32.14 to 33.04 (about 33 %),** on the same basis
+row 4 used: a mutation sweep plus named unit tests, with the arm's guard exits each witnessed, and no level-1
+matrix. That is honest about what row 2 does and does not have: the level-0 slice, the release_/pop_ unit
+battery (47 `release_`, 58 `pop_`-substring), and a sweep whose only survivors are provable equivalences.
