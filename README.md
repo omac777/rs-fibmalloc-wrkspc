@@ -22,7 +22,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 |---|---|---|---|---|---|---|---|---|
 | 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::allocate` | the public entry point |
 | 2 | free it | ✓ | ✗ | ✓ | ½ | **63** | `Arena::pop` / `ts_pop` | entry point, drop discipline |
-| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 13 unit cases + RESIZE sweep `killed=7 bad=0` | entry point; 2 sweep GAPs (null fresh, bin-straddling request) |
+| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 16 unit cases + RESIZE sweep `killed=9 bad=0` (13:36Z) | entry point; 0 sweep GAPs (both closed by probing the input space, not by a fixture) |
 | 4 | shrink a block in place | ✓ | ✗ | ✓ | ½ | **63** | same, in-place arm; `every_class_edge_shrinks_in_place_and_keeps_its_prefix` is 22 tier edges, and `resize_at_exact_old_...` pins the `n == old` boundary the sweep needed | entry point; the `n < old` mutant is now killed |
 | 5 | zeroed allocation (`calloc`) | ½ | ✗ | ✗ | ✗ | **13** | metadata zeroing only | zeroed-grant path + entry |
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** | emergent from class grants (UC-07) | aligned family + release pair |
