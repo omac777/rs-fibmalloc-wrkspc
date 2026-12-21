@@ -31,40 +31,46 @@
 //!
 //! # Measured outcome, and the re-run that changed one row
 //!
-//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize` re-run 2026-12-21 at 11:21Z, after the engine fix:
-//! 83.2s, `killed=5 survived=7 bad=0 skipped=0 restored=yes`, baseline 11 ok, kill paths
-//! `KILLED-RUNTIME=4 KILLED-COMPILE=1`. The first sweep, before it, measured `killed=4 survived=7 bad=1`.
-//! The interesting part is still where measurement disagreed with prediction:
+//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize` re-run 2026-12-21 at 11:31Z, after the engine fix
+//! and after `resize_at_exact_old_...` / `resize_grow_with_default_keep_clamps_...` landed: 78.7s,
+//! `killed=7 survived=5 bad=0 skipped=0 restored=yes`, baseline 13 ok, kill paths
+//! `KILLED-RUNTIME=6 KILLED-COMPILE=1`. The first sweep measured `killed=4 survived=7 bad=1` against an
+//! 11-test baseline; the re-run after only the engine fix measured `killed=5 survived=7 bad=0`. The
+//! interesting part is still where measurement disagreed with prediction:
 //!
 //! | mutant | predicted | measured |
 //! |---|---|---|
 //! | null arm: wrong size requested | kill | KILLED-RUNTIME via `resize_null_is_a_plain_allocation_...` |
 //! | foreign arm: guard dropped | kill | KILLED-RUNTIME via the foreign and interior tests |
 //! | zero-size arm: guard dropped | kill | KILLED-RUNTIME via `resize_to_zero_...` |
-//! | shrink arm: no return | kill | KILLED-RUNTIME via both shrink tests |
+//! | shrink arm: no return | kill | KILLED-RUNTIME via both shrink tests and the exact-`old` test |
 //! | zero-size arm: extent is n not 0 | equivalent | SURVIVED, as claimed |
 //! | copy: bound ignores the new size | equivalent | SURVIVED, as claimed |
 //! | grow: original released at n | equivalent | SURVIVED, as claimed |
-//! | copy: bound is keep alone | **kill** | SURVIVED, a real GAP: every grow case has `keep <= old` |
-//! | shrink: n < old | equivalent | SURVIVED, but *mislabelled*: `n == old` is simply never passed |
+//! | copy: bound is keep alone | **kill** | KILLED-RUNTIME, the process aborts; the default-`keep` grow is the input |
+//! | shrink: n < old | **kill** | KILLED-RUNTIME via `resize_at_exact_old_...`, which is the `n == old` input |
 //! | outer: guard held across push | compile-kill | KILLED-COMPILE, `error[E0499]`; was BAD-MUT, see below |
 //! | grow: null fresh unchecked | equivalent | SURVIVED, *mislabelled*: the arm is never entered |
 //! | grow: off-by-one request | equivalent | SURVIVED, *mislabelled*: bin rounding is unproven here |
 //!
-//! Two conclusions, neither flattering to the first draft. Four survivors had been labelled `equiv`, which
-//! asserts no input can kill them, when each in fact had a known killing input; they are unlabelled now so the
-//! engine reports them as GAPs. And the BAD-MUT row was never a bad mutant: `compile_re` and `error_code_re`
-//! matched cargo's wording while `Runner::default` runs mitts, which prints `rustc::E0499` and
-//! `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in `mutate.rs` at
-//! `bb76ad0`, and the re-run above is the proof: the same mutant, same source, now reads KILLED-COMPILE and
+//! Three conclusions, none of them flattering to the first draft. Four survivors had been labelled `equiv`,
+//! which asserts no input can kill them, when each in fact had a known killing input; they were unlabelled so
+//! the engine would report them as GAPs, and two of the four are now kills. The `copy: bound is keep alone`
+//! kill is an **abort**, not an assertion failure: `bytes = keep = usize::MAX` makes the copy run off the end of
+//! the grant, so the mutant is caught by crashing rather than by a predicate. That is still a kill and it is the
+//! strongest available evidence that the clamp is load-bearing, but it is recorded here as a crash because a
+//! future reader should not mistake it for a clean assertion. And the BAD-MUT row was never a bad mutant:
+//! `compile_re` and `error_code_re` matched cargo's wording while `Runner::default` runs mitts, which prints
+//! `rustc::E0499` and `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in
+//! `mutate.rs` at `bb76ad0`, and the re-run is the proof: same mutant, same source, now KILLED-COMPILE and
 //! `bad` drops to 0. A harness that cannot see a compile failure reports it as neither kill nor survive, which
 //! is how a real guarantee about the type system sat invisible for a whole sweep.
 //!
-//! Four GAPs remain, each with a known killing input that the §9.7 matrix does not yet contain: a grow with
-//! `keep > old` (the `min` clamp is never exercised), an exact-`old` resize (`n == old` takes the grow path,
-//! not the in-place arm), an arena driven to exhaustion mid-grow so `fresh.ptr` is null, and a request
-//! straddling a bin boundary. They are left unlabelled rather than called equivalent, so the engine keeps
-//! naming them.
+//! Two GAPs remain, and both need a condition the harness cannot arrange cheaply rather than a missing input:
+//! `grow: null fresh unchecked` needs the arena driven to exhaustion mid-grow so `push` returns null, and
+//! `grow: off-by-one request` needs a request that straddles a bin boundary, where the tier's rounding means no
+//! ledger assertion distinguishes `push(n)` from `push(n - 1)`. They are left unlabelled rather than called
+//! equivalent, so the engine keeps naming them.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -162,21 +168,24 @@ const RESIZE_MUTANTS: &[Mutant] = &[
         "let _accepted = self.pop(p, n);",
     )
     .equiv(),
-    // ------------------------------------------------------ survivors that are GAPS, not equivalences
-    // Deliberately unlabelled. `equiv` would claim the mutant cannot be killed; these can, and the input that
-    // kills them is known. Every grow-path test in the matrix uses `keep <= old`, so `min(keep, old)` reduces
-    // to `keep` and the clamp is never exercised - the missing case is a grow with `keep > old`.
+    // ------------------------------------------------------ GAPs that became kills
+    // Left unlabelled on purpose rather than called `equiv`, which would claim no input can kill them. Both now
+    // have one, in `fibmalloc-core/src/arena_test.rs`. Every grow-path test originally used `keep <= old`, so
+    // `min(keep, old)` reduced to `keep` and the clamp was never exercised; `resize_grow_with_default_keep_clamps_`
+    // passes `usize::MAX`, which makes the mutant copy `usize::MAX` bytes and abort the process. Measured 11:31Z:
+    // KILLED-RUNTIME.
     Mutant::new(
         "copy: bound is keep alone",
         "resize",
         "let bytes = keep.min(old).min(n);",
         "let bytes = keep;",
     ),
-    // ------------------------------------------------------ expected survivors, each one a stated hole
-    // NOT an equivalence, and I labelled it one first. `n == old` is a genuinely different behaviour - it takes
-    // the grow path instead of the in-place arm - and mouse's probe `probe_resize_at_exact_old` kills the
-    // equivalent edit via `assert_eq!(r, o.ptr)`, with `uc02_realloc_test.rs:444` proving the shape at scenario
-    // altitude. The unit matrix simply never passes `n == old`. Left unlabelled so the report calls it a GAP.
+    // ------------------------------------------------------ the `n == old` boundary
+    // NOT an equivalence, and I labelled it one first. `n == old` is a genuinely different behaviour: it takes the
+    // in-place arm instead of the grow path. Mouse's `probe_resize_at_exact_old` makes the same point, but it
+    // lives in `scripts/`, which no sweep runs, so the mutant survived while a probe said it should not. The
+    // killing input is now a unit test, `resize_at_exact_old_takes_the_in_place_arm_and_does_not_move`, and the
+    // label stays off so the report still has to earn its silence.
     Mutant::new("shrink: n < old", "resize", "if n <= old {", "if n < old {"),
     // The grow path re-borrows `self`, so the token must be released first. Shadowing instead of dropping keeps
     // the `gate` field borrow live (the destructuring at `arena.rs:7151` is what ties `Owner`'s lifetime to that
@@ -192,7 +201,12 @@ const RESIZE_MUTANTS: &[Mutant] = &[
     .compile(),
     // Unexercised rather than equivalent: nothing drives the arena to exhaustion mid-grow, so `fresh.ptr` is
     // never null and the arm's early return never runs. A near-full arena grown past its ceiling would kill it.
-    Mutant::new("grow: null fresh unchecked", "resize", "if fresh.ptr.is_null() {", "if false {"),
+    Mutant::new(
+        "grow: null fresh unchecked",
+        "resize",
+        "if fresh.ptr.is_null() {",
+        "if false {",
+    ),
     // Unexercised, and this one hides a possible real defect rather than merely a missing test: if the
     // dedicated tier rounds a request up to its bin, `push(n-1)` can still grant `>= n` bytes, so no ledger
     // assertion distinguishes it. §9.7's own bin-rounding case shows the tier does round. Killing it needs a
