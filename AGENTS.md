@@ -229,3 +229,31 @@ Agent memory here is keyword-AND retrieval only, so an entry is findable only if
 words a later searcher will type. Put the searchable nouns in the first line, one topic per entry, and
 never store a conclusion about files that a command can recompute - that conclusion goes stale the moment
 the tree moves, and nothing will tell you.
+
+## 10. Gates need oracles that can be wrong
+
+Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of these were measured, not assumed.
+
+- **A frozen count is a claim about a tree nobody can rebuild.** `104` matched no tree at all: the capture came
+  from a dirty working tree, and the port over a clean worktree at the closest commit `7918341` reports 105.
+  Derive the expectation from what the capture *asserts*, claim by claim, so prose growth and honest repair
+  both pass and only a lost finding fails. A count floor (124 > 104) does not catch a screen gone blind on one
+  citation; a per-claim rule does. Proven by deleting a single `munmap` ident from the screen and watching the
+  gate name it.
+- **A capture with no revision stamp is not evidence.** Every oracle needs the commit it came from in the file.
+  `fibmalloc-sam-tools/tests/data/quote-full-sam.log` carries its provenance and the disagreement, measured, in a
+  header comment. Anything that lives only under ignored `target/` is a one-machine claim: a fresh clone skips
+  the comparison silently and reports green. Do not write "checked in under `target/`" in prose either, because
+  that is a contradiction on its face.
+- **One rule should need no oracle at all.** Every verdict the screen prints must be literally explained by its
+  own citing line: the line carries both the citation string and the identifier as a whole word. A capture can
+  never catch an invented or replayed finding, because it only says what was found once. `quote::unexplained_verdicts`
+  is that rule and it holds for all 123 current verdicts with no baseline to compare against.
+- **`Path::starts_with` is not a root-membership test when `..` can appear.** A `../..` leg makes the components
+  line up while the path leaves the tree, which is how a citation escaped the repo root. Decide membership
+  lexically on normalised components (fce2141), not with `starts_with`.
+- **`fib-quote-sam --diff <capture>` exists; use it before hand-comparing logs.** It prints `added (n), removed (n)`
+  plus the named verdicts, which is the shape this whole repair needed and had no tool for.
+- **`absent` is the one summary counter the working directory moves**, 233 from `rs-fibmalloc/` against 217 from
+  this root, because bare-name candidate resolution searches from the CWD. Quote it with the root attached or not
+  at all. The other five counters do not move.
