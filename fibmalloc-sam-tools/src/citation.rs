@@ -639,14 +639,17 @@ type MemoEntries = Vec<(String, Arc<[PathBuf]>)>;
 /// for every later spelling of it, which is the same class of bug the qualified-path check exists to prevent.
 ///
 /// Shelved by basename with the spellings linear inside, rather than a map on a tuple key, so a lookup borrows
-/// the citation's own strings. A tuple key needs an owned copy per lookup, and with ~1700 clusters against ~40
-/// distinct names that is thousands of allocations made purely to discover an answer already in the map.
-/// A single name is cited in only a handful of spellings, so the inner scan stays short.
+/// the citation's own strings. A tuple key needs an owned copy per lookup, and the corpus has thousands of
+/// clusters, so that is thousands of allocations made purely to discover an answer already in the map. The
+/// ratio that makes this worth it - clusters to distinct spellings - is asserted live by
+/// `gate_resolver_work_sam` rather than recorded here, because a number written into a comment stops being true
+/// the day someone adds a document. A single name is cited in only a handful of spellings, so the inner scan
+/// stays short.
 ///
 /// The answer is handed back as an `Arc` slice instead of a borrow or a `Vec` clone because callers keep the
 /// resolved list alongside its citation across two passes: parsing, then range-checking once the target files
 /// are read. A borrow would fight the memo's own mutability in the first pass, and a `Vec` clone would allocate
-/// on every one of the ~1700 hits, which is the cost being removed. A reference count is one increment.
+/// on every cache hit, which is the cost being removed. A reference count is one increment.
 #[derive(Default)]
 pub struct CandidateMemo {
     by_name: BTreeMap<String, MemoEntries>,
@@ -693,9 +696,9 @@ impl CandidateMemo {
 /// * `walks`: times a tree was walked to build an index. The index is built once per root, so this stays small
 ///   and its growth is the signal that reuse broke.
 /// * `resolutions`: candidate resolutions past the extension filter. Each costs roughly a dozen `join`
-///   allocations and a dozen `is_file` stats, so this is the counter that tracks cost. The corpus has ~1800
-///   clusters against ~160 distinct spellings, so a run resolving near the cluster count has thrown away the
-///   memo.
+///   allocations and a dozen `is_file` stats, so this is the counter that tracks cost. It should equal the
+///   number of distinct citation spellings in the corpus, which `gate_resolver_work_sam` recounts rather than
+///   assumes; a run resolving near the cluster count has thrown away the memo.
 /// * `blob_fetches` and `batch_processes`: counted together because the interesting quantity is their ratio.
 ///   Many blobs through one process is batching; one blob per process is the `git show` loop that cost ~500 ms,
 ///   and wall-clock alone cannot tell a small batched run from an accidentally unbatched one.
@@ -1509,8 +1512,8 @@ pub fn parse(repo: &Repo) -> Parsed {
     // names seventeen times over.
     let mut seen_external: BTreeMap<String, bool> = BTreeMap::new();
     // One resolution per distinct (name, spelling) pair. Deciding candidates means roughly a dozen filesystem
-    // probes per name, and the tree cites about 40 names across about 1700 clusters, so without this the same
-    // 40 questions are asked 1700 times.
+    // probes per name, and the tree cites a few dozen names across thousands of clusters, so without this the
+    // same questions are asked once per citation.
     let mut memo = CandidateMemo::default();
 
     for path in repo.scan_files() {
@@ -2345,9 +2348,10 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
     tally.drift_attempted = true;
 
     let mut batch = BlobBatch::new(repo.root());
-    // One baseline blob per distinct in-tree path, held for the whole run. The corpus cites about a dozen
-    // files that exist in git, against ~1640 resolved clusters, so the cache is what turns a per-citation
-    // cost into a per-file one.
+    // One baseline blob per distinct in-tree path, held for the whole run. The corpus resolves thousands of
+    // clusters against a few dozen files that exist in git, so the cache is what turns a per-citation
+    // cost into a per-file one; `gate_resolver_work_sam` asserts that ratio against a recount of the tree
+    // rather than a constant.
     let mut base_cache: BTreeMap<PathBuf, Option<Vec<String>>> = BTreeMap::new();
 
     for (cite, cands) in cites.iter() {

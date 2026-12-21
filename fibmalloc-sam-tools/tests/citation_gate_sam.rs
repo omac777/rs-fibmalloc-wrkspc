@@ -585,6 +585,56 @@ fn gate_prefilter_is_conservative_sam() {
     );
 }
 
+/// Every distinct way the corpus spells a citation name, plus the set of distinct in-tree files a drift run
+/// would fetch a baseline blob for, counted from the live tree by the same parser the engine uses.
+///
+/// Returns `(distinct (basename, as-written) pairs, clusters, distinct in-tree drift targets)`.
+///
+/// The filter chain mirrors `citation::parse` exactly - colon test, `citation-check:ignore` line,
+/// `may_have_citation`, then `parse_clusters` - because the callers assert equalities against that function's
+/// memo and against `drift`'s blob cache, and a recount that saw one line `parse` skipped would fail as a false
+/// alarm rather than as a defect. Target selection mirrors `drift`: `drift_target` picks one path per citation
+/// and the baseline is requested at most once per distinct path.
+fn distinct_spellings_sam(repo: &Repo) -> (usize, usize, usize) {
+    use std::collections::BTreeSet;
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut targets: BTreeSet<std::path::PathBuf> = BTreeSet::new();
+    let mut clusters = 0usize;
+    for path in repo.scan_files() {
+        let Ok(lines) = citation::read_lines(&path) else {
+            continue;
+        };
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains(':') || line.contains(citation::IGNORE_MARKER) {
+                continue;
+            }
+            if !citation::may_have_citation(line) {
+                continue;
+            }
+            for c in citation::parse_clusters(
+                line,
+                Site {
+                    path: path.clone(),
+                    line: (i + 1) as u32,
+                    text: line.clone(),
+                },
+            ) {
+                clusters += 1;
+                seen.insert((c.file.clone(), c.qualified.clone()));
+                // A single-citation recount cannot resolve candidates the way the engine's memo does, so ask
+                // the resolver directly: this is the same `Repo::candidates` the memo wraps.
+                let cands = repo.candidates(&c);
+                if let citation::DriftTarget::Local(p) = citation::drift_target(&c, repo.root(), &cands)
+                    && p.is_file()
+                {
+                    targets.insert(p.to_path_buf());
+                }
+            }
+        }
+    }
+    (seen.len(), clusters, targets.len())
+}
+
 /// Bound the work a run performs, so a regression is caught by a number rather than by someone noticing lag.
 ///
 /// Wall-clock assertions are flaky on a shared board, and they also pass when a slow path is replaced by an
@@ -593,8 +643,9 @@ fn gate_prefilter_is_conservative_sam() {
 /// failing names its own regression:
 ///
 /// * `walks` bounded means index reuse. It grows when a `Repo` stops caching its per-root index.
-/// * `resolutions` far below `clusters` is the memo working. It climbing toward the cluster count means
-///   candidates are being recomputed per citation, which is the profile that made this tool slow.
+/// * `resolutions` equal to the distinct spellings, and far below the cluster count, is the memo working. It
+///   climbing toward the cluster count means candidates are being recomputed per citation, which is the profile
+///   that made this tool slow.
 /// * `batch_processes` of 1 against many blob fetches is the batching working.
 #[test]
 fn gate_resolver_work_sam() {
@@ -617,14 +668,39 @@ fn gate_resolver_work_sam() {
         "{} tree walks in one audit: the per-root index is not being reused (roots: upstream + external)",
         after_parse.walks
     );
-    // ~40 distinct cited names in this corpus. Allowing 200 leaves room for new names while still failing on
-    // the 1700-unresolved-lookups behaviour the memo exists to prevent.
-    assert!(
-        after_parse.resolutions <= 200,
-        "{} candidate resolutions for {} clusters: the per-name memo is not holding, so the same question is \
-         being asked once per citation",
+    // The memo's contract, stated as an equality rather than a ceiling: one candidate resolution per distinct
+    // (basename, as-written) pair, never one per cluster. `Repo::candidates` is the only thing that increments
+    // this counter and it is called only on a memo miss, so equality is the property, not a lucky measurement.
+    //
+    // This replaced `resolutions <= 200`, which was frozen against a corpus of about 40 names and went red on
+    // content growth with no defect anywhere - the same failure the bare gate had with its 44-file count. A
+    // derived expectation cannot rot that way; it moves with the tree it measures.
+    let (pairs, recount_clusters, drift_targets) = distinct_spellings_sam(&repo);
+    assert!(pairs > 0, "recount found no citations, so the comparison below is vacuous");
+    assert_eq!(
+        after_parse.resolutions, pairs,
+        "{} candidate resolutions for {} distinct citation spellings: the memo is not answering exactly once \
+         per spelling (near {} clusters means it was re-resolved per citation, which is the profile the memo \
+         exists to remove)",
         after_parse.resolutions,
+        pairs,
         parsed.tally.clusters
+    );
+    // Non-vacuity of the equality above: if the memo were dead, resolutions would approach clusters. Asserting
+    // the gap keeps a green run from meaning "the recount and the engine agree that every citation resolves \
+    // separately".
+    assert!(
+        pairs * 4 < parsed.tally.clusters,
+        "{} distinct spellings against {} clusters: the corpus barely reuses a name, so the equality above \
+         would pass even with no memo at all",
+        pairs,
+        parsed.tally.clusters
+    );
+    // The recount must see what the engine saw, or the shared filter chain has drifted.
+    assert_eq!(
+        recount_clusters, parsed.tally.clusters,
+        "recount and engine disagree on cluster count; the filter chain in distinct_spellings_sam no longer \
+         matches citation::parse"
     );
     assert!(
         after_parse.names_queried < parsed.tally.clusters * 3,
@@ -652,24 +728,34 @@ fn gate_resolver_work_sam() {
         dt.drift_compared > 0,
         "drift against HEAD compared no coordinates, which the tally must report as vacuous rather than clean"
     );
-    // Bounding blob fetches by cluster count is weak; bounding by file count is the real claim. This corpus
-    // has ~60 scanned files and cites ~40 names, so a few dozen blobs is correct and hundreds is a bug.
+    // Bounding blob fetches by cluster count is weak; bounding by the distinct files a run could fetch is the
+    // real claim. `base_cache` is keyed by path, so one path costs at most one request, and the recount above
+    // names that ceiling from the live tree. An un-cached run sails past it toward the cluster count. Asserted
+    // as `<=` rather than `==` because a target that exists but cannot be read is skipped by `drift` without a
+    // request - a coverage loss the vacuity checks own, not a caching regression.
     assert!(
-        after_drift.blob_fetches <= 120,
-        "{} baseline blob requests for a repository with {} scanned files: blobs are not cached per path",
+        drift_targets > 0,
+        "recount found no in-tree drift targets, so the caching claim below is vacuous"
+    );
+    assert!(
+        after_drift.blob_fetches <= drift_targets,
+        "{} baseline blob requests for {} distinct in-tree targets: blobs are not cached per path, so the same \
+         file is fetched once per citation",
         after_drift.blob_fetches,
-        dt.files_scanned
+        drift_targets
     );
     eprintln!(
         "work: parse {} names / {} walks / {} resolutions over {} clusters; drift {} blobs in {} process(es), \
-         {} coordinates compared",
+         {} coordinates compared; recount {} spellings / {} drift targets",
         after_parse.names_queried,
         after_parse.walks,
         after_parse.resolutions,
         parsed.tally.clusters,
         after_drift.blob_fetches,
         after_drift.batch_processes,
-        dt.drift_compared
+        dt.drift_compared,
+        pairs,
+        drift_targets
     );
 }
 
