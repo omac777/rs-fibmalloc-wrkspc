@@ -348,15 +348,19 @@ Earlier this session, before the authorship work: pid-scoped bare temp dir (`00d
 ## Resume checklist
 
 1. Read `rs-fibmalloc/docs-sam/fibmalloc-tools-workspace-sam.md` (the full record) then this file.
-2. `git -C rs-fibmalloc log --oneline -1` and `git log --oneline -1` - confirm the pointer matches.
+2. `git -C rs-fibmalloc rev-parse HEAD` and `git ls-tree HEAD rs-fibmalloc` - the two hashes must match.
+   Staging a doc file with `git add <file>` does not stage the submodule bump; a commit message can claim a
+   pointer moved while the index still holds the old one, which is exactly what happened at `4b2799c`.
 3. Re-run the command block above; the gate counts in "Verified state at handoff" are a record of
    that session and are superseded by the citation-pass section at the end of this file.
-4. U8b is landed (`1850961`), so the arena lane's remaining work is the queue drain and the remote side:
-   `present`, `consume`, `drain_inbox`, `sync_remote`, `pop_overflow`, plus `resize`, `freeze`, `launder`,
-   `reclaim_subtree` and the rest of the 25 names listed in `README.md`. `launder` (`sync_remote`) and
-   `__maybe_drain` (`__remote_drain`) stay blocked on U12 and must not be stubbed; `freeze` stays a gap
-   because hand-setting `frozen` violates `release_run`'s tracked-state invariant. Do
-   `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; the claim was released when U8a landed.
+4. U9 is landed (`7918341`), so the arena's remaining phase-4 work is 17 names, not 25: `resize` (U10),
+   `freeze` / `reset_page` (U11), the eight U12 remote names, `launder` and `__maybe_drain` (the U8 members
+   whose bodies reach `sync_remote` / `__remote_drain`), `__adopt_worker` and `__release_worker_cache` (U7 tail),
+   `reclaim_subtree` (permanent skip, `SUBTREE_RECLAIM` off) and `__arena()` (needs no body). Next unit is U10:
+   `resize` calls `__size_of_alloc`, which landed with U9, so it is the first unblocked row. `launder`
+   (`sync_remote`) and `__maybe_drain` (`__remote_drain`) stay blocked on U12 and must not be stubbed; `freeze`
+   stays a gap because hand-setting `frozen` violates `release_run`'s tracked-state invariant. Do
+   `locks-sam.sh acquire fibmalloc-core/src/arena.rs` first; this session's claim was released at exit.
 
 ## Citation-quality pass, the quote tooling surfaces, and one real defect
 
