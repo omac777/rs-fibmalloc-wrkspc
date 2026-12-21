@@ -127,6 +127,49 @@ Four things worth carrying forward:
    `// SAFETY:` comment, which measured false for `arena.rs` (106 of 148) and true for the other five files; the
    claim is now the measurement, with the counting window stated because the answer changes with it.
 
+## U9 (closed this session, 2026-12-21)
+
+Landed the eight-function foreign/const block, upstream `arena.hpp:1131`-`:1182`, as `size_of_alloc`,
+`shared_size_of_alloc`, `present`, `is_valid_block`, `has_provenance`, `total_usage`, `total_usage_of_class`,
+`available_buffer`, plus a private `const_owner` helper (`arena.rs:6075`). Code is `7918341`. The ledger moved 49
+to **57 of 74**, 17 names remaining. Six new tests (`arena_test.rs:10155` onward), none `cfg`-gated. Full write-up:
+`rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md` section 31.
+
+Four things worth carrying forward:
+
+1. **The U12 blocker I had been describing was wrong, and the call graph is the thing that corrected it.** Last
+   session's "next unit" note (below, retained for the record) named `present`/`consume`/`drain_inbox`/
+   `sync_remote`/`pop_overflow` as remote-side candidates and said `sync_remote` and `__remote_drain` were the
+   U12-blocked pair. Reading `arena.hpp` says something different and more useful. `present` is **not** a remote
+   name; it landed with U9. `consume` (`arena.hpp:1381`) calls `__hot_pop`, `__hint_pop`, `__pop_known` and
+   `release`, which are all landed now, so it is not blocked on missing callees at all. The real edge is
+   `reset_page` (`arena.hpp:1297`, U11) calling `sync_remote()` at `arena.hpp:1308`, which makes the plan's
+   U11 -> U12 sequencing the binding constraint, together with U12's two-thread stress done-when (§9.9). The
+   names `consume`, `drain_inbox`, `sync_remote`, `pop_overflow` and `__remote_push` are not five independently
+   landable units; they are the U12 batch. Framing them as waiting on primitives invites stubbing them, which is
+   the one thing this lane must not do to `launder` or `__maybe_drain`.
+2. **Two safe queries needed refusing Clippy's advice, in the code, with the reason.** `size_of_alloc`
+   (`arena.rs:6108`) and `has_provenance` (`:6169`) take a raw pointer and pass it to `lookup`/`extent`, never
+   dereferencing `p` itself. `clippy::not_unsafe_ptr_arg_deref` sees a raw-pointer argument reaching an `unsafe`
+   block and asks for `unsafe fn`. Both carry a targeted `#[allow(...)]` (`arena.rs:6107`, `:6168`) instead,
+   because marking them `unsafe fn` would state a caller precondition that does not exist and would break the
+   foreign-thread design where a non-owner reaches these through `&self`. Crate-level suppression was not used.
+3. **The golden captures are historical evidence, and the fix had to respect that.** `CLASS_PRECISE` in
+   `config.rs` shifted that file by five lines, which legitimately moved seven `QUOTE_MISMATCH` verdict
+   coordinates in `target/.harness-baseline-sam/quote-full-sam.txt` and `quote-show-sam.txt`. A full
+   regeneration produced current-tree output (737 lines) and contradicted the documented policy that the capture
+   records the retired shell run. So the old captures were restored from `$JCODE_SCRATCH_DIR` backups and only
+   those seven coordinates were moved; the shell-era summary (`3381 citations; out_of_range=0 unvendored=382
+   absent=140 quote_spans=444 quote_mismatch=104`) is intact, and `tests/quote_gate_sam.rs` passes all 60
+   including the three capture comparisons. `--full --diff` and `--show --diff` both report **no change in the
+   set of verdicts**. The current tree renders 3714 / 499 / 737 with `quote_mismatch=104` unchanged.
+4. **Appending the two docs created quote verdicts, and the fix was prose order.** After lane §31 and the plan
+   §8 status block went in, the screen read `quote_mismatch=107` and `=105`: the gate anchors a citation on the
+   identifier cluster *immediately before* it, so `__maybe_drain` ... `` `arena.hpp:1075` `` reads as a claim
+   that line 1075 mentions `__maybe_drain`, when 1075 is the `sync_remote` call inside `launder`. Rewriting the
+   sentences so each named identifier sits directly beside its own coordinate cleared all three without touching
+   the capture. Worth knowing before the next prose append: write the anchor, then the coordinate.
+
 ## G1 (closed this session)
 
 The `doc` and `feature-run-batch` stages used to report a verdict from cargo's exit code and a single grepped
@@ -390,12 +433,48 @@ Library commits added this session, on top of U8b (`ae27e61`, `42021f5`, `185096
 `4b7c9f2`, `1b40a15`, `ba7ec95` - all documentation, no code moved. Parent commits: `0e28e3e`
 (tools-crate comment correction), `a0bb558` (pointer bumps).
 
-**On the next unit (the open thread, not started):** the remote-side candidates are `present`,
+**On the next unit (the open thread, not started):** *Superseded by the U9 section above. Kept verbatim
+because the framing was wrong and seeing how is the useful part.* The remote-side candidates are `present`,
 `consume`, `drain_inbox`, `sync_remote`, `pop_overflow`. Do NOT begin by assuming any of them
 is landable - this session's recurring lesson was mistaking "should pass / landable" for
 "measured". First dependency-check each against U12: `sync_remote` and `__remote_drain` (hence
 `launder`, `__maybe_drain`) are the U12-blocked pair and must not be stubbed. Land whichever of
 the five is genuinely unblocked; leave the rest as named gaps.
+
+## State at session exit (2026-12-21, measured not assumed)
+
+- Library `rs-fibmalloc`: HEAD `dc34129` == `origin/master`, pushed (`ba7ec95..dc34129`). Four commits this
+  session on top of U8b-era `ba7ec95`: `7918341` (U9 code), `463af55` (owner-mismatch comment repoint),
+  `439f68f` (`run-gates-sam.sh` doc-stage off-by-one), `dc34129` (README + lane + plan docs).
+- Parent `rs-fibmalloc-wrkspc`: gitlink `rs-fibmalloc` bumped to `dc34129`.
+- Arena lock: `scripts/locks-sam.sh` board shows `dromedary` holding `fibmalloc-core/src/arena.rs`; the
+  closing step below releases it, so treat "acquire first" on the resume checklist as live.
+- Tests, all re-run against the committed tree in four profiles: default release **396 / 0**, default debug
+  **398 / 0**, `run-batch` release **390 / 0**, `run-batch` debug **392 / 0**; `gate_test` 11 / 0 and
+  `mpsc_test` 11 / 0. `cargo +nightly fmt --check -p fibmalloc-core` clean; `cargo +nightly clippy --release
+  -p fibmalloc-core --all-targets -- -D warnings` clean.
+- Gate suites, re-run at `dc34129`: citation **27 / 0 / 1 ignored** (the 2 `DRIFT` findings seen mid-session were
+  my own uncommitted README edits, and they cleared the moment HEAD contained them - that gate compares the tree
+  against HEAD by design), quote **60 / 0**, bare 38 / 0, disasm 13 / 0, topology 16 / 0, mutate 82 / 0, runner
+  27 / 0 = **263 / 0 / 1**. Full `scripts/run-gates-sam.sh`: `GATES: all passed`, 262 parsed gate tests
+  (drift-vs-HEAD excluded there by design), citations_checked 3714, bare_checked 6785, `hard=0`.
+- Quote screen at `dc34129`: **3714 citations, `out_of_range=0`, `quote_spans=499`, `quote_mismatch=104`**,
+  737 lines. `--full --diff` and `--show --diff` against the shell-era captures both report **no change in the
+  set of verdicts**. The captures keep their shell-era totals (`3381 / 444 / 104`); only the seven legitimately
+  moved `QUOTE_MISMATCH` coordinates were refreshed, per the policy in README's Citation tooling section.
+- Structural citation audit: `hard=0`, `out_of_range=0`, `reversed=0`, `unresolved=0`. The 625 soft findings are
+  external `.py` / `.hpp` / pinned-revision references in files U9 did not touch.
+- `/mnt/rust-ramdisk` restored and writable; all builds this session used it as `CARGO_TARGET_DIR`.
+
+**On the next unit.** U10 (`resize`, `arena.hpp:1185`-`:1217`) is the next landable sub-unit, and U9 is the reason:
+`resize` reads the old length through `__size_of_alloc` (`:1189`), which did not exist before `7918341`. Its other
+callees are already landed (`push`, `pop`, `run_at`, `__fib_lookup`), the redzone arms are compile-time dead under
+`REDZONE = false`, and its partner `evict` landed early with U3. Its done-when is a table test (§9.7), not a
+concurrency test. U11 (`freeze`, `reset_page`, `purge`) follows, and U11 is where the remote driver stops being
+deferrable, because `reset_page` calls `sync_remote` at `arena.hpp:1308`. U12 is last and must land together with
+its two-thread stress (§9.9) or not at all. Also open from U9: plan §9.6's two-thread foreign-read test was not
+built, so `total_usage`/`is_valid_block`/`present` have no race coverage.
+Acquire the arena lock before starting; `scripts/locks-sam.sh` is the board.
 
 Scratch (`$JCODE_SCRATCH_DIR/harness-sam/`) holds three throwaway helper scripts from this
 session (`scan-shift-sam.py`, `check-doc-coords-sam.py`, `probe-profiles-sam.sh`). They are
