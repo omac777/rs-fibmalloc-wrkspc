@@ -71,15 +71,19 @@ Session root `~/milkv-titan-f45-vibe-jcode/` is **not** a git repository. Everyt
 | `rs-fibmalloc-wrkspc/rs-fibmalloc/` | **canonical library**: workspace submodule, branch `master`, remote `github.com/omac777/rs-fibmalloc` | 7382 lines, `resize` present |
 | `rs-fibmalloc-wrkspc/` | **canonical workspace** repo: tools, `docs-sam/`, gates | n/a |
 | `mutate-verify-sam/`, `mutate-head-sam/` | registered **git worktrees** of the library, detached HEADs `6398c5d` / `2dc024b` | 4428 lines, **no `resize`**: pre-U10 code |
-| `rs-fibmalloc-wrkspc/{probe,mut-crust,head-probe,headcensus}-sam/` | **plain file copies**, no `.git` at any level, `/probe-sam/` is gitignored | 7382 lines, looks current, edits are invisible to every repo |
+| `rs-fibmalloc-wrkspc/{probe,mut-crust,head-probe,headcensus,head20c}-sam/` | **plain file copies**, no `.git` at any level, `/probe-sam/` is gitignored | 7382, 7382, **7178**, absent, 7382 lines: mixed vintages, and edits are invisible to every repo |
 
-This is the single biggest way to silently lose work here:
+This is the single biggest way to silently lose work here. The set is not stable: `head20c-sam` appeared
+between two listings of the same directory inside one session, so count the copies again rather than
+trusting this table - `find . -name arena.rs -not -path '*/target/*'` is the only honest census.
 
-- `rg -l 'pub fn resize'` matches the file in three different trees. A hit proves nothing about which repo
-  you are in; only `git -C <path> rev-parse --show-toplevel` does, and it **errors** in the snapshot copies,
-  which is the tell that they are not tracked at all.
-- Editing a snapshot copy compiles and passes tests, then commits nothing. 53M + 46M + 14M + 636K of disk
-  is stale forks that can be `find`-matched as easily as the real file.
+- `rg -l 'pub fn resize'` matches the file in several different trees. A hit proves nothing about which
+  repo you are in; only `git -C <path> rev-parse --show-toplevel` does, and it reports the *workspace*
+  root for a snapshot copy rather than erroring, because the copy sits inside a tracked parent. That makes
+  it worse, not safer: the file looks tracked when the snapshot itself is not committed anywhere.
+- Editing a snapshot copy compiles and passes tests, then commits nothing. These copies occupy roughly
+  117M (`probe-sam` 53M, `mut-crust-sam` 46M, `head-probe-sam` 14M, `head20c-sam` 3.8M, `headcensus-sam`
+  636K) of stale forks that `find` matches as easily as the real file.
 - The git worktrees are the inverse trap: they are tracked, so `git status` works, but they are pinned to
   commits that **predate** U10, so code you expect to exist is absent, and a commit there lands on a
   detached HEAD nobody will ever merge.
