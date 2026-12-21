@@ -1058,3 +1058,43 @@ per mutant.)
 (25/12.5/0 per ✓/½/✗) rather than recollected: 425.0/14 = 30.357 -> 437.5/14 = **31.250**, so the
 headline goes 30 % -> 31 %. An intermediate note had 31.86; that was arithmetic done in my head off a
 wrong gate value and is wrong - the verified figure is 31.25.
+
+### 11.13 19:34Z - the bare gate *does* count a new integration binary; a second prior claim measured false
+
+While verifying the gitlink bump I ran the seven gate suites, and two in `bare_gate_sam` failed:
+`cli_default_sweep_satisfies_the_runner_contract_sam` and `cli_per_file_matches_the_shell_oracle_sam`, both
+naming exactly one extra file: `fibmalloc-core/tests/resize_exhaustion_sam.rs`. So the previous cycle's
+recorded check - "confirmed no gate has a hard exact count that would be broken by adding one
+`fibmalloc-core/tests/*.rs` integration binary" - was **false**, and the mechanism is worth writing down
+because it is a good gate, not a brittle one.
+
+**What actually fired.** The bare sweep's set is `git ls-files --cached --others --exclude-standard`, which
+covers `fibmalloc-core/tests/*.rs`. The gate does not pin a number, it pins a *set*: `expected_sweep()`
+(`bare_gate_sam.rs:1776`) = the frozen capture, kept to files still on disk, plus a declared
+`POST_CAPTURE_FILES` list (`:1753`, already holding three `uc*_test.rs`). `diff_sets` then reports files the
+port skipped and files it swept *beyond* the capture-plus-declaration; `extra.is_empty()` is what failed. The
+assert message even said "add the file to that list if the addition was intended". So the prior cycle checked
+the wrong property: it looked for a literal `== 457`-style count and found a floor, but the parity that
+breaks is set membership, not an integer.
+
+**The fix, and why it is the right one.** One line: add `fibmalloc-core/tests/resize_exhaustion_sam.rs` to
+`POST_CAPTURE_FILES` (`ea07ff6`). The list is the designed way to declare growth ("one line added to this
+list is the whole cost", `:1745`-`:1746`); deleting a swept file can never break the gate, adding one is
+meant to require a declaration. I did not need an oracle row for the new file: the per-file loop at
+`:1984` only walks files the *shell* captured, so a post-capture file is checked for presence-in-sweep and
+range-failure parity, not a frozen citation count. After the line, both tests pass and a full seven-suite
+run is green: bare 38, then 29/13/82/66/27/16, 0 failed, all 7 `*_gate_sam` binaries confirmed executed (the
+target count is itself a non-vacuity check at `run-gates-sam.sh:760`, `:778`).
+
+**Two smaller findings from the same pass.** (a) Clippy on `fibmalloc-sam-tools --tests` is clean (exit 0),
+and the new integration test passes standalone (1 ok, 0.03s). (b) The `fibmalloc-sam-tools` default-rustfmt
+drift is still there (the line-26 `use bare::{...}` hunk) and it **predates** my edit: the pre-change blob has
+the same single hunk at the same line, so `gate_fmt` (a non-fatal drift check, `run-gates-sam.sh:828`) was
+already drifting on this file. I left it alone; a reformat belongs in its own deliberate commit (AGENTS
+section 10), not drive-by noise on a one-line data change.
+
+**Net against the prior claims.** Two of them were wrong and are now corrected here: (1) the RESIZE breadth
+"no test for a failing grow" (11.12), and (2) "no gate exact-counts a new tests/ binary" (this section). Both
+were asserted from reasoning about the gate rather than running it. The pattern is the same one AGENTS
+section 1 and section 10 keep recording: a property you derive without executing the check is a guess about
+the check, and this tree has now twice been bitten by exactly that in one cycle.
