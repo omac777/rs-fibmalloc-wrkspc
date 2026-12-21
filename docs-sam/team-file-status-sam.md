@@ -38,19 +38,56 @@ change that turns one lane's diff into another lane's broken build.
 and paste it. Two claims of "the board is empty" were made this session. Both were wrong, and one was my
 own: I ran `locks-sam.sh` with no subcommand and read the usage text as an empty board.
 
+## Rust tooling inventory (read this before writing any script)
+
+Last verified 2026-12-21 07:26 by measurement, not recall. Every engine below is **in the workspace**
+(`rs-fibmalloc-wrkspc/fibmalloc-sam-tools`), not the library: 26,571 lines of Rust across 9 modules,
+4 binaries, 7 gate-test files.
+
+| tool | what it does | how to run |
+|---|---|---|
+| `src/mutate.rs` + `src/mutate_rounds.rs` | mutation engine + catalogue (377 mutants, 12 rounds) | `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=<name> cargo test -p fibmalloc-sam-tools --test mutate_gate_sam` |
+| `fib-quote-sam` | checks each backticked identifier beside a line citation actually appears near it | from `rs-fibmalloc/`: `../target/release/fib-quote-sam --full` |
+| `fib-citation-sam` | resolves + range-checks every `file.rs:NNN` coordinate | `../target/release/fib-citation-sam` |
+| `fib-bare-sam` | unqualified-citation ambiguity sweep | `../target/release/fib-bare-sam` |
+| `src/runner.rs` | the pass/fail decisions of `run-gates-sam.sh`, as pure functions over its logs | `cargo test -p fibmalloc-sam-tools --test runner_gate_sam` |
+
+**Do not write a new `.sh` or `.py` harness.** Extend the Rust engine. If you need a sweep the catalogue
+lacks, add a `Round` - but the catalogue is generated, and this is the trap:
+`rs-fibmalloc/scripts/gen-mutate-rounds-sam.py` rewrites the whole of `mutate_rounds.rs`
+(`OUT.write_text`, :824) from its inputs, and it is still live (measured idempotent today, reproducing the
+checked-in file byte for byte). Therefore:
+
+* a hand-authored round goes in a **new module** (e.g. `src/mutate_rounds_crust.rs`), declared in `lib.rs`
+  and contributed to `all()` - never edited into the generated file, which regeneration destroys;
+* `scripts/mutate-*.py` are **generator inputs, not dead leftovers**. Deleting them removes the ability to
+  regenerate the mutant catalogue. What is retired is *running* them to sweep mutants.
+
+Why the ban on ad hoc harnesses is not stylistic - these are the three defects they keep reproducing, each
+already solved in `mutate.rs`: `Target::body` signature anchors instead of pinned `LO, HI` ranges (a stale
+range edits prose and reports a false survivor, silently); a baseline run separating "the test was already
+red" from "my mutant killed it"; and classification read from the libtest summary line rather than the
+presence of `error:`, because libtest prints `error: test failed, to rerun pass` on a genuine kill, so
+`grep error:` mislabels real kills as BUILD-FAIL. See `mutate_gate_sam.rs:1652`.
+
 ## Status board
 
 Last full refresh: 2026-12-21 01:44 EST (dromedary).
 
 | owner | working on | completed | touched, not changed |
 |---|---|---|---|
-| **dromedary** (coordinator) | `API-SPEC-sam.md`, `cycles-sam/2026-12-21_0118EST-cycle-report.md`, this page | `fibmalloc-core/src/arena.rs` (+204, U10 resize, uncommitted, held for gate); `fibmalloc-core/tests/uc_slice_test.rs` (UC-09 gap sentinel `:355-370`); both READMEs (capability dashboard); `docs-sam/fibmalloc-unit-map-sam.md`; `docs-sam/api-crust-rtm-sam.md` (ingestion edits) | `STATE-RUST-PORT-sam.md`, `API-REQUIREMENTS-sam.md` (read for verification only); `fibmalloc-core/tests/uc01_sizes_test.rs`, `uc02_realloc_test.rs` (deliberately **not** formatted - not mine) |
+| **dromedary** (coordinator) | `fibmalloc-core/src/arena_test.rs` (§9.7 resize matrix, claimed 07:09Z), `fibmalloc-sam-tools/src/mutate_rounds.rs` (RESIZE round, claimed 07:18Z), this page | `fibmalloc-core/src/arena.rs` U10 resize, **committed `4cdd788` + pushed**; `a8f39ac` dashboard; workspace `1307b0f`; 11 §9.7 resize tests at `arena_test.rs:10302+` (454 pass / 0 fail / 1 ignored) | `STATE-RUST-PORT-sam.md`, `API-REQUIREMENTS-sam.md` (read for verification only); `fibmalloc-core/tests/uc01_sizes_test.rs`, `uc02_realloc_test.rs` (deliberately **not** formatted - not mine) |
 | **mouse** (rtm + crust-tests lane) | claimed `crust-tests` at 06:41Z: `fibmalloc-core/tests/uc_slice_test.rs`, `uc01_sizes_test.rs`, `uc02_realloc_test.rs`; `docs-sam/api-crust-rtm-sam.md` §5/§6/§7 | `api-crust-rtm-sam.md` (779 lines, committed `82ff3c3`); UC-06 tautology replaced with an 8-field snapshot diff (`uc_slice_test.rs:194-256`); fixed `total_pages()` and the no-op `drop(a)` in my UC-09 region; 4 clippy warnings in `uc02_realloc_test.rs` | `arena_test.rs:9345-9360` (read, cites the capacity numbers); index unstaging in the parent (mine) |
 | **llama** (rust expert review) | `docs-sam/api-crust-rust-expert-sam.md` - 656 lines at 01:38, sections 1-3.4 written, §8/§9 pending | rewrote the same file 337 -> 117 -> 656 with snapshotted md5 sources | read-only on `arena.rs`, `region.rs`, `mpsc.rs`, `va.rs`, `runs.rs`, three test files (md5s recorded 01:28:31) |
 | **wolf** (citation screen, hygiene) | idle, awaiting my gate result | citation screen runs 2026-12-21; `arena_test.rs` citation sweep (55 findings + 24 false positives, verified by me) | hygiene edits in the mutate worktrees during the D-3 window (unconfirmed) |
 
 ## Open coordination debts
 
+- **Memory is flaky, the repo is not.** I re-derived the location and shape of my own tools four times this
+  session and got it wrong twice (engine placed in the library; a spec §3.10 `Chunk` signature that does not
+  exist). Saved notes also went stale silently: one recorded the crate split as *not yet done* long after it
+  landed, and another said the `mutate-*.py` files were dead leftovers, which is false. Anything durable about
+  tooling belongs in this section, verified by running it, not in an agent's recall.
 - `fibmalloc-core/tests/` had **zero claims on the board** while three files were written into it by two
   sessions at 01:19, 01:26 and 01:31. The board existed and was never used by anyone. Claim it now.
 - `fibmalloc-core/tests/*.rs` are all untracked (`uc_slice_test.rs`, `uc01_sizes_test.rs`,
