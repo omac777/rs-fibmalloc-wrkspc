@@ -29,10 +29,12 @@
 //! arena, so the compiler rejects it and no deadlock is ever reachable. `let _ = _access;` is *not* such a
 //! mutant - it binds and drops immediately, so it is a disguised no-op - which is why it does not appear here.
 //!
-//! # Measured outcome of the first sweep
+//! # Measured outcome, and the re-run that changed one row
 //!
-//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize`, 80.5s, `killed=4 survived=7 bad=1 restored=yes`,
-//! baseline 11 ok. Written down because the interesting part is where measurement disagreed with prediction:
+//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize` re-run 2026-12-21 at 11:21Z, after the engine fix:
+//! 83.2s, `killed=5 survived=7 bad=0 skipped=0 restored=yes`, baseline 11 ok, kill paths
+//! `KILLED-RUNTIME=4 KILLED-COMPILE=1`. The first sweep, before it, measured `killed=4 survived=7 bad=1`.
+//! The interesting part is still where measurement disagreed with prediction:
 //!
 //! | mutant | predicted | measured |
 //! |---|---|---|
@@ -45,15 +47,24 @@
 //! | grow: original released at n | equivalent | SURVIVED, as claimed |
 //! | copy: bound is keep alone | **kill** | SURVIVED, a real GAP: every grow case has `keep <= old` |
 //! | shrink: n < old | equivalent | SURVIVED, but *mislabelled*: `n == old` is simply never passed |
-//! | outer: guard held across push | compile-kill | BAD-MUT, an engine defect, see below |
+//! | outer: guard held across push | compile-kill | KILLED-COMPILE, `error[E0499]`; was BAD-MUT, see below |
 //! | grow: null fresh unchecked | equivalent | SURVIVED, *mislabelled*: the arm is never entered |
 //! | grow: off-by-one request | equivalent | SURVIVED, *mislabelled*: bin rounding is unproven here |
 //!
 //! Two conclusions, neither flattering to the first draft. Four survivors had been labelled `equiv`, which
 //! asserts no input can kill them, when each in fact had a known killing input; they are unlabelled now so the
-//! engine reports them as GAPs. And the BAD-MUT row is not a bad mutant: `compile_re` and `error_code_re`
+//! engine reports them as GAPs. And the BAD-MUT row was never a bad mutant: `compile_re` and `error_code_re`
 //! matched cargo's wording while `Runner::default` runs mitts, which prints `rustc::E0499` and
-//! `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in `mutate.rs`.
+//! `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in `mutate.rs` at
+//! `bb76ad0`, and the re-run above is the proof: the same mutant, same source, now reads KILLED-COMPILE and
+//! `bad` drops to 0. A harness that cannot see a compile failure reports it as neither kill nor survive, which
+//! is how a real guarantee about the type system sat invisible for a whole sweep.
+//!
+//! Four GAPs remain, each with a known killing input that the §9.7 matrix does not yet contain: a grow with
+//! `keep > old` (the `min` clamp is never exercised), an exact-`old` resize (`n == old` takes the grow path,
+//! not the in-place arm), an arena driven to exhaustion mid-grow so `fresh.ptr` is null, and a request
+//! straddling a bin boundary. They are left unlabelled rather than called equivalent, so the engine keeps
+//! naming them.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
