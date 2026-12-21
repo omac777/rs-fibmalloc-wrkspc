@@ -1,0 +1,339 @@
+# fibmalloc Rust port: the API specification, for human approval
+
+Version 0.1, drafted 2026-12-21 05:50 by dromedary (coordinator).
+
+Read this top to bottom. It is written for a person, not for an agent. Every claim is traceable to a file in
+the committed C++ reference tree or to the current Rust code, but the citations are kept at the end of each
+line so they do not obstruct the prose.
+
+**Nothing here is approved until the sign-off block at §6 says so.** The implementation plan does not proceed
+past §4 of any section that a human has not initialled.
+
+---
+
+## 0. How this document is meant to be used
+
+1. A human reads §1 (what the library promises) and §2 (the use cases). If a promise is wrong or a use case is
+   missing, that is fixed here, in words, before any code changes.
+2. A human reads §3 (the same use cases expressed in Rust) and approves or rejects the Rust API shape.
+3. §4 is the test map: one small test per use case, plus the drill-down tests that give breadth.
+4. Two reviewers then attack it from their own sides, at every API level:
+   - the **Rust expert**: is this the right Rust API? Is the unsafe boundary honest? Is the threading model
+     expressible and enforced by types?
+   - the **RTM expert**: does every promise in §1 and §2 have a test in §4, and does every test trace back to
+     a promise? Nothing untested, nothing tested that nobody asked for.
+5. Only then does the API get frozen and the remaining vertical slices get filled.
+
+---
+
+## 1. What fibmalloc promises, taken from the C++ itself
+
+The reference tree is `/home/fedora/milkv-titan-f45-vibe-jcode/fibmalloc-upstream-sam` (own git repo, HEAD
+`a7d1b67`). The claims below are lifted from its README and headers, not invented.
+
+### 1.1 The three ways a program uses it
+
+| # | Way | What the user writes | Source |
+|---|---|---|---|
+| 1 | **C++ API** | `#include <fibmalloc.hpp>`, then `abc::alloc(n)` / `abc::dealloc(p)` | README `:37`, `:97`-`:109` |
+| 2 | **Drop-in C symbols** | link the library, keep calling `malloc` / `free` unchanged | README `:37`, `src/malloc-c.hpp` (9 entry points, `__attribute__((weak, used, retain))`) |
+| 3 | **Explicit disable** | `-DABCMALLOC_DISABLE` keeps the host's `malloc`, `abc::` still works | README `:111` |
+
+### 1.2 The promises, in plain language
+
+- **P1 - Allocation.** A request returns at least that many usable bytes, correctly aligned for the size class,
+  or null. `alloc(0)` returns null. It never aborts on size alone. (`malloc.hpp:199`-`:205`)
+- **P2 - Freeing.** Freeing a pointer this allocator made returns its slot to circulation. Freeing a pointer it
+  did **not** make is refused, not silently adopted. The port must be *stricter* than C++ here, and already
+  claims to be: ownership is proven by the callee (`size_of_alloc` returning 0), never promised by the caller.
+- **P3 - Resize.** Growing keeps `min(keep, old, new)` bytes. Shrinking is in place: same pointer, contents
+  intact, nothing freed. A resize of a foreign or dead pointer returns null and leaves the pointer alone. A
+  failed grow leaves the original block owned by the caller. (`arena.hpp:1187`-`:1224`)
+- **P4 - Zeroed allocation.** `calloc(num, size)` returns zero-filled memory and saturates rather than wraps on
+  overflow. (`malloc.hpp:593`, `tests/abi/standalone.c` proves the shape end-to-end)
+- **P5 - Alignment.** `aligned_alloc(a, s)` requires a power-of-two `a` and `s` a multiple of `a`. The page and
+  super-page classes are naturally aligned because windows are aligned and Fibonacci splits preserve alignment.
+  (`malloc.hpp:676`, README `:292`)
+- **P6 - Introspection.** `musage()` reports the mapped capacity of published windows and dedicated mappings,
+  and reading it does not change the heap. Per-class variants exist. It is *capacity*, not live payload; the
+  README says so explicitly and warns that RSS additionally carries side metadata and up to ~2 MiB of
+  unpublished spare backing per owner. (README `:210`, `malloc.hpp:570`)
+- **P7 - Cross-thread free.** A block allocated on one worker and freed on another is routed to the owning
+  arena through the owner's inbox, and drained by the owner, with an overflow list when the inbox is full.
+  (`arena.hpp` `__remote_push` / `__remote_drain` / `__poll_remote`, `src/mpsc_free.hpp`)
+- **P8 - Startup provisioning.** `__boot_abcmalloc()` per worker pre-maps and write-prefaults windows to a byte
+  budget or per-class demand, so the first allocation in the hot path does not fault. (README `:214`)
+- **P9 - Teardown.** An arena can be destroyed and its memory returned. (`~__arena()` opens with
+  `__remote_drain()`, `arena.hpp:866`; `tests/fib/teardown.cpp`)
+- **P10 - Ownership discipline.** Each allocation belongs to its provider. Mixing `abc::alloc` with the host's
+  `free` is user error, stated as a warning. (README `:121`)
+- **P11 - Predictability.** Fixed-stride runs for small objects, Fibonacci buddy for page grants, dedicated
+  mappings for huge requests; latency is the point, so no operation takes a lock on the single-thread profile.
+  (README `:23`-`:29`, `:263` design table)
+
+### 1.3 What the C++ explicitly does *not* promise
+
+Recorded so nobody later reads a gap as a bug.
+
+- No `malloc_usable_size` (README `:148`), despite `__size_of_alloc` existing internally.
+- Freestanding builds default to single-threaded; threading requires `MICRON_ABC_MT`. (README `:198`)
+- Interposition is weak: another allocator can win the symbol. (README `:121` warning)
+- `harden.hpp` (redzones, guard writes) is an optional layer, off by default on several profiles.
+
+---
+
+## 2. Use cases, extracted from the C++ examples and tests
+
+This is the spec's spine. Each use case is one thing a user does, with the C++ artifact that shows it and the
+one test that proves the Rust port does it. Deliberately one scenario per row - breadth comes later.
+
+| UC | Use case, in the user's terms | C++ evidence (example / test) | Rust test today | Status |
+|---|---|---|---|---|
+| UC-01 | Allocate, fill it, read it back, free it | README `example.cpp` `:97`-`:109`; `tests/simple.cpp` | `uc01_alloc_write_read_free` | **new, being run now** |
+| UC-02 | Grow a block, keep the leading bytes | ~~`tests/realloc.cpp` step 2~~ **corrected by RTM review**: that file never calls `realloc` (alloc+memcpy+free, verified); real witnesses `tests/rigor/abcmalloc_realloc.cpp:115`-`:145` (`keep = mn(n0,n1)` at `:135`) and `tests/abi/standalone.c:16-21` | `uc02_grow_preserves_content` | **new; PARTIAL: `keep=64` on a 64-byte block exercises only the degenerate `keep==old` arm** |
+| UC-03 | Shrink a block in place | ~~`tests/realloc.cpp` step 3~~ **corrected by RTM review**: same defect; semantic source `arena.hpp:1195`-`:1209` + `abcmalloc_realloc.cpp:211`-`:222` | `uc03_shrink_is_in_place_and_keeps_the_block_live` | **new** |
+| UC-04 | Reject a pointer that is not mine | ~~`tests/doctor/wild.cpp`~~ **corrected by RTM review**: `wild.cpp` is a signal/fault-injection test (`:35` `tgkill`); real witnesses `rigor/abcmalloc_harden.cpp:152` and `rigor/abcmalloc_cross_sized.cpp:115` | `uc04_second_arena_refuses_a_foreign_block` | **new; strongest level-0 test in the suite** |
+| UC-05 | Zero-size and null are handled, not errors | `tests/broad.cpp` edge cases; `malloc-c.hpp` | `uc05_zero_and_null_are_not_errors` | **new** |
+| UC-06 | Ask how much the heap holds, without disturbing it | ~~`tests/core/abcmalloc_info.cpp`~~ **corrected by RTM review**: that file asserts nothing (`:19` is `return 1;` after console prints) | `uc06_usage_is_reported_and_queries_are_side_effect_free` | **new; FALSE GREEN: two assertions compare a value to itself; rename or add snapshot-diff (RTM U3)** |
+| UC-07 | Trust the alignment for the size class | `tests/alignment.cpp`; `tests/rigor/abcmalloc_c_aligned.cpp` | `uc07_page_class_grants_are_page_aligned` | **new** |
+| UC-08 | Churn: allocate/free repeatedly, no aliasing, no exhaustion | `tests/core/abcmalloc_leak.cpp`; `tests/fib/reuse.cpp` | `uc08_churn_alloc_and_free_without_aliasing` | **new** |
+| UC-09 | Destroy the arena, return its memory | `tests/fib/teardown.cpp`; `~__arena()` `arena.hpp:866` | `uc09_arena_teardown_returns_its_memory` | **NOT A TEST: body is `drop(a)` with no assertion (RTM U6); either assert or delete and record UC-09 as HELD pending U11** |
+| UC-10 | `calloc`: zeroed memory for an object array | `tests/abi/standalone.c` (`calloc(32,1)`, check `p[31]==0`) | none | **absent** - needs the top layer (§3.2) |
+| UC-11 | Aligned allocation for SIMD/page structures | `tests/rigor/abcmalloc_align_predicate.cpp`; README `:263`-`:292` | none | **absent** - API-A05 unstarted |
+| UC-12 | Free from a different thread than the allocator | `tests/fib/remote_poll.cpp`, `queue.cpp`; P7 above | none | **absent** - U12, and needs the concurrency contract |
+| UC-13 | Pre-warm a worker's arena before the latency-critical loop | README `:214` (`__boot_abcmalloc`, `FIBMALLOC_BYTES_PER_WORKER`) | partly, as `boot()` machinery | **API-level entry absent** |
+
+UC-01 to UC-08 run against `Arena` directly. UC-10 to UC-13 cannot, because there is no top-level API yet -
+that is the substance of §3.2.
+
+### 2.1 Measured run of the vertical slice (05:51, this draft)
+
+`mitts test --offline --release --test uc_slice_test` in `/mnt/rust-ramdisk/target-fibmalloc-sam`:
+
+```text
+running 9 tests
+uc01_alloc_write_read_free ... ok
+uc02_grow_preserves_content ... ok
+uc03_shrink_is_in_place_and_keeps_the_block_live ... ok
+uc04_second_arena_refuses_a_foreign_block ... ok
+uc05_zero_and_null_are_not_errors ... ok
+uc06_usage_is_reported_and_queries_are_side_effect_free ... ok
+uc07_page_class_grants_are_page_aligned ... ok
+uc08_churn_alloc_and_free_without_aliasing ... ok
+uc09_arena_teardown_returns_its_memory ... ignored (U11/U12)
+
+test result: ok. 8 passed; 0 failed; 1 ignored; finished in 0.00s (compile 5.77s) -- but see the RTM review's caveat, recorded in §8: this suite is untracked, so 8 of 13 level-0 scenarios exist in no commit, and two of the eight greens are weak (UC-06 tautological, UC-09 is the ignored stub).
+```
+
+Two honest caveats on that green:
+
+1. **The file cannot be committed on a clean tree.** `resize` is `arena.rs:7018` and exists only in the
+   uncommitted U10 work: `git show HEAD:fibmalloc-core/src/arena.rs | grep -c 'pub fn resize'` returns **0**
+   (checked 05:52). UC-02 and UC-03 call it, so the whole test file compiles only against the dirty tree. The
+   vertical slice for resize is therefore gated on the same D-questions as the implementation, not ahead of it.
+2. **The suite leaks.** There is no `Drop for Arena`, so each test releases grants but never unmaps windows.
+   That is UC-09's gap showing up as a property of the harness, and it is why UC-09 is an ignored stub rather
+   than a passing weak test.
+
+---
+
+## 3. The Rust design spec that answers §2
+
+### 3.1 The Rust examples that match the C++ examples
+
+The C++ README's whole program is eight lines. The equivalent in the port today is sixteen, and the difference
+is not decoration - it is the missing product layer.
+
+```cpp
+// C++ (README:97-109) - what a user writes today
+#include <fibmalloc.hpp>
+int main() {
+  auto *p = abc::alloc(128);
+  if (!p) return 1;
+  p[127] = 42;
+  abc::dealloc(p);
+  return 0;
+}
+```
+
+```rust
+// Rust, today (what the port actually offers a caller)
+use fibmalloc_core::arena::Arena;
+fn main() {
+    let mut arena = Arena::new();          // maps nothing
+    if !arena.boot() { return; }           // provision windows
+    let chunk = arena.allocate(128);       // returns Chunk { ptr, len }, not a pointer
+    if chunk.ptr.is_null() { return; }
+    unsafe { *chunk.ptr.add(127) = 42; }   // still requires the caller's unsafe block
+    arena.pop(chunk.ptr, 0);               // and an explicit release
+}
+```
+
+```rust
+// Rust, target (proposed, NOT yet implemented) - UC-01 as the user should meet it
+use fibmalloc_core::{alloc, dealloc};
+fn main() {
+    let p = alloc(128);
+    if p.is_null() { return; }
+    // SAFETY: `p` is a live grant of at least 128 bytes from `alloc`.
+    unsafe { *p.add(127) = 42 };
+    // SAFETY: `p` came from `alloc` in this thread and has not been freed.
+    unsafe { dealloc(p) };
+}
+```
+
+The target form is what §3.2 is for. It is *not* written yet, and it is deliberately not written in this draft:
+the API shape is exactly what needs a human decision first.
+
+### 3.2 The four API decisions a human must make
+
+These correspond to the open rows in `API-REQUIREMENTS-sam.md`. They are decisions, not tasks; an agent should
+not pick them.
+
+- **D1 - Does the Rust port expose a C ABI at all?** The C++ ships one (9 weak symbols) because replacing
+  `libc` is its whole commercial purpose. A Rust port has three options: (a) `extern "C"` symbols behind a
+  feature, matching C++; (b) only `impl GlobalAlloc` for Rust programs; (c) only the safe Rust API and let
+  downstream crates do the FFI. Each implies a different set of `unsafe` obligations and a different test
+  strategy. Recommendation for discussion: (a) + (b), as separate features, because they are different
+  promises; but this is the project's product question, not mine.
+- **D2 - Where does per-thread arena resolution live?** The C++ hides it behind a thread-local and
+  `__boot_abcmalloc()`. In Rust the honest options are a `thread_local!` registry inside the crate (needs a
+  std dependency or a hand-rolled TLS, and interacts with the `no_std` rule), or caller-supplied arenas
+  (`ArenaHandle` passed around explicitly), which changes the port from a drop-in allocator into an arena
+  library. This is the single decision that unblocks UC-10 to UC-13.
+- **D3 - Send/Sync, per type, per profile.** Currently `Arena` is `!Send + !Sync` structurally and the plan
+  (`fibmalloc-arena-plan-sam.md:976`-`:978`) leaves adding impls optional ("add the impls... or add none").
+  For a memory allocator this cannot stay optional: it is the whole concurrency contract. Recommendation: make
+  it a prerequisite for U11, written down as a table, reviewed by the Rust expert.
+- **D4 - Which C++ capabilities are descoped?** Candidates with a real cost: `launder`/temporal allocation and
+  the `harden` redzone layer (`LAUNDER=false`, `REDZONE=false` today, with dead code paths already gated on
+  them), `mark_at`/`unmark_at` side metadata, the batch `balloc`/`fetch`/`retire` family, and `freeze_sheet`
+  read-only windows. Descoping each is fine; silently not deciding is what produced the current U10
+  `unreachable!()` arm.
+
+### 3.3 What the Rust system must additionally guarantee, that C++ could not state
+
+These are the Rust-focused requirements, and they are the ones a Rust expert should review hardest.
+
+| ID | Guarantee | Why it is Rust-specific | Current state |
+|---|---|---|---|
+| C01 | The threading model is a compile-time fact, not a convention | `Send`/`Sync` can *prove* single-owner discipline; C++ can only document it | not expressed; plan leaves it optional |
+| C02 | Ownership and liveness proven by the callee | `size_of_alloc(p) == 0` makes a foreign free a `false` return instead of UB | held in the machinery, untested at API level |
+| C03 | A small, named, documented unsafe boundary | three `#[allow(not_unsafe_ptr_arg_deref)]` in `arena.rs`; each needs the treatment `resize` got | held, partially reviewed |
+| C04 | Allocation failure is a value | no panic, no abort, on any size | held in `allocate`, unproven above it |
+| C05 | The allocator never allocates through itself | `no_std`, raw syscalls, no `GlobalAlloc` | held; must survive D1/D2 |
+| C06 | Layout parity is compile-time checkable | const asserts replace `static_assert` | held |
+| C07 | Memory handed back is provably unused | `Drop` is where this becomes a Rust guarantee, not an API call | absent (U11/U12) |
+| C08 | Cross-thread free is a designed path | needs D3 before it can be written safely | absent (U12) |
+| C09 | Shared read while another thread allocates | `!Send` makes this unrepresentable, which is safety by absence, not a design | machinery landed, promise unproven |
+
+---
+
+## 4. Tests: one scenario per use case, then breadth underneath
+
+Two altitudes, and the distinction matters (this is the user's, and it fixes terminology that fibmalloc's own
+source uses for something else - upstream uses "slice" once, about an L3 cache):
+
+- **Depth** = the vertical slice of coverage for *one* capability. Thin, end-to-end, one small test per use
+  case. That is `fibmalloc-core/tests/uc_slice_test.rs`, UC-01 to UC-09, mapped 1:1 to §2.
+- **Breadth** = the horizontal slice across *all* capabilities. That is the existing unit suites
+  (`src/arena_test.rs`, 10,300 lines; `src/runs_test.rs`; `tests/gate_test.rs`; `tests/mpsc_test.rs`), which
+  cover machinery deeply but never compose into a user scenario.
+
+The plan for each use case, in order:
+
+1. **Level 0, the scenario test.** One test, named `ucNN_*`, asserting the promise in §2 in words a reviewer
+   can check against the C++ test it came from. Small on purpose: 20-40 lines.
+2. **Level 1, the drill-down.** For the same UC, the matrix: size ladder, boundary values, negative cases, and
+   the profile variants (`run-batch`, and `LAUNDER`/`REDZONE` where relevant). This is where breadth is added,
+   and it is the part currently missing for `resize` entirely (§9.7 of the plan).
+3. **Level 2, the invariant sweep.** Mutation testing on the code the UC exercises, so a passing scenario test
+   is shown to depend on real logic rather than luck. The tooling exists (`scripts/mutate-*.py`,
+   `fib-mutate-sam`).
+
+Rule the RTM expert should enforce, per §2 row: **no UC without a Level-0 test; no Must-level UC without a
+Level-1 drill-down; no UC marked delivered without a Level-2 sweep.** By that rule, today's honest score is:
+UC-01 to UC-08 have Level-0 tests as of this draft, zero have Level-1 or Level-2, and UC-09 to UC-13 have
+nothing.
+
+---
+
+## 5. Traceability spine
+
+Every layer links down and up, so an auditor or a new worker can start from either end.
+
+```
+Promise (§1: P1-P11)
+   -> Use case (§2: UC-nn)
+      -> Rust expression (§3: API row / D1-D4 / C0n)
+         -> Level-0 scenario test (§4: ucnn_*)
+            -> Level-1 drill-down (matrix, profile variants)
+               -> Level-2 mutation sweep
+      -> Existing machinery coverage (src/arena_test.rs, unit ids U1..U12)
+```
+
+The existing internal ledger (74 upstream names, 58 landed) stays what it is: a *mechanism* checklist. It is
+not, and should not pretend to be, a requirements record. §2 is the requirements record. The mapping between
+them is the U-numbers column in `API-REQUIREMENTS-sam.md` and the unit map.
+
+---
+
+## 6. Sign-off
+
+| Section | Reviewed | Approved | Notes |
+|---|---|---|---|
+| §1 Promises P1-P11 | ☐ | ☐ | |
+| §2 Use cases UC-01..UC-13 | RTM reviewed 01:29 | ☐ | four provenance cells were wrong and are corrected; UC-06 is a false green; UC-09 is not a test |
+| §3.2 Decision D1 (C ABI scope) | ☐ | ☐ | |
+| §3.2 Decision D2 (arena resolution) | ☐ | ☐ | |
+| §3.2 Decision D3 (Send/Sync contract) | ☐ | ☐ | |
+| §3.2 Decision D4 (descoped capabilities) | ☐ | ☐ | |
+| §4 Test altitudes and the three-level rule | ☐ | ☐ | |
+
+Reviewer roles, per the user's instruction at 05:49: **Rust expert** on §3 (shape, unsafe boundary,
+threading), **RTM expert** on §2 + §4 + §5 (completeness both directions), **David** on everything, with D1-D4
+blocked on him.
+
+## 7. Sources consulted for this document
+
+- C++ reference: `fibmalloc-upstream-sam/README.md` (404 lines: features `:22`-`:29`, example `:97`, warning
+  `:121`, `musage` semantics `:210`, boot hook `:214`, design table `:263`, aligned API `:263`-`:292`),
+  `src/malloc-c.hpp`, `src/malloc.hpp`, `src/arena.hpp`, `src/tapi.hpp`, `src/mpsc_free.hpp`.
+- C++ tests: `tests/simple.cpp`, `realloc.cpp`, `alignment.cpp`, `is_zeroed.cpp`, `leak.cpp`, `broad.cpp`
+  (810-line declared scope: edge cases, stress, fuzz, alignment, thread safety), `core/abcmalloc_{alloc_free,
+  info, leak,vet}.cpp`, `abi/{standalone.c,standalone.cpp,c_caller.c,freestanding.cpp,provider.cpp}`,
+  `fib/{reuse,spare,teardown,reclaim,remote_poll,queue,retention,subtree,temporal,failure,descriptor}.cpp`,
+  `rigor/abcmalloc_{realloc,sizes,aligned,huge_boundary,cross_sized,persistent,cache_grants,core_allocators}.cpp`,
+  `doctor/{wild,faults,dtor_order}.cpp`.
+- Rust port: `fibmalloc-core/src/{lib,arena,config,va,region,runs,gate,mpsc}.rs`, `tests/{gate_test,mpsc_test}.rs`,
+  `docs-sam/fibmalloc-{arena-plan,arena-lane,phase4-ordering,requirements-traceability,unit-map}-sam.md`.
+- This draft's companion: `API-REQUIREMENTS-sam.md` (25 rows, the coverage arithmetic).
+
+---
+
+## Appendix A - the complete C++ scenario catalog (the source of the use cases)
+
+69 artifacts under `fibmalloc-upstream-sam/tests/`, listed as measured at 05:52. This is the universe the
+requirements spec is distilled from: each UC in §2 must be traceable to at least one line here, and any artifact
+that maps to *no* UC is a signal the spec is missing a use case. The RTM reviewer's first job is to attack this
+table.
+
+| Group | Files | What kind of scenario they contribute |
+|---|---|---|
+| top-level (16) | `simple` `primary` `tree` `list_strings` `shuffle` `fuzz` `fuzz_conv` `extensive` `extensive_tiered` `stress` `threading` `broad` `leak` `realloc` `alignment` `is_zeroed` | the end-user shape: minimal alloc/free, size sweeps, random churn, multithreaded churn, realloc semantics, alignment predicates, zeroed-content verification |
+| core (6) | `abcmalloc_alloc_free` `abcmalloc_arena` `abcmalloc_imm` `abcmalloc_info` `abcmalloc_leak` `abcmalloc_vet` | the API-name contract: alloc/dealloc pairs, arena lifecycle, immutable/profile behaviour, `musage` introspection, leak-freedom, a general vet pass |
+| fib (17) | `descriptor` `failure` `legacy` `queue` `reclaim` `remote_poll` `retention` `reuse` `run_batch` `spare` `subtree` `teardown` `temporal` `tree` `worker_failure` `workers` + `sparse_window.hpp` | the internals a user still depends on: run descriptors, failure paths, spare/window retention, slot reuse, the remote inbox and its polling, teardown and reclamation, batch profiles, multi-worker behaviour |
+| rigor (17) | `abcmalloc` `abcmalloc_align_predicate` `abcmalloc_c_aligned` `abcmalloc_cache_grants` `abcmalloc_core_allocators` `abcmalloc_cross_sized` `abcmalloc_harden` `abcmalloc_huge_boundary` `abcmalloc_persistent` `abcmalloc_realloc` `abcmalloc_sizes` `abcmalloc_soak` `abcmalloc_soak_mt_realloc` `abcmalloc_soak_rand` `abcmalloc_soak_serial_bulk` `abcmalloc_stress` `abc_overlap_probe` | the edge-and-endurance layer: class boundaries, huge-object boundaries, cross-size realloc, cache-grant accounting, harden/redzone behaviour, soaks, overlap detection |
+| doctor (6) | `dtor_order` `faults` `overflow` `selftests` `structdump` `wild` | diagnostics and hostile input: destructor ordering, fault injection, arithmetic overflow, layout dumps, wild-pointer frees |
+| abi (7) | `standalone.c` `standalone.cpp` `standalone.sh` `c_caller.c` `freestanding.cpp` `provider.cpp` `second.cpp` | the integration contract: boot hook then C/POSIX calls (`calloc`/`realloc`/`free`), a pure-C translation unit, freestanding linking, provider selection, two-TU builds |
+
+Three notes on reading this table against §2:
+
+- The `abi/` group is the only place the *drop-in* promise is exercised, and it is the group we cannot port at
+  all until D1 and D2 are ruled. That is why UC-10..UC-13 have no tests rather than weak tests.
+- `threading.cpp`, `soak_mt_realloc.cpp`, `remote_poll.cpp`, `queue.cpp`, `workers.cpp`, `worker_failure.cpp`
+  are all facets of one promise (P7, cross-thread free) that is one use case (UC-12) with a large level-1
+  drill-down. Do not let their count inflate the UC list; do let it size the breadth work.
+- `doctor/faults.cpp` and `fib/failure.cpp` plus `stress.cpp` are what the plan calls the two-sided gate: a
+  negative test paired with the positive it must not false-pass. Any level-1 case list that has only positive
+  assertions is incomplete by this project's own standard.

@@ -1,6 +1,6 @@
-# Handoff: quote screen port, state at pause (2026-12-18)
+# Pause note: quote screen port, state at pause (2026-12-18)
 
-Written by Sam (Jcode) to survive a model switch. Supersedes nothing; `HANDOFF-sam.md` (2026-12-17) still holds the
+Written by Sam (Jcode) to survive a model switch. Supersedes nothing; `2026-12-17_1759EST-workspace-tooling.md` (2026-12-17) still holds the
 workspace layout, remotes, and the arena defects. This file covers only the quote screen and the citation-gate
 retirement. Root level on purpose: the audit scans `rs-fibmalloc/{docs-sam,fibmalloc-core/src,probes-sam,scripts}`
 and `fibmalloc-sam-tools/src`, so a root note may carry exact line references without being a screened citation.
@@ -328,3 +328,9 @@ roughly two dozen stages over one tree, including the deliberately cold clippy p
 own `cargo test -p fibmalloc-sam-tools` runs did not use it: the export lives in the runner, not in the shell, so
 those builds went to `rs-fibmalloc-wrkspc/target` on NVMe. Only the wired-stage harness cases exercised the ramdisk
 path, because they run the runner's own text.
+
+---
+
+**Timestamp convention note (appended 2026-12-21 01:23 EST).** Every `Z` time in the body above is UTC; the
+file's own name is local Eastern. David reads these, so future cycle reports use local 24-hour time
+throughout (`HHMMEST`). Nothing here was rewritten, because the body lines are cited by number elsewhere.

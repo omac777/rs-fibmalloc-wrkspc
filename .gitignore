@@ -12,3 +12,10 @@
 .vscode/
 *.swo
 *.swp
+
+# Throwaway probe/copy trees used to run a suite against a specific committed `arena.rs`, and scratch
+# mutation trees. Not content, not history: re-derivable from a `git worktree` plus a `cp`.
+/probe-sam/
+/head-probe-sam/
+/mut-crust-sam/
+/fibmalloc-sam-tools/target/

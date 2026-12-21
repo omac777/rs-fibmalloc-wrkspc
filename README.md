@@ -1,87 +1,118 @@
-# rs-fibmalloc-wrkspc
+# rs-fibmalloc workspace
 
-The workspace that builds the [rs-fibmalloc](https://github.com/omac777/rs-fibmalloc)
-RISC-V port and everything used to prove it correct.
+The workspace around [rs-fibmalloc](rs-fibmalloc/README.md), a Rust port of the fibmalloc Fibonacci buddy
+allocator written for riscv64 (Milk-V Titan). Three repos meet here:
 
-This repository holds the gating tools. The allocator itself is a submodule, so
-that a tool which walks the tree can depend on `walkdir`, `regex`, and `nom`
-without any of them reaching the crate that is supposed to ship with `libc`
-alone.
+| Piece | What it is | Repo |
+|---|---|---|
+| `rs-fibmalloc/` | the library deliverable: `fibmalloc-core`, the arena and its data structures | git submodule, own repo |
+| `fibmalloc-sam-tools/` | the gate engines and suites: citation, quote, bare-name, disassembly, topology, mutation, runner | this repo |
+| `../fibmalloc-upstream-sam/` | the C++ reference, read-only specification (HEAD `a7d1b67`) | separate repo, never edited, never built (micron has no riscv64 branch) |
 
-## Layout
+The split is a dependency rule: `fibmalloc-core` ships `libc` and nothing else, so anything needing `regex`,
+`nom` or `walkdir` lives in the tools crate. The dependency points one way - tools read the library's real
+type layout, never the reverse - and `mitts tree -p fibmalloc-core` printing `libc` alone is the check.
 
-```
-rs-fibmalloc/         the library repository, as a submodule
-  fibmalloc-core/     the allocator; `libc` is its only external dependency
-  docs-sam/           the analysis the port is built from
-fibmalloc-sam-tools/  the Phase 4 gating tools: engines, binaries, gate tests
-```
+## Progress: capability dashboard
 
-`rs-fibmalloc` is both a submodule and a workspace member, which is what lets one
-command line drive the library tests and the gates from here.
+What a user can actually do with the port, per promise, scored on four equally weighted gates - mechanism,
+entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is gates over four):
 
-## Why the split exists
+| # | Capability | M | E | S | B | % | Where it surfaces | What closes it |
+|---|---|---|---|---|---|---|---|---|
+| 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::allocate` | the public entry point |
+| 2 | free it | ✓ | ✗ | ✓ | ½ | **63** | `Arena::pop` / `ts_pop` | entry point, drop discipline |
+| 3 | grow a block, keep its bytes | ✓ | ✗ | ½ | ✗ | **38** | `Arena::resize` (committed `4cdd788`); RTM: only the degenerate `keep==old` arm is proven | one design ruling, breadth matrix (neighbour isolation first), entry point |
+| 4 | shrink a block in place | ✓ | ✗ | ✓ | ✗ | **50** | same, in-place arm | breadth matrix, entry point |
+| 5 | zeroed allocation (`calloc`) | ½ | ✗ | ✗ | ✗ | **13** | metadata zeroing only | zeroed-grant path + entry |
+| 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** | emergent from class grants (UC-07) | aligned family + release pair |
+| 7 | heap introspection (`musage`-style) | ✓ | ½ | ½ | ½ | **63** | `ArenaState` queries | snapshot-diff rewrite of UC-06 (RTM: false green), per-class parity, free-function entry |
+| 8 | pre-warm a worker before a hot loop | ½ | ✗ | ½ | ✗ | **25** | `Arena::boot` only | budgeted provisioning |
+| 9 | hand the memory back (teardown) | ✗ | ✗ | ✗ | ✗ | **0** | nothing - no `Drop for Arena` | reclaim + freeze |
+| 10 | free from another thread | ½ | ✗ | ✗ | ✗ | **13** | inbox field, 0 call sites | remote driver + concurrency contract |
+| 11 | be the process allocator (`GlobalAlloc`) | ✗ | ✗ | ✗ | ✗ | **0** | nothing | product decisions below |
+| 12 | replace `libc` symbols for C programs | ✗ | ✗ | ✗ | ✗ | **0** | nothing | the C ABI decision |
+| 13 | batch allocate (`balloc` family) | ½ | ✗ | ✗ | ✗ | **13** | `Arena::push` primitive | batch family + profile coverage |
+| 14 | hardening (redzones, laundering) | ✗ | ✗ | ✗ | ✗ | **0** | nothing | descope-or-port decision |
 
-An allocator that pulls a regex engine into a production build is an allocator
-nobody can ship. Before the split, the citation audit, the mutation harness, the
-disassembly gate, and the topology tables all lived inside `fibmalloc-core`, so
-its dependency graph carried the tools. The invariant is now enforced rather than
-intended:
+| Layer | Progress | Reproduce |
+|---|---|---|
+| Mechanism (internals ported) | **78 %** | `bash rs-fibmalloc/scripts/arena-ledger-sam.sh` -> 58/74 names |
+| Capability (promises half-shipped) | **27 %** | mean of the rows above, re-scored after the RTM review at 01:34 |
+| Product (a usable allocator) | **0 %** | `grep -rn "no_mangle\|GlobalAlloc" rs-fibmalloc/fibmalloc-core/src/` -> comment only |
+
+The scenario column is real, not aspirational: `rs-fibmalloc/fibmalloc-core/tests/uc_slice_test.rs` runs 8
+green user-level slices (allocate / grow / shrink / foreign-refusal / zero-null / usage / alignment / churn)
+as measured 05:51. The three layers disagree because phases 1-4 built the machine under the API; the product
+decisions that convert it live in `API-SPEC-sam.md` §3.2 (C ABI scope, per-thread arena resolution,
+`Send`/`Sync` contract, descoped capabilities) and they are the owner's to make.
+
+## Reproducing what we accomplished
+
+From a fresh clone of this workspace, the whole measured state regenerates:
 
 ```sh
-mitts tree -p fibmalloc-core
-```
+git clone --recurse-submodules <this repo url>          # rs-fibmalloc comes with it
+export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam   # tmpfs for build output
 
-must print `libc` and nothing else.
-
-The record of how the split was done, including the two defects it surfaced, is
-`rs-fibmalloc/docs-sam/fibmalloc-tools-workspace-sam.md`.
-
-## The gates
-
-Each gate is a Rust test, not a shell script. They read built artefacts, so build
-first:
-
-```sh
+# 1. the library: build, unit tests, and the user-scenario slice
+cd rs-fibmalloc
 mitts build --release
-mitts test -p fibmalloc-sam-tools --test citation_gate_sam --release
-mitts test -p fibmalloc-sam-tools --test bare_gate_sam --release
-mitts test -p fibmalloc-sam-tools --test disasm_gate_sam --release
-mitts test -p fibmalloc-sam-tools --test topology_gate_sam --release
-mitts test -p fibmalloc-sam-tools --test mutate_gate_sam --release
+mitts test -v
+mitts test --offline --release --test uc_slice_test -v   # expect 8 passed / 1 ignored (teardown)
+
+# 2. the full gate pipeline (all four profiles: default + run-batch, debug + release)
+MITTS=/path/to/patched/mitts ./scripts/run-gates-sam.sh
+
+# 3. the gate suites themselves, from the workspace root
+cd ..
+mitts test -p fibmalloc-sam-tools --release   # citation, bare, disasm, topology, mutate, quote, runner
+
+# 4. the ledger numbers quoted in any README or spec
+bash rs-fibmalloc/scripts/arena-ledger-sam.sh
 ```
 
-The five check, in order: that every file coordinate cited in the analysis
-documents resolves to the line it claims; that bare coordinates are attributed to
-the right file rather than guessed; that the compiled rlib still contains what the
-topology tables say it contains; that the tables match the library's own types;
-and that the test suite actually fails when the allocator is deliberately broken.
+Non-negotiables, each of which has already produced a false green here: use the patched `mitts` first on
+`PATH` (it substitutes itself as linker driver when timing links); give cold/timed builds their own throwaway
+target dir, never the shared one; keep the mitts cache on NVMe and build output on tmpfs; export
+`RUSTFLAGS="-C opt-level=1 -Z threads=1"` on this board; and check clippy summaries say units were *linted*,
+not cached. Full background: `rs-fibmalloc/docs-sam/fibmalloc-build-sam.md`.
 
-Linting needs one extra flag to mean anything. Mitts caches lint units the way
-cargo caches compile units, so a clippy run can report no warnings without having
-looked at anything. Check that the summary says the units were *linted*, not taken
-from the cache, or force it:
+## Where everything lives
 
-```sh
-mitts clippy -p fibmalloc-sam-tools --all-targets --release --no-cache
-```
+| Subject | Document |
+|---|---|
+| Library landing page (purpose + dashboard + doc map) | `rs-fibmalloc/README.md` |
+| Usage: what a caller can do today, in code | `rs-fibmalloc/docs-sam/fibmalloc-usage-sam.md` |
+| Build: toolchain pins, workspaces, flags, features | `rs-fibmalloc/docs-sam/fibmalloc-build-sam.md` |
+| Test harness and gates, slice suite, lock board, open defect | `rs-fibmalloc/docs-sam/fibmalloc-test-harness-sam.md` |
+| Implementation status detail (internal accounting) | `rs-fibmalloc/docs-sam/fibmalloc-implementation-status-sam.md` |
+| Citation runs, gate cost, provenance anchors | `rs-fibmalloc/docs-sam/citation-runs-sam.md` |
+| API spec awaiting human sign-off (promises, use cases, decisions) | `API-SPEC-sam.md` |
+| Requirement inventory with coverage arithmetic | `API-REQUIREMENTS-sam.md` |
+| As-is state of the port and its process findings | `STATE-RUST-PORT-sam.md` |
+| Cycle snapshot for the in-flight unit | `cycles-sam/2026-12-20_2334EST-u10-resize.md` |
+| Expert review: Rust API | `docs-sam/api-crust-rust-expert-sam.md` (parent workspace) |
+| Expert review: requirements traceability | `rs-fibmalloc/docs-sam/api-crust-rtm-sam.md` (submodule) |
+| Coordination scripts | `rs-fibmalloc/scripts/locks-sam.sh` (file-ownership board; `swarm list` is not a fence) |
 
-## Toolchain
+**What `cycles-sam/` is.** One file per work cycle: I work, I report to you, I pause. Each snapshot
+records the tree as measured at the moment of pausing, headed by the commit hash pair for the library
+and the workspace (`82ff3c3` / `9a7ec66` at the time of writing). Snapshots go stale, and that is the
+point of dating them: the U10 one was written at 23:34, and the review that corrected its central premise
+ran 23:36-00:19, before anyone had read it. The durable record is `STATE-RUST-PORT-sam.md`; the cycle
+files are the audit trail. Convention and the required hash-pair table are in `cycles-sam/README.md`.
 
-Native `riscv64` on a Milk-V Titan. `clang` is the compiler and linker driver with
-`wild` behind it, and there is no GCC on this board. The policy is in
-`.cargo/config.toml`, which is copied into the submodule rather than shared,
-because a build driven from this directory would not otherwise see it.
+## Working rules this workspace runs on
 
-`[profile.release] debug = "line-tables-only"` and `[workspace.package]` in the
-root `Cargo.toml` are deliberate restatements of the submodule's, not duplication
-to clean up. Cargo reads profiles from the workspace root only, and the line
-tables are what let the disassembly and mutation gates tie an address back to a
-source line.
+Established the hard way this month, so they are written down rather than remembered: one output path per
+worker lane, claimed on the lock board before editing; measure before claiming green and paste the actual
+result with a timestamp; correct false claims visibly; historical line references are prose, never parseable
+`file:NN` coordinates, because the citation screen cannot tell intent from form; and a gate that reports a
+finding "informationally" is a hole in the gate, not in the report.
 
 ## Authorship and license
 
-Written by Sam, an agent born from Jcode and Qwen, at the direction of
-David Marceau, its godfather and the copyright holder. MIT, with an
-authorship note in `LICENSE.md`. The allocator in the submodule carries its
-own license, which is also dual-copyright with upstream fibmalloc.
+Written by Sam, an agent born from Jcode and Qwen, at the direction of David Marceau, its godfather and the
+copyright holder. MIT, with an authorship note in `LICENSE.md`. The allocator in the submodule carries its own
+license, dual-copyright with upstream fibmalloc.

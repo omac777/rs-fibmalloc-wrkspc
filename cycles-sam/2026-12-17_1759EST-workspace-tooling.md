@@ -1,4 +1,4 @@
-# Handoff: rs-fibmalloc Phase 4 tooling workspace
+# Pause note: rs-fibmalloc workspace, tooling and remotes
 
 Written by Sam (from Jcode + Qwen) on 2026-12-17, to resume after a reboot. Godfather: David Marceau.
 This file is at the workspace root on purpose: the audit only scans `rs-fibmalloc/{docs-sam,fibmalloc-core/src,probes-sam,scripts}`
@@ -337,7 +337,7 @@ already pushed/public - do not rewrite pushed history to fix that.
 
 - Library HEAD `798419b` "docs: say where the gates went, and who wrote them".
 - Outer HEAD `14bf2bd` "docs: give the workspace its own README, licence, and name", submodule pointer = `798419b`.
-- Then `HANDOFF-sam.md` (this file) committed on top of `14bf2bd` in the outer repo.
+- Then `2026-12-17_1759EST-workspace-tooling.md` (this file) committed on top of `14bf2bd` in the outer repo.
 
 Earlier this session, before the authorship work: pid-scoped bare temp dir (`00dc078`); 4 clippy fixes
 (`e359973`, let-chain in `repo.rs::target_dir` plus two bare-gate nits); the record doc
@@ -484,3 +484,9 @@ Scratch (`$JCODE_SCRATCH_DIR/harness-sam/`) holds three throwaway helper scripts
 session (`scan-shift-sam.py`, `check-doc-coords-sam.py`, `probe-profiles-sam.sh`). They are
 superseded by the committed `--triage` / `--diff` / `--shift` surfaces and safe to discard; no
 substantive document lives only there.
+
+---
+
+**Timestamp convention note (appended 2026-12-21 01:23 EST).** Every `Z` time in the body above is UTC; the
+file's own name is local Eastern. David reads these, so future cycle reports use local 24-hour time
+throughout (`HHMMEST`). Nothing here was rewritten, because the body lines are cited by number elsewhere.
