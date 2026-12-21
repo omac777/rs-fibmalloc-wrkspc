@@ -28,6 +28,8 @@
 //!   often the answer is ambiguous.
 //! * [`disasm`] - disassembly reading: fence decoding and the ordering census the gate asserts against.
 //! * [`mutate`] and [`mutate_rounds`] - the mutation harness and its catalogue of rounds.
+//! * [`mutate_rounds_resize`] - a hand-authored round that has no retired Python ancestor and so is not
+//!   part of that generated catalogue.
 //! * [`topology`] - ELF and archive inspection for the published topology tables.
 //! * [`repo`] - where the tree under audit is, and where its build artefacts are. The engines use this rather
 //!   than each walking upwards from the working directory, because the repository is now a sibling of this
@@ -44,6 +46,9 @@ pub mod citation;
 pub mod disasm;
 pub mod mutate;
 pub mod mutate_rounds;
+/// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so the parity gate
+/// stays a check on the port. See the module docs.
+pub mod mutate_rounds_resize;
 pub mod quote;
 pub mod repo;
 pub mod runner;
