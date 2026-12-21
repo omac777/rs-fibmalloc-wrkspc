@@ -821,18 +821,24 @@ behind the two reviews landing.
 claims, not its count. The capture is tracked at `fibmalloc-sam-tools/tests/data/quote-full-sam.log`
 (42e7291), so a fresh clone runs the parity comparison instead of skipping it. Stamping provenance is what
 exposed the pin as unfalsifiable: the closest library commit `7918341` reports **105** verdicts against the 104
-recorded, and the delta is two stale coordinates in `docs-sam/fibmalloc-arena-lane-sam.md` (`:778` points five
-lines off `FIB_DIAGNOSTIC`, `:2586` points inside `size_of_alloc` for `window_of`). A capture that disagrees with
-the commit that best matches it was taken from a dirty tree, so `104` described no tree at all. Gates today:
+recorded, and the delta is two stale coordinates in `rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md` as that tree had them
+(`:778` pointed five lines off `FIB_DIAGNOSTIC`, `:2586` pointed inside `size_of_alloc` for `window_of`). Both
+readings were against the capture-era tree, not today's: `:2586` now cites `window_of` at its real line and reports
+nothing, and `:778` still reports but on a different claim, the backticked `whole` rather than the coordinate. A
+capture that disagrees with the commit that best matches it was taken from a dirty tree, so `104` described no tree
+at all. Gates today:
 quote **66 passed / 0 failed / 0 ignored**, citation **30 passed / 1 ignored**, clippy clean. Measured after all
-doc edits: 5091 citations, `out_of_range=0` `unvendored=518` `absent=233` `quote_spans=616` `quote_mismatch=123`,
-18 verdicts added and 0 removed against the capture, 104 of 104 captured claims still asserted, 0 retired, 0
-unexplained. See `docs-sam/fibmalloc-arena-lane-sam.md` 11.09Z successor paragraph and
-`docs-sam/fibmalloc-harness-port-sam.md` 3.2 / 5.2.1.
+doc edits: 5091 citations, `out_of_range=0` `unvendored=518` `quote_spans=616` `quote_mismatch=123`, read from the
+library root; `absent` is the one counter the CWD moves, 233 from `rs-fibmalloc/` against 217 from the workspace
+root, which is the 4.3 effect in `rs-fibmalloc/docs-sam/fibmalloc-harness-port-sam.md` and the reason no gate asserts it
+absolutely. 18 verdicts added and 0 removed against the capture, 104 of 104 captured claims still asserted, 0
+retired, 0 unexplained. See the paragraph labelled "Successor to that paragraph" in section 31 of
+`rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md` and
+`rs-fibmalloc/docs-sam/fibmalloc-harness-port-sam.md` 2 / 2.2 / 5.2.1.
 
 **Not landed: `u10-reacq-fix-sam.patch`.** It was sitting untracked at the workspace root while the RESIZE lane
 is still open, so its content is recorded here rather than deleted. It replaces the Deviation 2 forwarder at
-`rs-fibmalloc/fibmalloc-core/src/arena.rs:7221` with an explicit re-acquire of the gate and a direct state call:
+`rs-fibmalloc/fibmalloc-core/src/arena.rs:7219` with an explicit re-acquire of the gate and a direct state call:
 
 ```rust
         let Arena { state: st2, gate: g2 } = self;
@@ -843,7 +849,7 @@ is still open, so its content is recorded here rather than deleted. It replaces 
 
 The lane does **not** need it as written: `_access` is dropped at `arena.rs:7186` precisely so `self.push` can
 re-borrow `self` (Deviation 2's documented deviation from plan §4(iv)), and `self.pop(p, 0)` already takes its own
-token, so the comment at `:7219`-`:7220` is accurate for the code as committed. The patch's real content is the
+token, so the comment at `:7217`-`:7218` is accurate for the code as committed. The patch's real content is the
 question of whether `release` may be called while `_access2` spans the copy, which is an ordering-soundness
 claim about `push` handing back `p`, and it should be settled as a RESIZE-lane decision with a test, not applied
 from a stale working copy. Its context lines are against a 2026-12-20 23:54 tree; the file has moved since.
