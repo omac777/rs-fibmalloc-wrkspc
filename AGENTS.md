@@ -254,6 +254,16 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   lexically on normalised components (fce2141), not with `starts_with`.
 - **`fib-quote-sam --diff <capture>` exists; use it before hand-comparing logs.** It prints `added (n), removed (n)`
   plus the named verdicts, which is the shape this whole repair needed and had no tool for.
-- **`absent` is the one summary counter the working directory moves**, 233 from `rs-fibmalloc/` against 217 from
-  this root, because bare-name candidate resolution searches from the CWD. Quote it with the root attached or not
-  at all. The other five counters do not move.
+- **`absent` is the one summary counter the working directory moves**, by a couple of points, because bare-name
+  candidate resolution searches from the CWD (measured 234 from `rs-fibmalloc/` against 216 from this root at 11:50Z).
+  Do not pin the exact number in prose; it moves with every doc edit, which is the frozen-count error above. Quote it
+  with the root attached or not at all. The other five counters do not move.
+- **A crate with no `rustfmt.toml` above it is formatted by defaults, and defaults are a third style.** `gate_fmt`
+  reported DRIFT on `fibmalloc-sam-tools`: it has no config file and none above it, while `rs-fibmalloc` has one
+  (`use_small_heuristics = "Max"`). Two measurement traps on the way there. Counting hunks with a per-file
+  `rustfmt --check` loop inflates the total, because `rustfmt` recurses into the `mod` submodules of the file you
+  hand it, so `lib.rs` re-reports `mutate.rs`, `repo.rs`, and `runner.rs`; `cargo fmt --check` is the number to trust
+  (47, where the loop said 62). And the "obvious" fix is the trap: adding a config at the workspace root made it
+  worse, 47 against 644, because `cargo fmt` passes a root `--config-path` that overrides per-file discovery for
+  *every* member, so it reformats `fibmalloc-core` as well. Measure a config change by counting hunks both ways
+  before landing it, and look at which member the new hunks belong to. See 1ff1454.
