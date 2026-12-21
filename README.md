@@ -22,8 +22,8 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 |---|---|---|---|---|---|---|---|---|
 | 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::allocate` | the public entry point |
 | 2 | free it | ✓ | ✗ | ✓ | ½ | **63** | `Arena::pop` / `ts_pop` | entry point, drop discipline |
-| 3 | grow a block, keep its bytes | ✓ | ✗ | ½ | ✗ | **38** | `Arena::resize` (committed `4cdd788`); RTM: only the degenerate `keep==old` arm is proven | one design ruling, breadth matrix (neighbour isolation first), entry point |
-| 4 | shrink a block in place | ✓ | ✗ | ✓ | ✗ | **50** | same, in-place arm | breadth matrix, entry point |
+| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 13 unit cases + RESIZE sweep `killed=7 bad=0` | entry point; 2 sweep GAPs (null fresh, bin-straddling request) |
+| 4 | shrink a block in place | ✓ | ✗ | ✓ | ½ | **63** | same, in-place arm; `every_class_edge_shrinks_in_place_and_keeps_its_prefix` is 22 tier edges, and `resize_at_exact_old_...` pins the `n == old` boundary the sweep needed | entry point; the `n < old` mutant is now killed |
 | 5 | zeroed allocation (`calloc`) | ½ | ✗ | ✗ | ✗ | **13** | metadata zeroing only | zeroed-grant path + entry |
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** | emergent from class grants (UC-07) | aligned family + release pair |
 | 7 | heap introspection (`musage`-style) | ✓ | ½ | ½ | ½ | **63** | `ArenaState` queries | snapshot-diff rewrite of UC-06 (RTM: false green), per-class parity, free-function entry |
@@ -38,7 +38,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | Layer | Progress | Reproduce |
 |---|---|---|
 | Mechanism (internals ported) | **78 %** | `bash rs-fibmalloc/scripts/arena-ledger-sam.sh` -> 58/74 names |
-| Capability (promises half-shipped) | **27 %** | mean of the rows above, re-scored after the RTM review at 01:34 |
+| Capability (promises half-shipped) | **30 %** | mean of the rows above; re-scored 11:40Z for rows 3-4 after the level-1 matrix and the RESIZE sweep, from 27 % |
 | Product (a usable allocator) | **0 %** | `grep -rn "no_mangle\|GlobalAlloc" rs-fibmalloc/fibmalloc-core/src/` -> comment only |
 
 The scenario column is real, not aspirational: `rs-fibmalloc/fibmalloc-core/tests/uc_slice_test.rs` runs 8
