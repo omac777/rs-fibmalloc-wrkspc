@@ -952,3 +952,55 @@ prose number is not worth the force-push, so it is corrected here instead.
    the rule about it, I made the same mistake again with `STATE-RUST-PORT-sam.md` (a workspace
    file) and had to move it back. A rule that fails twice in two minutes is not holding; the
    script needs to refuse an unknown path.
+
+### 11.11 13:44Z - both RESIZE GAPs closed by probing inputs, and wolf's Q1/Q2 answers
+
+The RESIZE re-run at 13:36Z measures `killed=9 survived=3 bad=0 skipped=0 restored=yes` on a **16**-test
+baseline (kill paths `KILLED-RUNTIME=8 KILLED-COMPILE=1`, `equivalences asserted: 3`). Up from `killed=7
+survived=5`. **Zero GAPs remain.** Library `37a733a` (tests) and `4438446` (rtm row); tools `fb7d5a8`.
+
+**The two surviving rows were blocked by a category error, not by a missing fixture.** Both annotations
+described what the *test suite* could not do and were then read as claims about what *inputs* could not
+happen:
+
+1. `grow: null fresh unchecked` was annotated "nothing drives the arena to exhaustion mid-grow, so
+   `fresh.ptr` is never null". False. `allocate` refuses `n > usize::MAX >> 1` at `arena.rs:6566` (the port
+   of `harden.hpp:73`) on its **second line**, before provisioning and before boot. So `push(usize::MAX)`
+   returns `Chunk::EMPTY` through the public API with no exhaustion and no memory pressure at all. Probe:
+   `push(usize::MAX) null=true`, `push(MAX/2+1) null=true`.
+2. `grow: off-by-one request` was annotated as hidden by bin rounding. Also false at the first boundary.
+   Probe geometry (`n`, `grant(n)`, `grant(n-1)`): `4097 -> 8192 | 4096` (kills), `8193 -> 12288 | 8192`
+   (kills), `12289 -> 20480 | 12288` (kills), `16385 -> 20480 | 20480` (**no kill**), `20481 -> 32768 |
+   20480` (kills), `24577 -> 32768 | 32768` (no kill). So rounding hides the mutant on *some* requests and
+   not others; picking a killing boundary is a five-line probe, not an escalation.
+
+Both new tests therefore pin inputs the earlier draft had assumed unreachable. The kills are **dev-profile
+facts**: in dev the mutant dies on `debug_assert!(fresh.len >= n)` at `:7201` (an abort, not one of my
+assertions), and in release there is no runtime check at `:7201`. That is recorded on the rows and in the
+module header, and both rows stay unlabelled rather than `equiv`, so a profile that stops killing them
+surfaces as a GAP instead of a satisfied claim. All 16 `resize_` tests pass in dev, release, and
+`--all-features`.
+
+**Wolf's OPEN QUESTIONS, answered with measurement:**
+
+- Q2 asked for a native test that borrows, resizes mid-window, and observes `p` live. The literal shape
+  **does not compile**: `Owner` holds `&'g Gate` (`gate.rs:313`), so a test that acquires through `a.gate`
+  and then calls `a.resize(..)` (which needs `&mut self`) hits E0502, verbatim. That is the answer to "whose
+  lane?" - nobody's, as stated; the same constraint is what the harness's `outer: guard held across push`
+  mutant reports as E0499 *inside* the body, and it is why `:7186`'s `drop` exists. What is pinnable from
+  outside landed instead as `resize_leaves_no_owner_on_any_arm_and_reenters_cleanly`: `gate.is_active()` is
+  false after every arm (null, grow, in-place, zero) and four consecutive resizes work on one arena.
+- Q1 asked whether the deviation-5 note should cite two reachability facts. **Ruling: deferred, and the
+  facts are now measured rather than argued.** Both hold: (a) `try_acquire_exclusive` /
+  `exclusive_with_barrier_result` have no callers outside `gate.rs` and `fibmalloc-core/tests/gate_test.rs`,
+  so no borrower-facing path exists in non-test arena code (no `freeze`/`relinquish`/`reset_page` entry
+  points exist yet); (b) `Arena` is `!Send + !Sync`, compile-proven by a throwaway cargo probe (`NonNull<
+  Window>` cannot be sent/shared; `ArenaState:729` -> `Arena:6376`). Deferring is not laziness: the pending
+  `u10-reacq-fix-sam.patch` (user ruling 1, §3 area) rewrites exactly `:7213`-`:7222` and needs `:7117`-
+  `:7126` reworded in the same commit, so citing today risks churn on narrative the ruling may replace, and
+  `arena.rs` carries 612 inbound citations. Fold the citations in with whichever side of ruling 1 lands.
+
+**Gate hygiene followed this time:** `arena_test.rs` claims landed on the **library** board, tools and STATE
+on the **workspace** board; one file at a time, so acquiring `api-crust-rtm-sam.md` while `arena_test.rs` was
+still held was correctly **DENIED** and the commit happened first. Test edits are additions after the previous
+EOF (103 insertions, 0 deletions) so no cited line in that file moved. The scratch probe worktree was pruned.
