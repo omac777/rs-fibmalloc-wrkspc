@@ -1008,3 +1008,53 @@ measurement means "killed in both profiles we can run" rather than "expected to 
 on the **workspace** board; one file at a time, so acquiring `api-crust-rtm-sam.md` while `arena_test.rs` was
 still held was correctly **DENIED** and the commit happened first. Test edits are additions after the previous
 EOF (103 insertions, 0 deletions) so no cited line in that file moved. The scratch probe worktree was pruned.
+
+### 11.12 19:24Z - row 3's B-half was justified by a claim that measured false, now corrected
+
+Row 3 (grow) sat at 63 with `B ½` on the recorded reason: *"a grant that fails from real window
+exhaustion has no test at any level, and there is no `#[cfg(test)]` allocation cap to build one
+bounded".* That reason was false, and the way I found out is the lesson.
+
+**What was wrong.** Two separate things, each checked against the code and then a probe, not recall:
+
+1. Reservation exhaustion does not make a grow fail. `region::back` reads a null `va::carve_reserved`
+   as *"go outside"*, not *"give up"*: `region.rs:431` sets `outside` and `region.rs:432`-`:457` map
+   real memory past the 256 GiB reservation. `unback` is outside-aware (`region.rs:521`-`:523`), so the
+   degraded region is torn down with `unmap`, not `va::release`. So the very route named as the missing
+   breadth gap does not exist as a failure - it is a degradation, and the honest untested branch was
+   always the degradation itself.
+2. `WINDOW_LIMIT` (9) never fails a grant either. It gates only the *discarding* of idle windows
+   (`arena.rs:2313`, in the reclaim path), so "131072 windows and it can no longer serve" is not a
+   reachable grow outcome on this profile.
+
+**The probe, and why the first version lied.** A throwaway `tests/` binary that called
+`va::carve_reserved(VA_RESERVATION_SIZE)` once reported `null=true` and I nearly read that as
+"exhaustion -> back degrades". It did not prove that: one whole-size carve is *rejected* by `bump`'s
+`off + len > VA_RESERVATION_SIZE` (`va.rs:174`) because the fixture's own earlier carve had already
+moved the global cursor, so the reservation stayed mostly free and PROBE3/4 told me nothing. Re-running
+it filling the reservation **granule by granule** (131070 granules, then a sentinel null) is what
+actually reached exhaustion; only then did `back` return `ok=true, outside=true, !contains`, twice.
+Lesson: a null carve is ambiguous between *refused because full* and *refused because the single
+request is bigger than what is left*; the drain has to be measured, not assumed.
+
+**Where the test lives, and not where the claim said it should.** The claim and my first draft both
+implied `arena_test.rs`. It cannot go there: the reservation cursor is a process-global atomic
+(`va.rs:56`) with no reset, libtest runs every `#[test]` of a binary in one process, so a drain in
+`arena_test.rs` would starve `carve_reserved` for every later in-reservation `va::contains` assertion
+in that binary. It lives in its own integration binary `fibmalloc-core/tests/resize_exhaustion_sam.rs`,
+where the corruption is contained. Inside one `#[test]` I do control -> drain -> region-altitude
+outside -> grow-altitude serve in a fixed order, because two separate `#[test]`s would let the drain
+race the control (no cross-test ordering).
+
+**Baseline not moved, checked not assumed.** The new binary is `--lib`-invisible (`mutate.rs:1420`
+-`:1422`), so the RESIZE sweep cannot collect it. `cargo test --lib resize_ -- --list` still reports
+exactly the 16 recorded tests, and a full `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize`
+sweep re-ran in 81.65s to `killed=9 survived=3 bad=0 skipped=0 restored=yes` on a `16 ok` baseline,
+with `arena.rs` restored byte-for-byte. (A first attempt looked green in 0.00s; that was the
+`full_sweeps_enabled()` self-skip, not a sweep, so I did not trust the number until it actually built
+per mutant.)
+
+**Rescoring.** Row 3 `B ½` -> `B ✓`: 63 -> 75. Capability mean recomputed from the four-gate model
+(25/12.5/0 per ✓/½/✗) rather than recollected: 425.0/14 = 30.357 -> 437.5/14 = **31.250**, so the
+headline goes 30 % -> 31 %. An intermediate note had 31.86; that was arithmetic done in my head off a
+wrong gate value and is wrong - the verified figure is 31.25.
