@@ -1520,15 +1520,23 @@ fn test_result_re() -> &'static Regex {
     })
 }
 
+/// A rustc error code, in cargo's `error[E0499]` form or mitts's `rustc::E0499` label. The digits are the
+/// capture in both cases, so the report's detail text stays uniform.
 fn error_code_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?m)^error\[E(\d{4})\]").expect("error code regex is valid"))
+    R.get_or_init(|| {
+        Regex::new(r"(?m)^(?:error\[E|rustc::E)(\d{4})\]?").expect("error code regex is valid")
+    })
 }
 
+/// The file a diagnostic points at. cargo writes `--> path.rs:12:3`; mitts writes `╭─[path.rs:12:3]` and has
+/// no `-->` at all, which left `Classify::ConstAware` with an empty file list and the verdict
+/// "no diagnostic file parsed" for a run that had just named its file. Same both-shape reasoning as
+/// [`compile_re`].
 fn diag_file_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"-->\s+(?:\S*/)?([\w.-]+\.rs)").expect("diagnostic file regex is valid")
+        Regex::new(r"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)").expect("diagnostic file regex is valid")
     })
 }
 
@@ -1540,10 +1548,20 @@ fn crash_re() -> &'static Regex {
     })
 }
 
+/// Compile-failure markers from both runners the harness can invoke.
+///
+/// `could not compile` and a leading `error` are cargo's wording. `Failed to compile` is mitts's, which is the
+/// program `Runner::default` picks (`mutate.rs`, `FIBMALLOC_MUTATE_CMD` otherwise), so the cargo-only pattern
+/// made a genuine compile kill fall through to INVALID: measured on `arena.rs` with `drop(_access)` replaced by
+/// a rebind, `mitts test --release -p fibmalloc-core --lib resize_` prints `rustc::E0499` and
+/// `× Failed to compile ...` and matches neither original alternative. It cannot masquerade as SURVIVED,
+/// because a build that fails emits no `test result:` line, so the old behaviour was a visible `bad=1` rather
+/// than a silent false pass - which is the reason this is a scoring gap and not a soundness hole.
 fn compile_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)(could not compile|^error)").expect("compile failure regex is valid")
+        Regex::new(r"(?m)(could not compile|^error|Failed to compile)")
+            .expect("compile failure regex is valid")
     })
 }
 
@@ -1633,8 +1651,12 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
             );
         }
         // A crash and a compile error together is ambiguous; `mutate-extent-sam.py:28-30` resolves it in favour
-        // of the crash only when there is no compile error at all, so that ordering is kept.
-        if crashed && !out.contains("could not compile") && codes.is_empty() {
+        // of the crash only when there is no compile error at all, so that ordering is kept. The two literals are
+        // the two runners' build-failure banners and deliberately *not* `compile_re().is_match`: that pattern
+        // also matches any line beginning `error`, which a panicking test can print, and using it here would
+        // reclassify genuine null-dereference kills as compile failures.
+        let build_failed = out.contains("could not compile") || out.contains("Failed to compile");
+        if crashed && !build_failed && codes.is_empty() {
             return (
                 Status::KilledRuntime,
                 "test process aborted (null/UB dereference or panic)".to_string(),
