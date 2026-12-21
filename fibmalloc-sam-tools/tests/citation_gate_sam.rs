@@ -148,7 +148,10 @@ fn parses_digit_leading_file_name_without_truncating_it_sam() {
     let q = cite_sam("see `../cycles-sam/2026-12-20_2334EST-u10-resize.md:197`");
     assert_eq!(q.len(), 1, "got {q:?}");
     assert_eq!(q[0].file, "2026-12-20_2334EST-u10-resize.md");
-    assert_eq!(q[0].qualified, "../cycles-sam/2026-12-20_2334EST-u10-resize.md");
+    assert_eq!(
+        q[0].qualified,
+        "../cycles-sam/2026-12-20_2334EST-u10-resize.md"
+    );
 }
 
 /// Dropping the stem rule must not let a version number become a file.
@@ -624,7 +627,8 @@ fn distinct_spellings_sam(repo: &Repo) -> (usize, usize, usize) {
                 // A single-citation recount cannot resolve candidates the way the engine's memo does, so ask
                 // the resolver directly: this is the same `Repo::candidates` the memo wraps.
                 let cands = repo.candidates(&c);
-                if let citation::DriftTarget::Local(p) = citation::drift_target(&c, repo.root(), &cands)
+                if let citation::DriftTarget::Local(p) =
+                    citation::drift_target(&c, repo.root(), &cands)
                     && p.is_file()
                 {
                     targets.insert(p.to_path_buf());
@@ -676,15 +680,16 @@ fn gate_resolver_work_sam() {
     // content growth with no defect anywhere - the same failure the bare gate had with its 44-file count. A
     // derived expectation cannot rot that way; it moves with the tree it measures.
     let (pairs, recount_clusters, drift_targets) = distinct_spellings_sam(&repo);
-    assert!(pairs > 0, "recount found no citations, so the comparison below is vacuous");
+    assert!(
+        pairs > 0,
+        "recount found no citations, so the comparison below is vacuous"
+    );
     assert_eq!(
         after_parse.resolutions, pairs,
         "{} candidate resolutions for {} distinct citation spellings: the memo is not answering exactly once \
          per spelling (near {} clusters means it was re-resolved per citation, which is the profile the memo \
          exists to remove)",
-        after_parse.resolutions,
-        pairs,
-        parsed.tally.clusters
+        after_parse.resolutions, pairs, parsed.tally.clusters
     );
     // Non-vacuity of the equality above: if the memo were dead, resolutions would approach clusters. Asserting
     // the gap keeps a green run from meaning "the recount and the engine agree that every citation resolves \
@@ -1143,7 +1148,10 @@ fn relative_to_root_folds_dot_dot_instead_of_trusting_prefix_sam() {
     );
 
     // The root's own parent, spelled directly: never a target.
-    assert_eq!(citation::relative_to_root(Path::new("/repo/.."), root), None);
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/.."), root),
+        None
+    );
 
     // A name that merely shares a prefix string is not inside the root. Path-awareness is the point; a
     // string-prefix test would accept this and hand git `../repox/file.rs`.

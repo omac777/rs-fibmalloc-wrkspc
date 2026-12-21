@@ -54,7 +54,8 @@ fn resize_round_resolves_against_the_current_source_sam() {
             .unwrap_or_else(|e| panic!("round {} dry run failed: {e}", r.name));
         assert_eq!(rep.total, r.mutants.len());
         assert_eq!(
-            rep.invalid, 0,
+            rep.invalid,
+            0,
             "round {}: {} mutant(s) are not applicable against the current source:\n{}",
             r.name,
             rep.invalid,
@@ -105,9 +106,8 @@ fn resize_expectations_are_recorded_and_stated_sam() {
     );
     // Eight carry no equivalence claim: the four the first sweep killed, and the four survivors that are
     // missing test cases rather than unkillable edits. Stating the two apart is what the labels are for.
-    let unlabelled = r.mutants.len()
-        - Mutant::count_equiv(r.mutants)
-        - Mutant::count_compile(r.mutants);
+    let unlabelled =
+        r.mutants.len() - Mutant::count_equiv(r.mutants) - Mutant::count_compile(r.mutants);
     assert_eq!(unlabelled, 8, "eight mutants assert no equivalence");
     assert_eq!(
         r.classify,
@@ -115,7 +115,10 @@ fn resize_expectations_are_recorded_and_stated_sam() {
         "the guard-ordering kill arrives as a compile rejection, which `Runtime` classifies when `[compile]` \
          is labelled; `ConstAware` would try to attribute it to a const oracle that does not exist here"
     );
-    assert!(r.neuter.is_none(), "no confirming pass is defined for this round");
+    assert!(
+        r.neuter.is_none(),
+        "no confirming pass is defined for this round"
+    );
 }
 
 /// A name repeated inside a round makes a report row unattributable.
@@ -123,7 +126,11 @@ fn resize_expectations_are_recorded_and_stated_sam() {
 fn resize_mutant_names_are_unique_sam() {
     let names: Vec<&str> = resize::RESIZE.mutants.iter().map(|m| m.name).collect();
     let uniq: std::collections::BTreeSet<&str> = names.iter().copied().collect();
-    assert_eq!(uniq.len(), names.len(), "duplicate mutant name in the resize round");
+    assert_eq!(
+        uniq.len(),
+        names.len(),
+        "duplicate mutant name in the resize round"
+    );
 }
 
 /// Anchors were chosen for uniqueness inside the scope. If that stops being true the mutant can silently
@@ -160,7 +167,8 @@ fn resize_mutants_all_apply_and_are_not_no_ops_sam() {
     let text = std::fs::read_to_string(root.join(resize::RESIZE.files[0].path)).expect("readable");
     let view = resize::RESIZE.select_targets(&[]);
     for m in &view.mutants {
-        let a = apply_mutant(&view, &text, m).unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
+        let a = apply_mutant(&view, &text, m)
+            .unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
         assert_ne!(a.text, text, "{:?} changed nothing", m.name);
         assert!(
             a.line >= span_start(&text) && a.line <= span_start(&text) + 80,
@@ -188,7 +196,10 @@ fn resize_round_is_not_counted_in_the_generated_catalogue_sam() {
         .iter()
         .map(|r| r.name)
         .collect();
-    assert!(!names.contains(&"resize"), "RESIZE leaked into the generated catalogue");
+    assert!(
+        !names.contains(&"resize"),
+        "RESIZE leaked into the generated catalogue"
+    );
     assert_eq!(names.len(), 12, "the generated catalogue is twelve rounds");
     assert_eq!(
         fibmalloc_sam_tools::mutate_rounds::TOTAL,
@@ -232,7 +243,11 @@ fn classify_reads_mitts_output_not_only_cargo_sam() {
     // A crashed run must still be a runtime kill and must not be reclassified by the widened pattern.
     let crash = "running 11 tests\ntest arena::arena_test::resize_shrink_is_in_place ... \u{500} panicked at src/arena.rs:7194:9\n";
     let (s3, _) = classify_output(crash, Classify::Runtime, Labels::default());
-    assert_eq!(s3, Status::KilledRuntime, "a panic is not a compile failure");
+    assert_eq!(
+        s3,
+        Status::KilledRuntime,
+        "a panic is not a compile failure"
+    );
 }
 
 /// The live sweep. Opt-in, and it refuses to run on a tree another sweep owns.
@@ -246,14 +261,19 @@ fn resize_full_sweep_sam() {
         return;
     }
     if !round_selected(resize::RESIZE.name) {
-        eprintln!("skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}", resize::RESIZE.name);
+        eprintln!(
+            "skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}",
+            resize::RESIZE.name
+        );
         return;
     }
     let root = repo_root();
     let arena = root.join("fibmalloc-core/src/arena.rs");
     let before = std::fs::read(&arena).expect("arena.rs readable");
     assert!(
-        !before.windows(b"// mutated:".len()).any(|w| w == b"// mutated:"),
+        !before
+            .windows(b"// mutated:".len())
+            .any(|w| w == b"// mutated:"),
         "arena.rs already carries a mutation marker; another sweep owns this tree"
     );
     // Same lease file as the generated-catalogue sweep, so the two gates serialise against each other.
@@ -273,7 +293,8 @@ fn resize_full_sweep_sam() {
 
     let opts = options_from_env();
     let mut runner = mutate::Runner::default();
-    let view = resize::RESIZE.select_targets(&opts.targets.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    let view =
+        resize::RESIZE.select_targets(&opts.targets.iter().map(|s| s.as_str()).collect::<Vec<_>>());
     let report: Report = sweep(&view, &root, &opts, &mut runner);
     eprint!("{}", report.text());
 

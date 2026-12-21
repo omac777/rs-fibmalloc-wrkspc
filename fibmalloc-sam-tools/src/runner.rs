@@ -41,7 +41,11 @@ pub struct Stage {
 /// `rc` is what bash leaves in `$?`, which is 128 plus the signal number. Returning the signal rather than a bool
 /// lets the report name it: exit 137 and exit 143 mean different things to whoever reads the log.
 pub fn aborted_by_signal(rc: i32) -> Option<i32> {
-    if (128..=143).contains(&rc) { Some(rc - 128) } else { None }
+    if (128..=143).contains(&rc) {
+        Some(rc - 128)
+    } else {
+        None
+    }
 }
 
 /// How many lines of `log` begin with `warning`.
@@ -50,7 +54,9 @@ pub fn aborted_by_signal(rc: i32) -> Option<i32> {
 /// original used `grep -cE "^warning"`, so a log that mentions a warning mid-sentence must not add to the total.
 /// Anchoring at the start of a line is what keeps manifest complaints and cargo's own framing out of the count.
 pub fn count_doc_warnings(log: &str) -> usize {
-    log.lines().filter(|line| line.starts_with("warning")).count()
+    log.lines()
+        .filter(|line| line.starts_with("warning"))
+        .count()
 }
 
 /// Whether a line is rustdoc's own summary rather than a warning about the source.
@@ -94,7 +100,9 @@ pub fn count_source_doc_warnings(log: &str) -> usize {
 /// Separate from [`count_doc_warnings`] because the runner also prints the first few hits, and a count alone sends a
 /// reader to open a log they were promised would not have to be opened.
 pub fn doc_warning_line(line: &str) -> Option<&str> {
-    line.strip_prefix("warning").and_then(|rest| rest.strip_prefix(':')).map(str::trim)
+    line.strip_prefix("warning")
+        .and_then(|rest| rest.strip_prefix(':'))
+        .map(str::trim)
 }
 
 /// What a `--all-features` test run did, read out of its log.
@@ -149,7 +157,9 @@ impl FeatureRun {
 pub fn parse_feature_run(log: &str) -> FeatureRun {
     let mut run = FeatureRun::default();
     for line in log.lines() {
-        let Some(rest) = line.strip_prefix("test result:") else { continue };
+        let Some(rest) = line.strip_prefix("test result:") else {
+            continue;
+        };
         let mut it = rest.split_whitespace();
         let (Some(_status), Some(passed), Some("passed;"), Some(failed), Some("failed;")) =
             (it.next(), it.next(), it.next(), it.next(), it.next())
@@ -212,7 +222,10 @@ impl Pins {
 pub fn read_pins(root: &Path) -> Pins {
     let manifest = root.join("scripts").join("pins-sam.txt");
     let Ok(text) = std::fs::read_to_string(&manifest) else {
-        return Pins { absent: true, ..Pins::default() };
+        return Pins {
+            absent: true,
+            ..Pins::default()
+        };
     };
     let mut out = Pins::default();
     for line in text.lines() {
@@ -222,9 +235,16 @@ pub fn read_pins(root: &Path) -> Pins {
         }
         out.declared += 1;
         let mut fields = trimmed.split_whitespace();
-        let (Some(path), Some(count)) = (fields.next(), fields.next()) else { continue };
-        let Ok(count) = count.parse::<usize>() else { continue };
-        out.pins.push(Pin { path: path.to_string(), count });
+        let (Some(path), Some(count)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let Ok(count) = count.parse::<usize>() else {
+            continue;
+        };
+        out.pins.push(Pin {
+            path: path.to_string(),
+            count,
+        });
         let actual = newline_count(&root.join(path));
         if actual != Some(count) {
             let shown = match actual {
@@ -278,7 +298,9 @@ impl Orphans {
 /// test that passes for the wrong reason is the cost of not noticing.
 pub fn find_orphans(root: &Path) -> Orphans {
     let src = root.join("fibmalloc-core").join("src");
-    let Ok(entries) = std::fs::read_dir(&src) else { return Orphans::default() };
+    let Ok(entries) = std::fs::read_dir(&src) else {
+        return Orphans::default();
+    };
     let mut files: Vec<String> = Vec::new();
     let mut sources: Vec<(String, String)> = Vec::new();
     for entry in entries.flatten() {
@@ -286,7 +308,9 @@ pub fn find_orphans(root: &Path) -> Orphans {
         if path.extension().and_then(|e| e.to_str()) != Some("rs") || !path.is_file() {
             continue;
         }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
         files.push(stem.to_string());
         if let Ok(text) = std::fs::read_to_string(&path) {
             sources.push((path.to_string_lossy().into_owned(), text));
@@ -294,7 +318,10 @@ pub fn find_orphans(root: &Path) -> Orphans {
     }
     files.sort();
     sources.sort();
-    let mut report = Orphans { files: files.len(), orphan: Vec::new() };
+    let mut report = Orphans {
+        files: files.len(),
+        orphan: Vec::new(),
+    };
     for stem in files {
         if stem == "lib" {
             continue;
@@ -314,7 +341,9 @@ pub fn find_orphans(root: &Path) -> Orphans {
 fn declared_module(stem: &str, sources: &[(String, String)]) -> bool {
     let pattern = module_pattern(stem);
     let re = regex::Regex::new(&pattern).expect("module pattern is valid");
-    sources.iter().any(|(_, text)| text.lines().any(|line| re.is_match(line)))
+    sources
+        .iter()
+        .any(|(_, text)| text.lines().any(|line| re.is_match(line)))
 }
 
 /// The regex for a `mod <stem>;` declaration, built to mirror the shell's extended pattern.
@@ -334,7 +363,8 @@ fn declared_by_path(stem: &str, sources: &[(String, String)]) -> bool {
         .expect("path attribute pattern is valid");
     let needle = format!("{stem}.rs");
     sources.iter().any(|(_, text)| {
-        text.lines().any(|line| re.is_match(line) && line.contains(needle.as_str()))
+        text.lines()
+            .any(|line| re.is_match(line) && line.contains(needle.as_str()))
     })
 }
 
@@ -476,12 +506,20 @@ impl Verdicts {
 
     /// The leading `=== assertions: ... ===` line.
     pub fn assertions_line(&self) -> String {
-        format!("=== assertions: no-gcc/wild={} {} ===", self.linker, self.common("clippy-cold"))
+        format!(
+            "=== assertions: no-gcc/wild={} {} ===",
+            self.linker,
+            self.common("clippy-cold")
+        )
     }
 
     /// The `PIPELINE_COMPLETE ...` line, suffixed `assertions=FAILED` when the run failed.
     pub fn pipeline_line(&self) -> String {
-        let tail = if self.all_passed() { "" } else { " assertions=FAILED" };
+        let tail = if self.all_passed() {
+            ""
+        } else {
+            " assertions=FAILED"
+        };
         format!(
             "PIPELINE_COMPLETE test={} clippy={} release={} linker={} {}{}",
             self.test,

@@ -1536,7 +1536,8 @@ fn error_code_re() -> &'static Regex {
 fn diag_file_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)").expect("diagnostic file regex is valid")
+        Regex::new(r"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)")
+            .expect("diagnostic file regex is valid")
     })
 }
 

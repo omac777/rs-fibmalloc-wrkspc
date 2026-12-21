@@ -103,7 +103,10 @@ pub fn target_dir() -> Option<PathBuf> {
         let p = PathBuf::from(v);
         return Some(if p.is_absolute() { p } else { root()?.join(p) });
     }
-    if let Some(d) = std::env::current_exe().ok().and_then(|exe| target_dir_for(&exe)) {
+    if let Some(d) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| target_dir_for(&exe))
+    {
         return Some(d);
     }
     root().map(|r| r.join("target"))

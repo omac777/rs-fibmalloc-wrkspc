@@ -1299,11 +1299,7 @@ fn full_tree_output_matches_captured_shell_log_sam() {
     let mut differing = Vec::new();
     for c in &live {
         // The same finding, identified the way `verdict_key` identifies it, then compared as text.
-        let Some(pos) = rep
-            .mismatches()
-            .iter()
-            .position(|m| m.key() == c.key())
-        else {
+        let Some(pos) = rep.mismatches().iter().position(|m| m.key() == c.key()) else {
             continue; // `full_tree_parity_sam` reports the miss, with the reason the key was absent.
         };
         checked += 1;
@@ -1456,7 +1452,10 @@ fn full_tree_show_output_matches_captured_shell_log_sam() {
     let r = Repo::discover().expect("repository not found");
     let rep = quote::screen_show_at(&r, &quote::default_docs(&r), r.root());
     let (groups, violations) = show_placement(&rep.events);
-    assert!(groups > 0, "the SHOW screen reported no quote verdicts at all");
+    assert!(
+        groups > 0,
+        "the SHOW screen reported no quote verdicts at all"
+    );
     assert!(
         violations.is_empty(),
         "SHOW placement diverges from the shell in {} of {} citation groups: {:?}",
@@ -1687,7 +1686,12 @@ fn captured_verdict_parses_both_message_shapes_sam() {
     assert_eq!(spanned.note, "absent_from_file");
     assert_eq!(
         spanned.key(),
-        quote::verdict_key("scripts/quote-selftest-sam.md", 23, "arena.hpp:172", "MADV_POPULATE_WRITE"),
+        quote::verdict_key(
+            "scripts/quote-selftest-sam.md",
+            23,
+            "arena.hpp:172",
+            "MADV_POPULATE_WRITE"
+        ),
         "the key agrees with the one a live Mismatch reports"
     );
     let bare = quote::parse_captured_verdict(
@@ -1699,7 +1703,9 @@ fn captured_verdict_parses_both_message_shapes_sam() {
     // The note is the one field a later tree may legitimately change, so the text comparison has to remove
     // exactly it and nothing else.
     assert_eq!(
-        quote::strip_note("QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line (in_file)"),
+        quote::strip_note(
+            "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line (in_file)"
+        ),
         "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line"
     );
     assert_eq!(
@@ -1716,7 +1722,10 @@ fn capture_parser_rejects_malformed_verdict_lines_sam() {
     // obligations are derived from these fields, so a silent misparse narrows the gate. The two shapes that are
     // rejected here are a truncated note and a body the grammar does not have.
     assert!(
-        quote::parse_captured_verdict("QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line").is_none(),
+        quote::parse_captured_verdict(
+            "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line"
+        )
+        .is_none(),
         "no note means the line was cut off"
     );
     assert!(
@@ -1727,8 +1736,10 @@ fn capture_parser_rejects_malformed_verdict_lines_sam() {
         "a body between the span and the phrase is not the shell's wording"
     );
     assert!(
-        quote::parse_captured_verdict("QUOTE_MISMATCH a.md:x -> b.rs:2 [thing] not on or near that line (in_file)")
-            .is_none(),
+        quote::parse_captured_verdict(
+            "QUOTE_MISMATCH a.md:x -> b.rs:2 [thing] not on or near that line (in_file)"
+        )
+        .is_none(),
         "a non-numeric line number is not a verdict"
     );
     // And the counter part: an unparseable line is counted, so a truncated capture is visible rather than short.
@@ -1772,7 +1783,9 @@ fn summary_parser_binds_each_number_to_its_name_sam() {
         "swapped field names must not silently swap values"
     );
     assert_eq!(
-        quote::parse_summary("check-citations: 3381 citations; out_of_range=0 unvendored=382 absent=140"),
+        quote::parse_summary(
+            "check-citations: 3381 citations; out_of_range=0 unvendored=382 absent=140"
+        ),
         None,
         "a partial summary is not a summary"
     );
@@ -1812,7 +1825,9 @@ fn claim_state_follows_the_prose_on_the_citing_line_sam() {
     ];
     let (live, retired) = quote::claim_states(&dir, &claims);
     assert_eq!(
-        live.iter().map(|c| (c.line, c.ident.clone())).collect::<Vec<_>>(),
+        live.iter()
+            .map(|c| (c.line, c.ident.clone()))
+            .collect::<Vec<_>>(),
         vec![
             (1, "ALPHA".into()),
             (1, "BETA".into()),
@@ -1826,10 +1841,7 @@ fn claim_state_follows_the_prose_on_the_citing_line_sam() {
         vec![
             (v(2, "x.rs:1", "GAMMA"), quote::ClaimState::SymbolGone),
             (v(3, "z.rs:1", "GAMMA"), quote::ClaimState::CitationGone),
-            (
-                v(4, "x.rs:1", "ALPHA"),
-                quote::ClaimState::CitationGone
-            ),
+            (v(4, "x.rs:1", "ALPHA"), quote::ClaimState::CitationGone),
             (v(99, "x.rs:1", "ALPHA"), quote::ClaimState::SiteGone),
         ],
         "each retirement says why, and the reason distinguishes an edited line from a deleted one: line 2 lost \
@@ -1852,11 +1864,15 @@ fn unexplained_verdict_detects_a_finding_the_tree_does_not_contain_sam() {
     let honest = "QUOTE_MISMATCH docs-sam/d.md:1 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
     let invented = "QUOTE_MISMATCH docs-sam/d.md:2 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
     let phantom_line = "QUOTE_MISMATCH docs-sam/d.md:9 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
-    let wrong_word =
-        "QUOTE_MISMATCH docs-sam/d.md:1 -> x.rs:1 [ALPHABET] not on or near that line (absent_from_file)";
+    let wrong_word = "QUOTE_MISMATCH docs-sam/d.md:1 -> x.rs:1 [ALPHABET] not on or near that line (absent_from_file)";
     let out = quote::unexplained_verdicts(
         &dir,
-        &[honest.into(), invented.into(), phantom_line.into(), wrong_word.into()],
+        &[
+            honest.into(),
+            invented.into(),
+            phantom_line.into(),
+            wrong_word.into(),
+        ],
     );
     assert_eq!(
         out.len(),
@@ -1867,7 +1883,10 @@ fn unexplained_verdict_detects_a_finding_the_tree_does_not_contain_sam() {
         out[0].contains("citation not on site line"),
         "a verdict naming a citation its own line dropped: {out:?}"
     );
-    assert!(out[1].contains("site line gone"), "a verdict past the end: {out:?}");
+    assert!(
+        out[1].contains("site line gone"),
+        "a verdict past the end: {out:?}"
+    );
     assert!(
         out[2].contains("symbol not a word"),
         "a symbol that only appears as part of a longer word is not the claim: {out:?}"
@@ -1990,7 +2009,10 @@ fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
     // The lines the binary printed are each explained by the prose they name - checked here, at process level,
     // because a report assembled from stale or replayed state would pass a count comparison and fail this one.
     assert_eq!(
-        quote::unexplained_verdicts(r.root(), &printed.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+        quote::unexplained_verdicts(
+            r.root(),
+            &printed.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        ),
         Vec::<String>::new(),
         "the binary printed findings its own cited lines do not contain"
     );

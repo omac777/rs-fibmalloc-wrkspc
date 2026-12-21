@@ -1791,11 +1791,20 @@ fn expected_sweep(oracle: &Oracle, r: &Repo) -> std::collections::BTreeSet<Strin
 /// Set difference in both readable directions, so a missing file and an unexpected one are each named rather
 /// than netted into a count that happens to agree. Both sides are normalised to one set element type first,
 /// because `BTreeSet<String>` cannot be probed with a `&str` and `contains` on nested references reads badly.
-fn diff_sets(want: &std::collections::BTreeSet<String>, got: &std::collections::BTreeSet<&str>) -> (Vec<String>, Vec<String>) {
+fn diff_sets(
+    want: &std::collections::BTreeSet<String>,
+    got: &std::collections::BTreeSet<&str>,
+) -> (Vec<String>, Vec<String>) {
     let want_set: std::collections::BTreeSet<&str> = want.iter().map(String::as_str).collect();
     let got_set: std::collections::BTreeSet<&str> = got.iter().copied().collect();
-    let missing = want_set.difference(&got_set).map(|s| s.to_string()).collect();
-    let extra = got_set.difference(&want_set).map(|s| s.to_string()).collect();
+    let missing = want_set
+        .difference(&got_set)
+        .map(|s| s.to_string())
+        .collect();
+    let extra = got_set
+        .difference(&want_set)
+        .map(|s| s.to_string())
+        .collect();
     (missing, extra)
 }
 
@@ -1813,7 +1822,11 @@ fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, 
     if !oracle.files.iter().any(|(n, _, _)| is_retired(n)) {
         // No retirement to subtract, but the set may still have grown since the capture, so the count comes from
         // the live set here too. Returning `oracle.agg.0` was the second half of the frozen-44 bug.
-        return (expected_sweep(oracle, r).len(), oracle.agg.1, oracle.files.clone());
+        return (
+            expected_sweep(oracle, r).len(),
+            oracle.agg.1,
+            oracle.files.clone(),
+        );
     }
     let mut rows = Vec::with_capacity(oracle.files.len());
     let mut dropped_cites = 0usize;
@@ -1838,7 +1851,11 @@ fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, 
             .count(),
         "every script absent from the tree must appear in the shell's capture, or the capture predates the port and cannot be the parity oracle"
     );
-    (expected_sweep(oracle, r).len(), oracle.agg.1 - dropped_cites, rows)
+    (
+        expected_sweep(oracle, r).len(),
+        oracle.agg.1 - dropped_cites,
+        rows,
+    )
 }
 
 /// The decisive parity gate: the binary's default sweep satisfies the runner contract and matches the shell
@@ -1871,7 +1888,8 @@ fn cli_default_sweep_satisfies_the_runner_contract_sam() {
     // landed after the capture was frozen, which is growth of the tree rather than a fault in the port.
     let cli = parse_log(&out.stdout);
     let want = expected_sweep(&oracle, &r);
-    let got: std::collections::BTreeSet<&str> = cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
+    let got: std::collections::BTreeSet<&str> =
+        cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
     let (missing, extra) = diff_sets(&want, &got);
     assert!(
         missing.is_empty(),
@@ -1947,7 +1965,8 @@ fn cli_per_file_matches_the_shell_oracle_sam() {
         .collect();
     let (exp_files, _, exp_rows) = oracle_expectation(&oracle, &r);
     let want = expected_sweep(&oracle, &r);
-    let got: std::collections::BTreeSet<&str> = cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
+    let got: std::collections::BTreeSet<&str> =
+        cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
     let (missing, extra) = diff_sets(&want, &got);
     assert!(
         missing.is_empty(),
