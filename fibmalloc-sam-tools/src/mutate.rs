@@ -461,18 +461,42 @@ pub fn fn_span(text: &str, sig: &str) -> Result<Span, String> {
         _ => {}
     }
     let idx = hits[0];
-    let parsed = parse_fn_sig(&lines[idx]).ok_or_else(|| {
+    // A signature whose opening brace sits on a later line (`pub fn f(` / params / `) -> T {`) is the wrapped
+    // form. Two things follow: `parse_fn_sig` needs the brace, so it cannot parse the declaration line on its
+    // own, and the body span must start at the brace, not at the `fn`. Walk the *declaration* forward to the
+    // first line carrying a brace (bounded so it cannot run past the signature into the body: a blank line, a
+    // comment, or an `=` default are all stops), validate the joined signature once, and take the body offset
+    // from the brace line. A single-line signature has `brace_line == idx`, so the join is a no-op and every
+    // existing round resolves exactly as before.
+    let mut brace_line = idx;
+    while brace_line < lines.len() && !lines[brace_line].contains('{') {
+        let t = lines[brace_line].trim();
+        // A declaration ending in `;` is a prototype or trait method with no body: the walk must not run on
+        // into the next function's body, which parse_fn_sig would then accept as this one's.
+        if t.ends_with(';') || t.is_empty() || t.starts_with('/') || t.contains('=') {
+            return Err(format!(
+                "signature {:?} has no opening brace before its body starts (line {}): a wrapped signature \
+                 must not end in a semicolon, a default, or a comment",
+                want, brace_line
+            ));
+        }
+        brace_line += 1;
+    }
+    if brace_line >= lines.len() {
+        return Err(format!("signature {:?} is never followed by a brace", want));
+    }
+    let parsed = parse_fn_sig(&lines[idx..=brace_line].join(" ")).ok_or_else(|| {
         format!(
             "line {} is not a parsable fn signature: {}",
             idx + 1,
             lines[idx]
         )
     })?;
-    let brace = lines[idx]
+    let brace = lines[brace_line]
         .rfind('{')
         .ok_or_else(|| "signature line has no opening brace".to_string())?;
     let offs = line_offsets(&lines);
-    let abs = offs[idx] + brace;
+    let abs = offs[brace_line] + brace;
     let n = block_len(&text[abs..]);
     if n == 0 {
         return Err(format!(

@@ -269,6 +269,37 @@ fn fn_span_rejects_absent_signature_sam() {
 }
 
 #[test]
+fn fn_span_resolves_wrapped_signature_sam() {
+    // rustfmt wraps a long parameter list so the brace lands on a later line than `fn`. The span must still
+    // start at the signature line (where an anchor is matched) and end at the body's closing brace.
+    let text = String::from(
+        "pub fn wrapped(\n    a: usize,\n    b: &str,\n) -> usize {\n    a + b.len()\n}\n",
+    );
+    let sp = fn_span(&text, "pub fn wrapped(").expect("wrapped signature resolves");
+    assert_eq!(
+        sp.start_line, 1,
+        "span starts at the fn line, not the brace line"
+    );
+    assert_eq!(sp.end_line, 6, "span ends at the body's closing brace");
+    // The first line the round sees is the declaration line it was written against.
+    assert_eq!(
+        text.lines().nth(sp.start_line - 1).unwrap().trim(),
+        "pub fn wrapped("
+    );
+}
+
+#[test]
+fn fn_span_wrapped_prototype_still_rejected_sam() {
+    // A body-less prototype has no brace before the next function. The walk must stop rather than swallow the
+    // following function's body; `fn` on the stop line is not a parameter, so the joined parse rejects it.
+    let text = String::from("pub fn proto(a: usize) -> bool;\npub fn real() -> bool { true }\n");
+    assert!(
+        fn_span(&text, "pub fn proto(a: usize) -> bool;").is_err(),
+        "a prototype with no body must not resolve to a span"
+    );
+}
+
+#[test]
 fn fn_span_works_on_the_real_file_sam() {
     // The synthetic cases prove the parser; this proves the parser still agrees with the file the sweeps
     // actually edit, including its char literals and doc-comment brace fences.
@@ -291,6 +322,31 @@ fn fn_span_works_on_the_real_file_sam() {
             lines[sp.end_line - 1]
         );
     }
+}
+
+#[test]
+fn fn_span_resolves_real_wrapped_release_sam() {
+    // ArenaState::release is wrapped (`) -> bool {` sits six lines below `pub fn release(`) and is the central
+    // free dispatch. Before the widening it was out of reach of Body scoping; this pins that it resolves now
+    // and that the span covers the whole body, not just to the brace line.
+    let root = repo_root();
+    let text = std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs"))
+        .expect("arena.rs readable");
+    let lines: Vec<&str> = text.lines().collect();
+    let sp = fn_span(&text, "pub fn release(").expect("release resolves");
+    assert_eq!(sp.start_line, 5167, "release signature line");
+    assert_eq!(lines[sp.start_line - 1].trim(), "pub fn release(");
+    assert!(
+        lines[sp.end_line - 1].trim_start().starts_with('}'),
+        "release span ends on line {} reading {:?}",
+        sp.end_line,
+        lines[sp.end_line - 1]
+    );
+    assert!(
+        sp.end_line > sp.start_line + 200,
+        "release body is long, got {} lines",
+        sp.lines()
+    );
 }
 
 #[test]
