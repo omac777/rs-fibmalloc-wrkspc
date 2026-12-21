@@ -959,7 +959,7 @@ fn drift_target_only_names_an_identified_file_sam() {
     );
 
     // Unmarked, one in-tree candidate: the repository's own file is the only defensible reading, and this is
-    // what keeps drift checking the ~733 coordinates that do have a baseline.
+    // what keeps drift checking the coordinates that do have a baseline.
     assert_eq!(
         citation::drift_target(&mk(None), &root, &both),
         Dt::Local(ours.as_path())
@@ -991,6 +991,87 @@ fn drift_target_only_names_an_identified_file_sam() {
     // Nothing resolved at all. `parse` does not put such a citation in the list, but the function is total
     // rather than trusting its caller.
     assert_eq!(citation::drift_target(&mk(None), &root, &[]), Dt::Ambiguous);
+}
+
+/// Root membership, decided lexically.
+///
+/// This is the helper that fixed a drift gate which reported itself as vacuous. The failure it replaces was
+/// `Path::starts_with`, which compares components without resolving them, so a candidate the resolver really
+/// does build - the root with a citation's own `../` joined onto it - passed the "inside the repository" test
+/// while naming a file in a sibling crate. The consequences were measured, not guessed: a library citation of
+/// `../fibmalloc-sam-tools/src/citation.rs:86` was classified as the library's own file, and the surviving
+/// `..` reached `git cat-file` as a pathspec, which refuses it and dies. 43 dead requests made the drift tally
+/// report `git_batch_errors=43` and vacuity, hiding the 524 coordinates it had stopped comparing.
+///
+/// The paths are spelled out rather than read from disk so the property survives any change to the workspace
+/// layout, and so `starts_with` can be shown to disagree with the correct answer on the same input.
+#[test]
+fn relative_to_root_folds_dot_dot_instead_of_trusting_prefix_sam() {
+    let root = Path::new("/repo");
+
+    // The ordinary case: a descendant, returned unchanged.
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/docs-sam/README.md"), root),
+        Some(PathBuf::from("docs-sam/README.md")),
+        "a plain in-tree path must survive untouched"
+    );
+
+    // The case that broke the gate. `starts_with` calls this a descendant of the root and is wrong: the file is
+    // in a sibling crate, so it has no blob in this repository's history.
+    let escaping = Path::new("/repo/../fibmalloc-sam-tools/src/citation.rs");
+    assert!(
+        escaping.starts_with(root),
+        "starts_with agrees the path is inside the root, which is exactly the bug being fixed"
+    );
+    assert_eq!(
+        citation::relative_to_root(escaping, root),
+        None,
+        "a path that leaves the root must not be offered to git as a pathspec"
+    );
+
+    // A `..` that stays inside is not a defect and must not be dropped: git itself resolves `docs-sam/../README.md`
+    // to a real blob, and the previous code handed the unnormalised form to the batch stream, where it came back
+    // as missing, silently skipping a comparison that was available.
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/docs-sam/../README.md"), root),
+        Some(PathBuf::from("README.md")),
+        "an internal dot-dot must be folded to the canonical relative path"
+    );
+
+    // Dot is inert, and a nested fold resolves outward in order.
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/./a/./b.rs"), root),
+        Some(PathBuf::from("a/b.rs"))
+    );
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/a/b/../c.rs"), root),
+        Some(PathBuf::from("a/c.rs"))
+    );
+
+    // Landing exactly on the root is not a file, so there is nothing to diff.
+    assert_eq!(citation::relative_to_root(root, root), None);
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repo/a/.."), root),
+        None,
+        "a path that folds back onto the root is the directory, not a candidate"
+    );
+
+    // The root's own parent, spelled directly: never a target.
+    assert_eq!(citation::relative_to_root(Path::new("/repo/.."), root), None);
+
+    // A name that merely shares a prefix string is not inside the root. Path-awareness is the point; a
+    // string-prefix test would accept this and hand git `../repox/file.rs`.
+    assert_eq!(
+        citation::relative_to_root(Path::new("/repox/file.rs"), root),
+        None,
+        "a sibling directory whose name starts with the root's name is not a descendant"
+    );
+
+    // Not under the root at all - the upstream tree, for instance.
+    assert_eq!(
+        citation::relative_to_root(Path::new("/upstream/fibmalloc.hpp"), root),
+        None
+    );
 }
 
 /// Make `root` a committed git repository with one commit, so a drift run has a baseline to fetch.

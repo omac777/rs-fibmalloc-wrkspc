@@ -1796,7 +1796,10 @@ pub fn drift_target<'a>(cite: &Citation, root: &Path, cands: &'a [PathBuf]) -> D
     if cite.provenance == Some(Provenance::Upstream) {
         return DriftTarget::OutsideRepo;
     }
-    let inside: Vec<&'a PathBuf> = cands.iter().filter(|p| p.starts_with(root)).collect();
+    let inside: Vec<&'a PathBuf> = cands
+        .iter()
+        .filter(|p| relative_to_root(p, root).is_some())
+        .collect();
     match inside.len() {
         1 => DriftTarget::Local(inside[0].as_path()),
         // Nothing in the working tree bears this name, so there is no baseline to fetch. Not an ambiguity: the
@@ -1805,6 +1808,50 @@ pub fn drift_target<'a>(cite: &Citation, root: &Path, cands: &'a [PathBuf]) -> D
         // Nothing resolved anywhere, or several files inside the tree carry the name. Either way there is no
         // single file to name in a finding.
         _ => DriftTarget::Ambiguous,
+    }
+}
+
+/// Where `p` sits relative to `root`, decided lexically: `Some(rel)` when the path stays inside `root` once its
+/// `.` and `..` components are collapsed, `None` when it escapes or does not descend from `root` at all.
+///
+/// `Path::starts_with` cannot answer this, because it compares components without resolving them: a candidate
+/// built by joining a citation's own `../` onto the root, which is exactly what
+/// `../fibmalloc-sam-tools/src/citation.rs` becomes, still starts with the root and so passes a `starts_with`
+/// test while naming a file in a sibling crate. Two consequences were measured:
+///
+/// * `drift_target` classified that file as ours, so a citation of the tooling crate was diffed against the
+///   library's history.
+/// * The `strip_prefix` survivor kept the `..`, and `git cat-file` refuses to resolve it: `HEAD:docs-sam/../
+///   README.md` fails with "exists on disk, but not in 'HEAD'" and `HEAD:../x.rs` fails as "outside repository".
+///   A refused spec is a dead batch reply, and a dead reply ends the stream, so 43 failed requests made the drift
+///   tally report itself as vacuous instead of reporting the drift it had found.
+///
+/// Only the prefix `root` itself is folded, never a sibling above it: a caller-supplied path whose own `..`
+/// resolves back into `root` by way of a different tree (`/w/a/x/../b/y` for root `/w/a/b`) is reported as
+/// outside. No candidate the resolver builds has that shape - they are all `root.join(written)` or a join onto a
+/// different root entirely - and the conservative answer is a skipped comparison rather than a wrong one.
+///
+/// No filesystem call, deliberately: `canonicalize` would need the file to exist, and a citation whose target is
+/// absent must still be classified the way it is today.
+pub fn relative_to_root(p: &Path, root: &Path) -> Option<PathBuf> {
+    let rest = p.strip_prefix(root).ok()?;
+    let mut out = PathBuf::new();
+    for c in rest.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                // Popping past the root means the path has left the tree.
+                if !out.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
     }
 }
 
@@ -2323,7 +2370,11 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
             continue;
         };
         if !base_cache.contains_key(p) {
-            let rel = p.strip_prefix(repo.root()).unwrap_or(p).to_path_buf();
+            // The lexical form, not `strip_prefix`: git refuses a pathspec that still contains `..`, and a
+            // refused spec kills the batch stream for every path that follows it.
+            let Some(rel) = relative_to_root(p, repo.root()) else {
+                continue;
+            };
             let got = match batch.lines_at(baseline, &rel) {
                 Blob::Lines(v) => Some(v),
                 Blob::Absent => None,
