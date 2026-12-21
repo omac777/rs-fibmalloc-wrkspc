@@ -17,7 +17,13 @@ unverified statements - including claims about my own tools that were wrong in t
 
 ## 2. Do not write shell or Python harnesses
 
-Rust only. Before creating any script, run this check in order:
+Rust only. The rule is not asceticism: `fibmalloc-sam-tools/Cargo.toml` already carries `regex`, `nom`,
+`walkdir`, and pinned `icu_collator`/`icu_locale`, and the crate exists precisely so gate logic can
+*parse* rather than munge text, while `fibmalloc-core` is held to `libc` alone (`mitts tree -p fibmalloc-core`
+must show only `libc`). Anything a shell harness would do with `grep | sed | sort` has a better answer in
+those dependencies, and `icu_collator` is pinned because reproducing the reference scripts' locale-dependent
+`sort -u` order from memory would silently change citation verdicts. Before creating any script, run this
+check in order:
 
 1. `ls fibmalloc-sam-tools/src fibmalloc-sam-tools/src/bin` - the mutation engine, citation/quote/bare
    screens, gate-runner decisions, ELF and topology readers, and four CLI binaries already exist here.
@@ -35,11 +41,58 @@ build failures because libtest prints `error: test failed, to rerun pass` on fai
 
 ## 3. `scripts/mutate-*.py` are live inputs, not dead files
 
-`rs-fibmalloc/scripts/gen-mutate-rounds-sam.py` regenerates `fibmalloc-sam-tools/src/mutate_rounds.rs`
-from the `mutate-*.py` harnesses. It is still idempotent against the checked-in catalogue. Retiring
-*running* those harnesses did not retire *being read by* the generator. Do not delete them, and do not
-hand-edit `mutate_rounds.rs`: a new round belongs in a separate module declared in `lib.rs` and added to
-`all()`, or regeneration destroys it.
+`rs-fibmalloc/scripts/gen-mutate-rounds-sam.py` regenerates `fibmalloc-sam-tools/src/mutate_rounds.rs`.
+It names each input explicitly - `read_script(SCRIPTS / "mutate-bin-sam.py")` - **11** from `scripts/` plus
+**1** from `probes-sam/mutate-u3a-sam.py`: 12 inputs. It does **not** glob `scripts/`. Verified: running it
+reproduces the checked-in catalogue byte-for-byte. There are 13 `mutate-*.py` in `scripts/`, and exactly two
+(`mutate-crust-round2-sam.py`, `mutate-crust-round2b-sam.py`) are unreferenced by the generator.
+
+How to count this without lying: `rg -o 'mutate-[a-z0-9-]+\.py'` over the generator returns 13, because it
+matches `mutate-rounds-sam.py` **inside the generator's own filename** `gen-mutate-rounds-sam.py` and inside
+prose mentions. Anchor on the call that reads a file instead:
+`rg -o 'read_script\(SCRIPTS / "[a-z0-9-]+\.py"' scripts/gen-mutate-rounds-sam.py | sort -u | wc -l`.
+This miscount happened twice in one session, in both directions. Consequences:
+
+- Retiring *running* those harnesses did not retire *being read by* the generator. Do not delete them.
+- Do not hand-edit `mutate_rounds.rs`; regeneration overwrites it. A new round (e.g. RESIZE) must be a
+  separate module declared in `lib.rs` and added to `all()`, or a deliberate extension of the generator.
+  Because inputs are named rather than globbed, adding a `.py` file changes nothing on its own.
+- `mutate-crust-round2-sam.py` and `mutate-crust-round2b-sam.py` exist in `scripts/` but are **not**
+  referenced by the generator, so those two are the only genuinely unreferenced mutate scripts, and even
+  they need an owner check before removal.
+
+## 3b. Four look-alike trees: which one is real
+
+Session root `~/milkv-titan-f45-vibe-jcode/` is **not** a git repository. Everything below lives under
+`davidmarceau-projects-sam/`. Measured 21 Dec 2026:
+
+| path | nature | `fibmalloc-core/src/arena.rs` |
+|---|---|---|
+| `rs-fibmalloc-wrkspc/rs-fibmalloc/` | **canonical library**: workspace submodule, branch `master`, remote `github.com/omac777/rs-fibmalloc` | 7382 lines, `resize` present |
+| `rs-fibmalloc-wrkspc/` | **canonical workspace** repo: tools, `docs-sam/`, gates | n/a |
+| `mutate-verify-sam/`, `mutate-head-sam/` | registered **git worktrees** of the library, detached HEADs `6398c5d` / `2dc024b` | 4428 lines, **no `resize`**: pre-U10 code |
+| `rs-fibmalloc-wrkspc/{probe,mut-crust,head-probe,headcensus}-sam/` | **plain file copies**, no `.git` at any level, `/probe-sam/` is gitignored | 7382 lines, looks current, edits are invisible to every repo |
+
+This is the single biggest way to silently lose work here:
+
+- `rg -l 'pub fn resize'` matches the file in three different trees. A hit proves nothing about which repo
+  you are in; only `git -C <path> rev-parse --show-toplevel` does, and it **errors** in the snapshot copies,
+  which is the tell that they are not tracked at all.
+- Editing a snapshot copy compiles and passes tests, then commits nothing. 53M + 46M + 14M + 636K of disk
+  is stale forks that can be `find`-matched as easily as the real file.
+- The git worktrees are the inverse trap: they are tracked, so `git status` works, but they are pinned to
+  commits that **predate** U10, so code you expect to exist is absent, and a commit there lands on a
+  detached HEAD nobody will ever merge.
+
+Hard rule: run every edit, `cargo` invocation, and `git` command from `rs-fibmalloc-wrkspc/` or
+`rs-fibmalloc-wrkspc/rs-fibmalloc/`. Before reading a file whose name matches a common pattern, confirm
+with `git rev-parse --show-toplevel`. Never grep from `davidmarceau-projects-sam/` or the session root -
+scope searches to a named repo path. `find` for a filename returns up to four copies here, and most are
+not the one you want.
+
+`resize` landed at `rs-fibmalloc/fibmalloc-core/src/arena.rs:7142` as
+`pub fn resize(&mut self, p: *mut u8, n: usize, keep: usize) -> *mut u8`, upstream-faithful to
+`arena.hpp:1185` returning `byte *`. That line number is a snapshot, not a fact to quote later.
 
 ## 4. Claim files before editing them, and report when you are done
 
@@ -74,8 +127,11 @@ stay well under that on riscv64, where a release build of this workspace peaks f
 
 Operational rules that follow from these numbers:
 
-- Build serially or with `-j 2`, never `-j $(nproc)` or bare `make -j`. With quota 680% and nice 19,
-  oversubscribing buys no throughput, only latency and swap.
+- Default to `-j 4`. The 680% quota is 6.8 cores' worth, so `-j 8` is legal but leaves nothing for httpd,
+  and `-j 1` wastes the quota. Drop to `-j 2` when another lane is building at the same time, or when a
+  full release suite is compiling together with anything else. Check `memory.current` in
+  `/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/jcode.slice` before starting a big job;
+  above about 40G, serialise. Oversubscribing here buys latency and swap, not throughput.
 - Expect wall-clock times several times longer than an x86 dev machine. Launch long builds and mutation
   sweeps with `run_in_background` and report progress; do not sit in a foreground command that times out,
   and do not conclude a job is dead because a phase is slow. Check `memory.current`, `cpu.stat` throttling,
@@ -92,6 +148,14 @@ model `qwen3.8-flash`, launched as `--provider openai-compatible --model qwen3.8
 restricts the model picker to that provider on purpose. Do not try to switch providers or fall back to
 another endpoint, and do not route work through a provider that needs a different key.
 
+Naming trap, do not get misled by it: inside Jcode the OpenAI-compatible transport lives in a module
+and environment slots inherited from the old OpenRouter code, so `JCODE_OPENROUTER_API_BASE`,
+`JCODE_ACTIVE_PROVIDER=openrouter`, and `"openrouter"` in source do **not** mean traffic goes to
+OpenRouter. On this host that base var resolves to
+`https://ws-iml8ouuaht3gg0lj.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`, `config.toml`
+contains zero references to `openrouter.ai`, and no `~/.jcode/openrouter.env` exists. All inference
+billed here is DashScope, and no OpenRouter account is involved or funded.
+
 Practical consequences of a fast, mid-size model on a long verification-heavy task:
 
 - Keep each verification cheap and decisive. Prefer one `cargo test` filter over re-running whole suites
@@ -100,26 +164,49 @@ Practical consequences of a fast, mid-size model on a long verification-heavy ta
   was true two commits ago is now a hypothesis.
 - State the command behind a number. "454 passed" should arrive with the invocation that produced it.
 
-## 7. Memory: retrieval here is keyword-AND, and automatic recall is disabled
+## 7. Memory: search is exact-substring, and automatic recall is disabled
 
-`memory` entries are stored and read locally, but retrieval needs **every** search word present in the
-entry; it is not semantic. Queries shorter than three characters error out. Automatic recall was turned
-off on 21 Dec 2026 (`[features] memory = false`) because it required a Jev inference route
-(`auto|laya|openrouter|typesafe|aimlapi|jcode`) and this machine has no credential for any of them -
-no `~/.jcode/*.env` file and no `OPENROUTER_API_KEY`/`TYPESAFE_API_KEY`/`JCODE_API_KEY` in the
-environment, only the Alibaba `OPENAI_API_KEY`, which is not a Jev route. So every automatic recall
-errored while `remember` kept appearing to succeed. The explicit `memory` tool still works with `list`
-and `search` regardless of that flag.
+From source (`jcode-memory-types/src/lib.rs:830-844`) plus experiments on 21 Dec 2026:
 
-Rules that make memory worth writing here:
+- `memory_matches_search` is `searchable_text().contains(normalized_query)` - a single substring test.
+  It is not keyword-AND, not OR, not semantic. `normalize_memory_search_text` lowercases and turns
+  whitespace, `-`, `_`, `/`, `\`, `.`, `:` into spaces, so punctuation never needs to be typed.
+- Consequence: a multi-word query only matches if those words are **contiguous** in the entry.
+  Measured: `regenerates the Rust catalogue` hit; `fibmalloc-sam-tools mutate_rounds generator` hit
+  nothing even though all three terms live in one entry. Even a 2-character query matches by substring.
+- `search` and `recall` default to `MemoryScope::All` (`tool/memory.rs:290`); `remember` defaults to
+  `project` (`tool/memory.rs:149`), so entries saved without `scope` are invisible to global lookups
+  that assume otherwise.
+- Automatic recall needs a Jev route (`auto|laya|openrouter|typesafe|aimlapi|jcode`). This host has no
+  credential for any of them, so every automatic recall errored while `remember` appeared to work. Turned
+  off on 21 Dec 2026 via `[features] memory = false`, which also stops automatic extraction. The explicit
+  `memory` tool is registered unconditionally and keeps working, because `tool/mod.rs:528` is not gated.
 
-- One topic per entry, and the searchable nouns in the first line, since matching is literal.
-- Never store anything a command can recompute - file line counts, HEAD hashes, "which tests exist".
-  Those entries go stale silently, which is how this project got told its own tooling did not exist.
+Rules that follow from substring matching rather than fighting it:
+
+- Write the entry so that the **exact phrase you will later search for** appears verbatim in it, and keep
+  that phrase short and contiguous. One topic per entry.
+- When a search misses, do not conclude the fact was never recorded. Re-run with a shorter contiguous
+  phrase, then fall back to `list`, before asserting anything is missing.
+- Never store what a command can recompute - line counts, HEAD hashes, "which tests exist". Those entries
+  go stale silently, which is how this project was told its own tooling did not exist.
 - Before acting on a remembered project fact, confirm it against the tree. Memory is a lead, not evidence.
-- Durable project truth belongs in a repo doc behind a gate, which is what sections 2, 3, and 5 above are.
+- Durable project truth belongs in a repo doc, ideally behind a gate: that is what sections 2, 3, and 5
+  above are, and why they live in this file instead of in anyone's recall.
 
-## 8. Where durable knowledge belongs
+## 8. Command preferences
+
+- Prefer `rg` (ripgrep) over `grep` for all searching, including counts. `rg -c`, `rg -l`, `rg --stats`.
+  It is faster, respects `.gitignore`, and handles Unicode without locale surprises.
+- `rg -r PATTERN REPLACEMENT` is the **replace** flag, not a recursive switch (recursion is the default).
+  It rewrites matched text in the printed output, which produced two bad readings in one session:
+  `rg -rl 'fn search'` displayed `pub l(&self, query: &str)` because the real name matched and got
+  replaced, and `grep -c` prefix matching then reported a variable that did not exist. Use plain `rg`.
+- Count with `rg -c` per file and sum, and verify a number before quoting it. Use `rg -F` for literals
+  containing regex punctuation, and check exit status: `rg` returns 1 on no match, which is a finding,
+  not an error.
+
+## 9. Where durable knowledge belongs
 
 | kind of fact | where it goes |
 |---|---|

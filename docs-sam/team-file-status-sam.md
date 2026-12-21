@@ -61,7 +61,16 @@ checked-in file byte for byte). Therefore:
 * a hand-authored round goes in a **new module** (e.g. `src/mutate_rounds_crust.rs`), declared in `lib.rs`
   and contributed to `all()` - never edited into the generated file, which regeneration destroys;
 * `scripts/mutate-*.py` are **generator inputs, not dead leftovers**. Deleting them removes the ability to
-  regenerate the mutant catalogue. What is retired is *running* them to sweep mutants.
+  regenerate the mutant catalogue. What is retired is *running* them to sweep mutants;
+* exact counts, re-measured 07:54Z with an anchored pattern (an earlier "11" here was right by accident,
+  my "correction" to 13 was wrong): the generator calls `read_script(SCRIPTS / "mutate-<name>.py")` for
+  **11** scripts plus `read_script(PROBES / "mutate-u3a-sam.py")` = **12 inputs**. 13 `mutate-*.py` exist
+  on disk in `scripts/`; the two extras, `mutate-crust-round2-sam.py` and `mutate-crust-round2b-sam.py`,
+  are **not** referenced. The generator does **not** glob, so adding a `.py` file changes nothing on its
+  own - a new round needs a generator edit or the separate-module route above.
+  Count it with `rg -o 'read_script\(SCRIPTS / "[a-z0-9-]+\.py"' rs-fibmalloc/scripts/gen-mutate-rounds-sam.py | sort -u | wc -l`.
+  Do **not** use a bare `mutate-[a-z0-9-]+\.py` pattern: it matches `mutate-rounds-sam.py` inside the
+  generator's own filename `gen-mutate-rounds-sam.py` and inflates the count to 13.
 
 Why the ban on ad hoc harnesses is not stylistic - these are the three defects they keep reproducing, each
 already solved in `mutate.rs`: `Target::body` signature anchors instead of pinned `LO, HI` ranges (a stale
@@ -76,7 +85,7 @@ Last full refresh: 2026-12-21 01:44 EST (dromedary).
 
 | owner | working on | completed | touched, not changed |
 |---|---|---|---|
-| **dromedary** (coordinator) | `fibmalloc-core/src/arena_test.rs` (§9.7 resize matrix, claimed 07:09Z), `fibmalloc-sam-tools/src/mutate_rounds.rs` (RESIZE round, claimed 07:18Z), this page | `fibmalloc-core/src/arena.rs` U10 resize, **committed `4cdd788` + pushed**; `a8f39ac` dashboard; workspace `1307b0f`; 11 §9.7 resize tests at `arena_test.rs:10302+` (454 pass / 0 fail / 1 ignored) | `STATE-RUST-PORT-sam.md`, `API-REQUIREMENTS-sam.md` (read for verification only); `fibmalloc-core/tests/uc01_sizes_test.rs`, `uc02_realloc_test.rs` (deliberately **not** formatted - not mine) |
+| **dromedary** (coordinator) | `fibmalloc-core/src/arena_test.rs` (§9.7 resize matrix, claimed 07:09Z), `fibmalloc-sam-tools/src/mutate_rounds_crust.rs` (**new hand-authored module** - my earlier claim on the generated `mutate_rounds.rs` was wrong, that file must not be hand-edited), `AGENTS.md`, this page | `arena.rs` U10 resize `4cdd788`+`a8f39ac` pushed; 11 §9.7 resize tests **uncommitted** in the library worktree (verified: all 12 added `fn`s in the dirty `arena_test.rs` hunk are mine); library HEAD is now `d03f1c8` (mouse, UC-02/03 realloc), **not pushed to origin**, so the workspace gitlink at `a8f39ac` is behind by 2 commits; `AGENTS.md` committed workspace `877c6fb` + pushed | `STATE-RUST-PORT-sam.md`, `API-REQUIREMENTS-sam.md` (read only); `tests/uc0*_test.rs` not formatted, not mine |
 | **mouse** (rtm + crust-tests lane) | claimed `crust-tests` at 06:41Z: `fibmalloc-core/tests/uc_slice_test.rs`, `uc01_sizes_test.rs`, `uc02_realloc_test.rs`; `docs-sam/api-crust-rtm-sam.md` §5/§6/§7 | `api-crust-rtm-sam.md` (779 lines, committed `82ff3c3`); UC-06 tautology replaced with an 8-field snapshot diff (`uc_slice_test.rs:194-256`); fixed `total_pages()` and the no-op `drop(a)` in my UC-09 region; 4 clippy warnings in `uc02_realloc_test.rs` | `arena_test.rs:9345-9360` (read, cites the capacity numbers); index unstaging in the parent (mine) |
 | **llama** (rust expert review) | `docs-sam/api-crust-rust-expert-sam.md` - 656 lines at 01:38, sections 1-3.4 written, §8/§9 pending | rewrote the same file 337 -> 117 -> 656 with snapshotted md5 sources | read-only on `arena.rs`, `region.rs`, `mpsc.rs`, `va.rs`, `runs.rs`, three test files (md5s recorded 01:28:31) |
 | **wolf** (citation screen, hygiene) | idle, awaiting my gate result | citation screen runs 2026-12-21; `arena_test.rs` citation sweep (55 findings + 24 false positives, verified by me) | hygiene edits in the mutate worktrees during the D-3 window (unconfirmed) |
