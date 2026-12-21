@@ -336,8 +336,10 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   for the shrink row in a status row and a commit message, then "corrected" it to `:25` after seeing
   `git diff -U0 aba4a59..HEAD -- README.md` print `@@ -25,2 +25,2 @@`. That hunk header means *two* lines starting
   at 25 changed, i.e. 25 **and** 26, so my original number was right and the correction was the actual error. The
-  cheap disambiguation is to match on content rather than count: `grep -n '^\| 4 \| shrink' README.md` returns 26
-  in both the old and the new tree, and the table is row N at line 22+N. The general shape worth remembering: a
+  cheap disambiguation is to match on content rather than count: `grep -n '^| 4 | shrink' README.md` returns 26
+  in both the old and the new tree (the leading `|` is literal in BRE; do not write `^\| 4 \|`, which with BRE
+  alternation matches every line and I had to delete that from this very entry), and the table is row N at line
+  22+N. The general shape worth remembering: a
   `-U0` hunk `@@ -L,C` covers lines L through L+C-1, and a count of 2 is easy to misread as a single line while
   half-expecting to find a mistake.
 - **When I go to fix a phrase and rg cannot find it, that is a finding about my notes, not a no-op.** The
