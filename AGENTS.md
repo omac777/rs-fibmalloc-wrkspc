@@ -332,15 +332,14 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   check that settles it is `git status --porcelain` including untracked, in the repo the gate reads, not just in
   the repo I typed commands from. Both failures above were self-inflicted and both looked like someone else's
   regression.
-- **A line number I cite has to come from the same file state the claim describes, and a diff hunk beats my own
-  reading.** I recorded `README.md:26` for the shrink row in a status row and in a commit message. Row 4 was at
-  file line **25**; the table header eats a line, and I took the number from `awk 'NR==26'` run after earlier
-  edits in that same turn. `git diff -U0 <before>..<after> -- <file>` prints pre-image hunk bounds for free and is
-  the right source for "which lines did I touch", because it is computed from the same objects a citation gate
-  will check against. Two traps, both hit here: reading a coordinate off a file I just modified, so the number
-  describes the new state while the claim describes the old one; and assuming a table row's index equals its line
-  number, which it does not once the header and separator are counted. Prefer a name-based citation where one
-  exists, and keep a bare coordinate only when the enclosing file is frozen for the lifetime of the claim.
+- **Read a diff hunk before concluding anything from it, including whether I was wrong.** I wrote `README.md:26`
+  for the shrink row in a status row and a commit message, then "corrected" it to `:25` after seeing
+  `git diff -U0 aba4a59..HEAD -- README.md` print `@@ -25,2 +25,2 @@`. That hunk header means *two* lines starting
+  at 25 changed, i.e. 25 **and** 26, so my original number was right and the correction was the actual error. The
+  cheap disambiguation is to match on content rather than count: `grep -n '^\| 4 \| shrink' README.md` returns 26
+  in both the old and the new tree, and the table is row N at line 22+N. The general shape worth remembering: a
+  `-U0` hunk `@@ -L,C` covers lines L through L+C-1, and a count of 2 is easy to misread as a single line while
+  half-expecting to find a mistake.
 - **When I go to fix a phrase and rg cannot find it, that is a finding about my notes, not a no-op.** The
   "no public route to a frozen block" wording existed only in my status row, never in README. Editing from memory
   instead of searching first would have invented a change to a file that needed none, and shipped a wrong reason
