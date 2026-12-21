@@ -178,13 +178,20 @@ From source (`jcode-memory-types/src/lib.rs:830-844`) plus experiments on 21 Dec
 - Consequence: a multi-word query only matches if those words are **contiguous** in the entry.
   Measured: `regenerates the Rust catalogue` hit; `fibmalloc-sam-tools mutate_rounds generator` hit
   nothing even though all three terms live in one entry. Even a 2-character query matches by substring.
-- `search` and `recall` default to `MemoryScope::All` (`tool/memory.rs:290`); `remember` defaults to
-  `project` (`tool/memory.rs:149`), so entries saved without `scope` are invisible to global lookups
-  that assume otherwise.
+- Scopes: `search` and `recall` default to `MemoryScope::All` (`tool/memory.rs:290`), which contains
+  **both** stores, while `remember` defaults to `project` (`tool/memory.rs:149`). So project-scope entries
+  are found by the default search - verified, every entry I saved as `(project)` this session was
+  retrieved by `search`. Narrowing breaks it: a `scope: "global"` query cannot see a project entry and
+  vice versa. Pick a scope on `remember` deliberately when a fact is meant to be user-level.
 - Automatic recall needs a Jev route (`auto|laya|openrouter|typesafe|aimlapi|jcode`). This host has no
-  credential for any of them, so every automatic recall errored while `remember` appeared to work. Turned
-  off on 21 Dec 2026 via `[features] memory = false`, which also stops automatic extraction. The explicit
-  `memory` tool is registered unconditionally and keeps working, because `tool/mod.rs:528` is not gated.
+  credential for any of them, so the route resolution bails (`jev/route_resolution.rs:39`) - measured
+  directly on explicit `recall`, which returned exactly that error. Whether each automatic injection
+  attempted during this project got that far is not in the logs, because `persist_memory_injections = false`
+  and the event log records no provider errors, so treat the automatic path as unproven-but-broken by the
+  same mechanism rather than as observed to fail. `[features] memory = false` now stops both automatic
+  recall and automatic extraction; the latter had fired 7 times today per `~/.jcode/logs/memory-events-*`,
+  and extraction does use the session provider, so it was spending DashScope quota. The explicit `memory`
+  tool remains registered because `tool/mod.rs:528` is not gated by the feature flag.
 
 Rules that follow from substring matching rather than fighting it:
 
