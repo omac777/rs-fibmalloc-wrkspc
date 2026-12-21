@@ -1761,6 +1761,7 @@ const POST_CAPTURE_FILES: &[&str] = &[
     "docs-sam/fibmalloc-usage-sam.md",
     "docs-sam/u10-review-goat-sam.md",
     "docs-sam/u10-review-sam.md",
+    "fibmalloc-core/tests/resize_exhaustion_sam.rs",
     "fibmalloc-core/tests/uc01_sizes_test.rs",
     "fibmalloc-core/tests/uc02_realloc_test.rs",
     "fibmalloc-core/tests/uc_slice_test.rs",
