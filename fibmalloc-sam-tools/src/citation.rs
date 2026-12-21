@@ -1235,6 +1235,15 @@ fn is_anchor_token(s: &str) -> bool {
 /// Read a `name.ext` token. Accepts a path qualifier, so `fibmalloc-core/src/arena.rs:12` yields basename
 /// `arena.rs` and qualified `fibmalloc-core/src/arena.rs`, and requires a known extension so a sentence ending
 /// in `etc.:` does not become a file.
+///
+/// The stem may begin with a digit. It used to be required to begin with a letter or `_`, which was meant to keep
+/// version strings out, and it did the opposite of what it looked like: `parse_clusters` retries at the next byte
+/// whenever this returns `None`, so a real file named `2026-12-17_1759EST-workspace-tooling.md` was not skipped.
+/// The scan resumed inside its own name and matched `_1759EST-workspace-tooling.md`, a truncated basename derived
+/// from a real file by deleting its prefix. Every date-prefixed cycle report was therefore reported as `Unresolved`
+/// under a filename that has never existed, and no written form of the citation could resolve, because the name the
+/// resolver was handed was wrong before resolution began. Versions are already excluded by the extension test: a
+/// trailing `:` after `1.2.3` leaves `3`, which is not in `TARGET_EXTS`.
 fn read_file_name<'a>(text: &'a str, b: &'a [u8], at: usize) -> Option<(&'a str, &'a str, usize)> {
     let mut e = at;
     while e < b.len() && (b[e].is_ascii_alphanumeric() || matches!(b[e], b'_' | b'-' | b'.' | b'/'))
@@ -1252,11 +1261,7 @@ fn read_file_name<'a>(text: &'a str, b: &'a [u8], at: usize) -> Option<(&'a str,
         return None;
     }
     let stem = &base[..dot];
-    if !stem
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-    {
+    if stem.is_empty() {
         return None;
     }
     // Both forms are returned: the basename for extension classification and display, the full token so a

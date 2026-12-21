@@ -126,6 +126,50 @@ fn path_qualified_name_yields_basename_sam() {
     assert_eq!(c[0].lines(), vec![1234]);
 }
 
+/// A filename that begins with a digit is a real file here, not noise to be skipped.
+///
+/// `cycles-sam/README.md` fixes the convention `YYYY-MM-DD_hhmmEST-<subject>.md`, so every cycle report has a
+/// digit-leading stem, and the unit map cites three of them. The old rule required a stem to start with a letter
+/// or `_`. That did not silently skip those citations: `parse_clusters` retries at the next byte when a name is
+/// rejected, so the scan resumed inside the filename and matched `_1759EST-workspace-tooling.md`. The gate then
+/// reported six `Unresolved` findings against a file that has never existed, and no spelling of the citation could
+/// resolve because the name handed to the resolver had been truncated before resolution started. The second
+/// assertion is the one that fails if the first is met by accident.
+#[test]
+fn parses_digit_leading_file_name_without_truncating_it_sam() {
+    let c = cite_sam("hit `2026-12-17_1759EST-workspace-tooling.md:420` for the flag");
+    assert_eq!(c.len(), 1, "got {c:?}");
+    assert_eq!(c[0].file, "2026-12-17_1759EST-workspace-tooling.md");
+    assert_eq!(c[0].lines(), vec![420]);
+    // The defect, stated as what must not appear: the basename is the whole name, never its tail.
+    assert!(!c[0].file.starts_with('_'));
+
+    // Path qualifier survives the same way, which is the form the unit map actually writes.
+    let q = cite_sam("see `../cycles-sam/2026-12-20_2334EST-u10-resize.md:197`");
+    assert_eq!(q.len(), 1, "got {q:?}");
+    assert_eq!(q[0].file, "2026-12-20_2334EST-u10-resize.md");
+    assert_eq!(q[0].qualified, "../cycles-sam/2026-12-20_2334EST-u10-resize.md");
+}
+
+/// Dropping the stem rule must not let a version number become a file.
+///
+/// The rule's stated purpose was to keep things like `1.2.3:45` out of the parse, so removing it needs a
+/// replacement that provably still works. It does, and it is the extension test: the token scan stops at the
+/// colon, so the last dot of `1.2.3` leaves extension `3`, which is not a `TARGET_EXTS` member. Asserted on the
+/// plain triplet and on the form where a real extension follows, because those exercise different byte positions
+/// in the retry loop.
+#[test]
+fn version_numbers_are_still_not_citations_sam() {
+    for text in [
+        "release 1.2.3:45 is the tag",
+        "semver 2.0.0:12 and 10.1:4 here",
+        "ratio 16.9:10 of the frame",
+    ] {
+        let c = cite_sam(text);
+        assert!(c.is_empty(), "{text:?} parsed as {c:?}");
+    }
+}
+
 #[test]
 fn bare_coordinates_without_file_are_not_clusters_sam() {
     // A lone `:NNN` has no file to inherit in a fresh parse; inventing one would fabricate a target.
