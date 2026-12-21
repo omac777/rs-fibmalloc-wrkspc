@@ -974,12 +974,16 @@ happen:
    20480` (kills), `24577 -> 32768 | 32768` (no kill). So rounding hides the mutant on *some* requests and
    not others; picking a killing boundary is a five-line probe, not an escalation.
 
-Both new tests therefore pin inputs the earlier draft had assumed unreachable. The kills are **dev-profile
-facts**: in dev the mutant dies on `debug_assert!(fresh.len >= n)` at `:7201` (an abort, not one of my
-assertions), and in release there is no runtime check at `:7201`. That is recorded on the rows and in the
-module header, and both rows stay unlabelled rather than `equiv`, so a profile that stops killing them
-surfaces as a GAP instead of a satisfied claim. All 16 `resize_` tests pass in dev, release, and
-`--all-features`.
+Both new tests therefore pin inputs the earlier draft had assumed unreachable. This paragraph used to say the
+kills were **dev-profile facts** - dev aborting on `debug_assert!(fresh.len >= n)` at `:7201`, release having
+no runtime check there. Measured false at 14:21Z: re-running the RESIZE round through a `--release` backend
+gives the same `killed=9 survived=3 bad=0 skipped=0 restored=yes`, mutant for mutant. The off-by-one mutant
+dies in release on the test's own `assert_eq!(granted, 2 * FIB_UNIT)` (left 4096, right 8192), and the null-fresh
+mutant dies there on SIGSEGV at the copy. The kill is profile-independent, but not for the reason the note
+assumed: it holds only because that assertion pins an exact grant size, so loosening it to `granted >= n` would
+restore the release-conditional claim. Both rows stay unlabelled rather than `equiv`, which after this
+measurement means "killed in both profiles we can run" rather than "expected to survive somewhere". All 16
+`resize_` tests pass in dev, release, and `--all-features`.
 
 **Wolf's OPEN QUESTIONS, answered with measurement:**
 
