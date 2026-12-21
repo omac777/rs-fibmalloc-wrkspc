@@ -267,6 +267,32 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   worse, 47 against 644, because `cargo fmt` passes a root `--config-path` that overrides per-file discovery for
   *every* member, so it reformats `fibmalloc-core` as well. Measure a config change by counting hunks both ways
   before landing it, and look at which member the new hunks belong to. See 1ff1454.
+- **A mutation "unreachable" note is an oracle claim about inputs, and test-suite state is not evidence about
+  inputs.** Two RESIZE rows survived the 11:31Z sweep annotated as equivalences: one said `fresh.ptr` is never
+  null because nothing exhausts the arena mid-grow, the other said bin rounding hides an off-by-one request.
+  Both were false. `allocate` refuses `n > usize::MAX >> 1` (`arena.rs:6566`) on its second line, before
+  provisioning and before boot, so `push(usize::MAX)` yields null through the public API; and at
+  `n = FIB_UNIT + 1` the tier rounds `push(n)` to `2 * FIB_UNIT` while `push(n - 1)` returns an exact `FIB_UNIT`
+  grant, i.e. shorter than the request. The first draft recorded *what its tests happened to do* and then read it
+  back as a property of the function. A public API that takes a `usize` has every `usize` as input: probe the
+  ceiling and boundary cases before calling an arm unreachable. Two tests, no fixtures, closed both GAPs and took
+  the sweep from `killed=7 survived=5` to `killed=9 survived=3`.
+- **Record which profile a kill or an equivalence was measured in, because the profile is part of the claim.**
+  `mitts test` runs the dev profile (measured: `target/debug/deps`, "dev profile completed"), so both new kills
+  die on `debug_assert!(fresh.len >= n)` at `:7201`. In a release build that check is gone and the same mutants
+  would survive with the same tests. The rows therefore stay unlabelled rather than `equiv`, so a profile change
+  surfaces as a GAP instead of a quietly satisfied claim. Same reasoning applies to the sweep baseline count: a
+  battery that reports "16 ok" is asserting the filter matched 16, which is why an added test must be reflected
+  in the round's own doc header, not just in the test file.
+- **A recorded count is a claim about a tree, so check that some tree matches it.** The status row carried core
+  `457 passed / 1 ignored` default and `451` all-features. Counting `#[test]` attributes per tracked tree gives
+  447 at `20c606f`, 457 at `5107a5e`, 459 at `1a0a4c1` and `912f6f3`, 462 at `37a733a`, and no tree in
+  `20c606f..HEAD` has 458. Attributes are a valid stand-in for the compiled set here: today they match exactly
+  (462 attributes = 461 passed + 1 ignored), and the all-features run is 462 - 6 = 456, the six
+  `cfg(not(feature = "run-batch"))` tests. So `457 passed` would need a 458-attribute tree, which matches nothing:
+  those numbers came from a dirty tree, exactly like the `104` quote pin. The corrected pair (461 / 455, from the
+  13:45Z logs) is self-consistent by the same arithmetic. Prefer a delta that *explains itself* over a delta you
+  can narrate, and say which of the two you did.
 
 ## 11. Scratch state is shared state
 
