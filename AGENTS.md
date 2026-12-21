@@ -310,6 +310,22 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   those numbers came from a dirty tree, exactly like the `104` quote pin. The corrected pair (461 / 455, from the
   13:45Z logs) is self-consistent by the same arithmetic. Prefer a delta that *explains itself* over a delta you
   can narrate, and say which of the two you did.
+- **A sweep that exits 0 in 0.00s did not run.** `full_sweeps_enabled()` (`mutate.rs:2473`-`:2474`) returns false
+  when `FIBMALLOC_MUTATE_FULL` is unset, so the round self-skips and prints a line that reads like a pass. I
+  nearly recorded a RESIZE re-sweep off such a run. Trust a sweep only when it reports a wall-clock cost and a
+  baseline count it actually built per mutant, not a bare `0 ok`-shaped green.
+- **A null from one big carve is not exhaustion, it is often just "too big for what is left".** `bump` rejects on
+  `off + len > VA_RESERVATION_SIZE` (`va.rs:174`), so a single `carve_reserved(WHOLE)` fails once the cursor has
+  moved for any reason, even with most of the reservation free. To reach real exhaustion a probe has to fill the
+  reservation granule by granule until a sentinel null lands, not ask for the whole thing at once. My first probe
+  asked for the whole thing, got null, and would have "proved" a degradation that was only a size refusal.
+- **A test that corrupts process-global, unresettable state cannot live in a lib unit-test binary.** `VA_OFFSET`
+  is a `static AtomicUsize` (`va.rs:56`) with no reset, and libtest runs every `#[test]` of one binary in a single
+  process, so a reservation drain inside `arena_test.rs` would starve `carve_reserved` for every later
+  in-reservation `va::contains` check in that same binary. Give such a test its own `fibmalloc-core/tests/*.rs`
+  integration binary to contain the blast radius. A side benefit is that it stays out of the `--lib` mutation
+  baseline (`mutate.rs:1421`-`:1422`), which is right here: the test asserts a *degradation*, so it should not
+  count as a mutant-kill oracle for the target-bearing allocation paths.
 
 ## 11. Scratch state is shared state
 
