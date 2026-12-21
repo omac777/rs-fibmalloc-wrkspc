@@ -32,6 +32,8 @@
 //!   part of that generated catalogue.
 //! * [`mutate_rounds_alloc`] - the other hand-authored round, over `Arena::allocate`'s dispatch arms, likewise
 //!   outside the generated catalogue.
+//! * [`mutate_rounds_free`] - the third, over `ArenaState::release` and the `pop`/`ts_pop` wrappers: the first
+//!   round whose target has a wrapped signature, which is what the `fn_span` widening was added for.
 //! * [`topology`] - ELF and archive inspection for the published topology tables.
 //! * [`repo`] - where the tree under audit is, and where its build artefacts are. The engines use this rather
 //!   than each walking upwards from the working directory, because the repository is now a sibling of this
@@ -54,6 +56,9 @@ pub mod mutate_rounds_resize;
 /// The hand-authored ALLOC round over `Arena::allocate`, kept out of the generated catalogue for the same
 /// reason as `mutate_rounds_resize`. See the module docs.
 pub mod mutate_rounds_alloc;
+/// The hand-authored FREE round over `ArenaState::release`, `pop` and `ts_pop`, kept out of the generated
+/// catalogue for the same reason as the other two. See the module docs.
+pub mod mutate_rounds_free;
 pub mod quote;
 pub mod repo;
 pub mod runner;
