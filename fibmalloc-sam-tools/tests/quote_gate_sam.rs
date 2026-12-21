@@ -13,15 +13,19 @@
 //! clears a floor - because the corpus being screened includes `docs-sam/` and the Rust sources, which are
 //! the files a port writes to, so absolute totals move under ordinary documentation work (see
 //! `docs-sam/fibmalloc-harness-port-sam.md` 5.2.1). Parity against the shell was proved byte-for-byte on a
-//! live oracle and on a whole-tree survey; those gates retired in the same commit that deleted the script, and
-//! that byte equality now lives on as the captured log this suite is compared against, together with the
-//! checked-in fixture selftest.
+//! live oracle and on a whole-tree survey; those gates retired in the same commit that deleted the script.
+//!
+//! What survives the script is `tests/data/quote-full-sam.log`, the shell's verdict set over the whole tree,
+//! now checked in rather than sitting in ignored `target/`. It is compared as a set of *claims*, each re-checked
+//! against the prose on the citing line, so the durable part (the screen still finds what the shell found)
+//! survives both prose growth and honest citation repair. See `oracle()` for the measurement that showed a
+//! pinned total could survive neither.
 //!
 //! A gate that only asserted "no mismatches" would be satisfied by a screen that found no spans either,
 //! which is exactly how the previous version of this check was retired: it matched nothing and reported
 //! green. The vacuity assertion and the coverage floor are what prevent that failure mode from returning.
 
-use fibmalloc_sam_tools::citation::Repo;
+use fibmalloc_sam_tools::citation::{self, Repo};
 use fibmalloc_sam_tools::quote;
 use fibmalloc_sam_tools::quote::{Note, QUOTE_WINDOW, Report};
 
@@ -36,33 +40,95 @@ const FIXTURE_SPANS: usize = 6;
 const FIXTURE_MISMATCHES: usize = 3;
 const FIXTURE_CITATIONS: usize = 8;
 
-/// The shell's measured verdict over the whole tree, as of the capture in
-/// (`target/.harness-baseline-sam/quote-full-sam.txt`): `quote_spans=444 quote_mismatch=104`.
+/// The frozen shell oracle, now checked in, and what the gates derive from it.
 ///
-/// Only `quote_mismatch` is kept as an absolute. It counts the screen's verdicts, which are a property of the
-/// code being quoted, so it is the number that would move if the screen's reach or accuracy changed. The earlier
-/// claim that `quote_spans` belonged in that group was wrong, and the correction was produced by this session
-/// rather than by argument: writing a paragraph of prose into the port document that contained one extra
-/// backticked symbol moved the run from `3379 citations / quote_spans=445` to `3382 / 446` with `quote_mismatch`
-/// unchanged. A span is any backticked run that looks like a symbol, and prose is full of them, so the span
-/// count tracks how much text is written, not how much code is screened. Pinning it makes an ordinary
-/// documentation edit fail the suite with no defect anywhere, which is the failure mode the earlier section
-/// cited as the reason to avoid absolute totals.
-const FULL_MISMATCHES: usize = 104;
+/// The capture used to live only under ignored `target/.harness-baseline-sam/` and the suite pinned one number
+/// taken from it: `FULL_MISMATCHES = 104`. That number turned out to be unreachable by construction. The capture
+/// was taken from a dirty working tree and printed no revision, so nothing in the library history reproduces it:
+/// this port run over a clean `7918341` worktree reports 105 verdicts against the capture's 104, and the three
+/// differing lines are stale coordinates in that commit's own prose (`fibmalloc-arena-lane-sam.md:778` cites
+/// `config.rs:120` where the committed file puts `FIB_DIAGNOSTIC` at `:125`; `:2586` cites `arena.rs:6112`, which
+/// is inside `size_of_alloc`, not `window_of`). An absolute count therefore could not be met by any tree, and it
+/// also punished the wrong event: repairing a bad citation *removes* a verdict, so the gate that existed to prove
+/// the screen worked went red when documentation got better.
+///
+/// What the capture does support is its verdict *lines*, which are claims about prose that the current tree
+/// either still makes or has retired. `oracle()` reads them; `oracle_claims()` splits them against the live tree
+/// into what the screen still has to report and what the prose no longer asserts; the floors the gates compare
+/// against come from the capture's own summary line rather than from three constants restated here, so one
+/// artefact is the source of every expectation drawn from it.
+fn data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join(name)
+}
 
-/// The span count as of the same capture, re-measured after `check-citations-sam.sh` was retired. Asserted as a
-/// floor with a stated tolerance rather than an equality: it catches a screen that stops extracting spans (a reach
-/// change, the real risk) while allowing prose to grow. It moved from 445 to 444 on the deletion because a span is
-/// counted only once its citation's target file loads (quote.rs:1041), and the corpus cited coordinates into the
-/// script; with that file gone no such citation can load its target, so the span beside it is no longer extracted.
-/// The cited coordinates were then rewritten to bare filenames (the retired-script convention this tree already
-/// uses for `check-cited-drift-sam.sh`), and the floor was re-measured against the result. A permanent property of
-/// the retired corpus, not a regression.
-const FULL_MIN_SPANS: usize = 444;
+/// The checked-in oracle: the shell's `--full` verdicts, its summary line, and nothing else read by the gates.
+fn oracle() -> (Vec<quote::CapturedVerdict>, quote::Summary) {
+    let path = data("quote-full-sam.log");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read the checked-in quote oracle {}: {e}", path.display()));
+    let unparsed = quote::unparsed_capture_lines(&text);
+    assert_eq!(
+        unparsed,
+        Vec::<String>::new(),
+        "the quote oracle carries verdict lines this parser cannot read, so every expectation derived from it \
+         would be silently short: {unparsed:?}"
+    );
+    let summary = text
+        .lines()
+        .filter_map(quote::parse_summary)
+        .next_back()
+        .expect("the quote oracle ends in the capture's own summary line");
+    (quote::captured_verdicts(&text), summary)
+}
 
-/// Floors rather than equalities, so that growth is allowed and a screen going blind is not. `citations` cannot
-/// fall below the span count, because every span was found inside a citation.
-const FULL_MIN_CITATIONS: usize = 3300;
+/// The oracle's claims, partitioned against the tree as it stands.
+fn oracle_claims(
+    r: &Repo,
+) -> (
+    Vec<quote::CapturedVerdict>,
+    Vec<(quote::CapturedVerdict, quote::ClaimState)>,
+) {
+    let (verdicts, _) = oracle();
+    let (live, retired) = quote::claim_states(r.root(), &verdicts);
+    assert!(
+        !live.is_empty(),
+        "every captured claim has fallen out of scope, which means the oracle now tests nothing"
+    );
+    (live, retired)
+}
+
+/// Match `need` inside `have` in order, without requiring it to be contiguous.
+///
+/// Prose growth inserts verdicts anywhere, so the durable relationship between a capture and a later run is
+/// "the recorded claims are still made, in the order the corpus prints them", not "the two logs are equal". A
+/// missing claim is reported by name, because that is the direction a screen going blind moves in.
+fn ordered_subsequence(need: &[String], have: &[String]) -> Option<String> {
+    let mut at = 0usize;
+    for k in need {
+        match have[at..].iter().position(|h| h == k) {
+            Some(off) => at += off + 1,
+            None => return Some(k.clone()),
+        }
+    }
+    None
+}
+
+/// The span-count floor, taken from the capture's own summary line.
+///
+/// A floor rather than an equality, for the reason the retired script's comment gave and this suite kept: a span
+/// is any backticked run that resembles a symbol, so writing prose adds them and deleting a cited file removes
+/// them. It moves for reasons that are not the screen's behaviour.
+fn min_spans() -> usize {
+    oracle().1.spans
+}
+
+/// The citation-count floor, from the same line.
+fn min_citations() -> usize {
+    oracle().1.citations
+}
 
 /// The three fixture verdicts, verbatim from the shell. Pinned as text because the message shape is what a
 /// reader greps for, and because it is the only place the two render branches (spanned and unspanned) are both
@@ -72,17 +138,6 @@ const FIXTURE_EXPECTED: [&str; 3] = [
     "QUOTE_MISMATCH scripts/quote-selftest-sam.md:17 -> config.hpp:41 [__cpu_pause_not_a_real_symbol_here] in `__cpu_pause_not_a_real_symbol_here` not on or near that line (absent_from_file)",
     "QUOTE_MISMATCH scripts/quote-selftest-sam.md:23 -> arena.hpp:172 [MADV_POPULATE_WRITE] in `madvise(MADV_POPULATE_WRITE)` not on or near that line (absent_from_file)",
 ];
-
-/// The captured shell output, when this checkout has it. Optional: the baseline lives under `target/`, which is
-/// not committed, so a fresh clone runs the pinned-count gates and skips the comparison rather than failing.
-/// Note the capture is of the shell's *mismatch verdicts*: it was taken before U8b's prose, so its summary
-/// totals (444 spans, 3381 citations, 628 lines) are lower than a current `--full` run renders (484, 3655,
-/// 716). Only the ordered `QUOTE_MISMATCH` set and the two parity numbers are required to agree.
-fn baseline(name: &str) -> Option<PathBuf> {
-    let r = Repo::discover()?;
-    let p = r.root().join("../target/.harness-baseline-sam").join(name);
-    p.is_file().then(|| fs::canonicalize(&p).unwrap_or(p))
-}
 
 /// A scratch repository with the layout the screen's candidate resolution expects. `tag` keeps the harness's
 /// parallel tests apart.
@@ -1093,28 +1148,67 @@ fn full_tree_parity_sam() {
         "the quote screen examined nothing: {}",
         rep.summary()
     );
-    // The durable counter. `quote_mismatch` is the count of verdicts the screen renders, so it moves when the
-    // screen's behaviour moves and not when prose grows.
-    assert_eq!(rep.mismatch, FULL_MISMATCHES);
+    // The durable parity, derived claim by claim instead of summed into a total. Each captured verdict is a
+    // statement about the prose on the citing line; the screen owes it a report only while that line still
+    // makes the statement. Prose growth adds findings and citation repair removes them, and neither is a
+    // regression in the screen, so both have to be legal here. What may not happen is a claim the tree still
+    // asserts going unreported - which is precisely what a screen losing reach or accuracy looks like.
+    let (live, retired) = oracle_claims(&r);
+    let rendered: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    let got_keys: Vec<String> = rep.mismatches().iter().map(|m| m.key()).collect();
+    let need_keys: Vec<String> = live.iter().map(|c| c.key()).collect();
+    assert_eq!(
+        ordered_subsequence(&need_keys, &got_keys),
+        None,
+        "the screen no longer reports a captured claim the current prose still asserts (the first claim that \
+         could not be matched in sequence is shown; {} of {} captured claims are live, {} verdicts reported)",
+        need_keys.len(),
+        need_keys.len() + retired.len(),
+        got_keys.len(),
+    );
+    // Retirements are counted, not just permitted, so that the oracle cannot be hollowed out by the tree
+    // quietly losing the documents it was taken over. Every one of the capture's claims is still written as of
+    // this commit; the assert measures the number rather than pinning it, and the count is printed so a future
+    // repair shows up as a deliberate, reviewable change in the log.
+    eprintln!(
+        "oracle: {} captured claims, {} still asserted by the tree, {} retired ({:?})",
+        need_keys.len() + retired.len(),
+        need_keys.len(),
+        retired.len(),
+        retired
+            .iter()
+            .map(|(c, s)| format!("{}:{} {s:?}", c.doc, c.line))
+            .collect::<Vec<_>>()
+    );
     // Reach: the screen must still be extracting at least as many spans as the capture measured. Not an
     // equality, because a span is any backticked run that resembles a symbol, and prose adds them freely. The
     // pairing invariant below (spans >= mismatch) is what stops a floor alone from passing a screen that had
     // simply stopped comparing.
     assert!(
-        rep.spans >= FULL_MIN_SPANS,
+        rep.spans >= min_spans(),
         "the screen's reach fell to {} spans, below the {} the capture measured; either extraction regressed or \
          a large removal of quoted symbols was intended",
         rep.spans,
-        FULL_MIN_SPANS
+        min_spans()
     );
     // Inventory counters: floors, not equalities. A drop below these means the screen stopped finding what \
     // the tree contains rather than that the tree got shorter.
     assert!(
-        rep.citations >= FULL_MIN_CITATIONS,
+        rep.citations >= min_citations(),
         "citation inventory fell to {}, which means documents or citations went missing",
         rep.citations
     );
-    assert!(rep.spans >= FULL_MIN_SPANS);
+    assert!(rep.spans >= min_spans());
+    // Every verdict the screen reports has to be explained by the text it names. The screen's own rule reads the
+    // target file, so an honest verdict necessarily leaves the citation and the quoted symbol on the citing
+    // line; a verdict whose site no longer carries them came from somewhere else, and no comparison against a
+    // capture can detect that because a capture only says what was found, never why. This is the oracle-free
+    // half of the parity: it holds whatever the corpus does.
+    assert_eq!(
+        quote::unexplained_verdicts(r.root(), &rendered),
+        Vec::<String>::new(),
+        "the screen reported findings its own cited lines do not contain"
+    );
     // And the invariant that makes the summary trustworthy at any corpus size: every reported count is the
     // number of events of that kind. This is what an absolute pin was standing in for, and it survives an edit
     // to the documents being screened.
@@ -1169,60 +1263,70 @@ fn full_tree_parity_sam() {
         ]),
         "field names and their order are the contract, and each number sits under its own name"
     );
+    // The capture's own total is a floor, and only a floor. It understates the tree rather than overstating it,
+    // because the capture was taken before the corpus grew, so falling below it means verdicts were lost rather
+    // than that prose was written. Paired with the subsequence assert above it is redundant; kept because it is
+    // the number the runner's log line is compared against by hand.
+    assert!(
+        rep.mismatch >= oracle().1.mismatch.saturating_sub(retired.len()),
+        "the screen reports {} verdicts, fewer than the {} the capture reported minus the {} whose prose has \
+         since been rewritten",
+        rep.mismatch,
+        oracle().1.mismatch,
+        retired.len()
+    );
 }
 
 #[test]
 fn full_tree_output_matches_captured_shell_log_sam() {
-    // The strongest comparison a capture of the retired shell can support: every `QUOTE_MISMATCH` line, in
-    // the order the screen emitted them, plus the two summary numbers the shell reported parity on
-    // (`quote_spans` reaching, `quote_mismatch` equal). This is deliberately *not* a whole-file byte
-    // equality: the capture's UNVENDORED and ABSENT lines and its `citations` total belong to a smaller
-    // tree, so they can only grow as prose grows. Skipped rather than failed when the capture is absent,
-    // since `target/` is not committed.
-    let Some(base) = baseline("quote-full-sam.txt") else {
-        eprintln!(
-            "no captured shell baseline under target/.harness-baseline-sam, skipping the verdict comparison"
-        );
-        return;
-    };
+    // The text half of parity against the shell, over the checked-in oracle. Where the count gate asks "is every
+    // captured claim still reported", this asks the stricter question "does each one read the same way", because
+    // a message-shape change is what makes a log unreadable to the person grepping it and it leaves the verdict
+    // keys, the counts and the ordering alone.
+    //
+    // The comparison is byte-for-byte with one field removed: the trailing note, `in_file` or
+    // `absent_from_file`. That label answers "does this identifier occur anywhere else in the target file", which
+    // is a fact about the target's *other* lines rather than about the claim being checked, and it is the one
+    // place where a capture of the shell legitimately disagrees with a later tree: `config.rs:318 -> README.md:231
+    // [reclaim_for]` read `(in_file)` when the capture was taken and `(absent_from_file)` now, because the name
+    // was added to README elsewhere. Requiring the label to match would pin the target file's contents, which is
+    // not what this oracle is for.
     let r = Repo::discover().expect("repository not found");
-    // The captured baseline was taken from the repository root, which is where the gate stands, so the byte diff
-    // has to resolve from there too rather than from the crate directory cargo happens to run tests in.
     let rep = quote::screen_at(&r, &quote::default_docs(&r), r.root());
-    let want = fs::read_to_string(&base).expect("read baseline");
-    let want_lines: Vec<&str> = want
-        .lines()
-        .filter(|l| l.starts_with("QUOTE_MISMATCH"))
-        .collect();
-    let got_lines: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
-    assert_eq!(
-        got_lines.len(),
-        want_lines.len(),
-        "the number of reports differs from the shell"
-    );
-    for (i, (got, want)) in got_lines.iter().zip(want_lines.iter()).enumerate() {
-        assert_eq!(got, want, "report {} differs from the shell's", i + 1);
+    let (live, retired) = oracle_claims(&r);
+    let got: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
+    let mut checked = 0usize;
+    let mut differing = Vec::new();
+    for c in &live {
+        // The same finding, identified the way `verdict_key` identifies it, then compared as text.
+        let Some(pos) = rep
+            .mismatches()
+            .iter()
+            .position(|m| m.key() == c.key())
+        else {
+            continue; // `full_tree_parity_sam` reports the miss, with the reason the key was absent.
+        };
+        checked += 1;
+        if quote::strip_note(&got[pos]) != c.text_without_note() {
+            differing.push(format!(
+                "{}\n       now: {}",
+                c.text_without_note(),
+                quote::strip_note(&got[pos])
+            ));
+        }
     }
-    let want_sum =
-        summary_numbers(want.lines().next_back().expect("summary line")).expect(
-            "captured summary is not shaped like the shell's: it is from a different checker, or corrupt",
-        );
     assert!(
-        rep.spans >= want_sum[4],
-        "the screen now compares fewer spans than the shell captured, which is a reach regression rather than \
-         prose growth: capture {}, now {}",
-        want_sum[4],
-        rep.spans
+        checked > 0,
+        "no captured claim was matched closely enough to compare text"
     );
     assert_eq!(
-        rep.mismatch, want_sum[5],
-        "the capture disagrees about how many mismatches it reported"
+        differing,
+        Vec::<String>::new(),
+        "{} of {} live captured verdicts render differently from the shell's wording ({retired:?} claims are \
+         out of scope and were not compared)",
+        differing.len(),
+        checked
     );
-    // A whole-summary equality is deliberately *not* asserted here. `citations`, `unvendored`, and `absent` are
-    // prose inventory and this corpus contains prose, so pinning them to a capture makes a documentation edit
-    // fail the suite with no defect anywhere. Field names and their binding to values are pinned from the live
-    // run by `full_tree_parity_sam`, and byte-for-byte agreement with the shell was established against a live
-    // oracle before retirement; the current tree is pinned by the captured log this gate compares against.
 }
 
 /// The shell's SHOW placement rule, as a check over an event stream.
@@ -1342,49 +1446,17 @@ fn full_tree_show_output_matches_captured_shell_log_sam() {
     // same citation (`:404-408` sits after the screen's closing `fi` at `:403`), so a port that hoisted SHOW
     // above the verdicts would report identical counts and produce a differently ordered log. The unit tests
     // (`show_lines_follow_the_verdict_for_a_citation_sam` and friends) plant that on a scratch tree, the live
-    // shell proved it byte-for-byte before retirement, and the captured SHOW log still pins the verdict text;
-    // this gate holds placement over the whole corpus, which has cases no fixture contains.
+    // shell proved it byte-for-byte before retirement, and this gate holds placement over the whole corpus,
+    // which has cases no fixture contains.
     //
-    // The invariant is stated per citation rather than as a full-log diff, and that distinction is the reason
-    // this gate does not rot. SHOW rows accompany *every* citation, including the ABSENT and UNVENDORED ones,
-    // so the row stream is citation inventory and moves when prose is written - a full byte diff against a
-    // capture fails on a documentation edit with nothing wrong in the port, which is the failure mode that
-    // already drove `citation_gate_sam`'s drift count to `#[ignore]`. What does not move, and what the shell
-    // actually guarantees, is that a row never precedes the verdicts for its own citation.
-    let Some(base) = baseline("quote-show-sam.txt") else {
-        panic!(
-            "no captured SHOW baseline under target/.harness-baseline-sam: the placement of SHOW lines is the \
-             thing this gate exists to protect, so a missing baseline is a hole, not a skip"
-        );
-    };
+    // Placement is an oracle-free property: it is a rule about the stream the screen emits, checked against the
+    // live run, so it needs no capture and cannot rot when prose is written. The capture this test used to read
+    // lived under ignored `target/`, which made a mandatory gate panic on a fresh clone; the text half of what it
+    // proved now comes from the checked-in oracle in `full_tree_output_matches_captured_shell_log_sam`.
     let r = Repo::discover().expect("repository not found");
     let rep = quote::screen_show_at(&r, &quote::default_docs(&r), r.root());
-    let want = fs::read_to_string(&base).expect("read baseline");
-
-    // 1. The verdict text, against the capture. QUOTE_MISMATCH is durable output, so this half is a true byte
-    //    comparison and it is what catches a message-shape change.
-    let want_lines: Vec<&str> = want
-        .lines()
-        .filter(|l| l.starts_with("QUOTE_MISMATCH"))
-        .collect();
-    let got_lines: Vec<String> = rep.mismatches().iter().map(|m| m.render()).collect();
-    assert_eq!(
-        got_lines.len(),
-        want_lines.len(),
-        "the number of quote reports differs from the capture"
-    );
-    for (i, (got, want)) in got_lines.iter().zip(want_lines.iter()).enumerate() {
-        assert_eq!(got, want, "report {} differs from the capture's", i + 1);
-    }
-
-    // 2. Placement, over the live run, using the same rule the negative control exercises above. Checking the
-    //    events rather than the capture text is what lets the gate survive prose edits while still failing a
-    //    reordering, which is the only thing a count cannot see.
     let (groups, violations) = show_placement(&rep.events);
-    assert!(
-        groups > 0,
-        "the SHOW screen reported no quote verdicts at all"
-    );
+    assert!(groups > 0, "the SHOW screen reported no quote verdicts at all");
     assert!(
         violations.is_empty(),
         "SHOW placement diverges from the shell in {} of {} citation groups: {:?}",
@@ -1392,6 +1464,100 @@ fn full_tree_show_output_matches_captured_shell_log_sam() {
         groups,
         violations
     );
+    // Two derived properties of the row stream, both measured over the whole corpus rather than counted from a
+    // capture. The row stream is citation inventory (2831 rows over 5092 citations on the current tree, because a
+    // row is printed only for a citation that carries a coordinate and resolves to a readable target), so its
+    // length is not an invariant - but what it covers and what each row says are.
+    //
+    // Coverage: every citation the screen reported a verdict against must also have a row, because the shell
+    // prints the row inside the same loop iteration as the verdicts. Measured on the current tree: 95 distinct
+    // verdict citations, all 95 present. A verdict with no row would mean the two halves of the loop had drifted
+    // apart, which is invisible to any count of rows or verdicts.
+    let row_cites: std::collections::BTreeSet<&str> = rep
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            quote::Event::Show(s) => Some(s.cite.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut uncited = Vec::new();
+    for m in rep.mismatches() {
+        if !row_cites.contains(m.cite.as_str()) {
+            uncited.push(m.cite.clone());
+        }
+    }
+    assert!(
+        uncited.is_empty(),
+        "verdicts printed for citations with no SHOW row: {uncited:?}"
+    );
+    // Presentation, against the live tree rather than a capture: for an in-root, directory-qualified, single-line
+    // citation, the row is exactly that file's line at that number, stripped of leading whitespace and cut to 92
+    // characters. 68 such rows exist on the current tree and all 68 match, 30 of them on lines long enough that
+    // the cut actually binds - which is the case the whole-tree capture exercised 215 times and no fixture
+    // reproduces, so it is worth checking here instead of trusting the truncated log still sitting in target/.
+    // Only directory-qualified citations are checked: a bare name goes through the screen's candidate resolution
+    // (`arena.rs` could mean the vendored one or the upstream one), and that lookup is a separate contract with
+    // its own gates.
+    let mut checked = 0usize;
+    let mut binding = 0usize;
+    let mut wrong = Vec::new();
+    for s in rep.events.iter().filter_map(|e| match e {
+        quote::Event::Show(s) => Some(s),
+        _ => None,
+    }) {
+        let Some((path, n)) = in_root_cited_file(&s.cite, r.root()) else {
+            continue;
+        };
+        let Ok(lines) = citation::read_lines(&path) else {
+            continue;
+        };
+        let live = lines.get(n - 1).map(String::as_str).unwrap_or("");
+        let cut: String = live
+            .chars()
+            .skip_while(|c| c.is_whitespace())
+            .take(92)
+            .collect();
+        if live.trim_start().chars().count() > cut.chars().count() {
+            binding += 1;
+        }
+        checked += 1;
+        if s.text != cut {
+            wrong.push(format!("{}: row={:?} live={:?}", s.cite, s.text, cut));
+        }
+    }
+    assert!(
+        checked > 0 && binding > 0,
+        "the corpus stopped containing long directory-qualified cited lines, so the 92 character cut is no \
+         longer exercised by anything: checked {checked}, binding {binding}"
+    );
+    assert!(
+        wrong.is_empty(),
+        "SHOW rows disagree with the source lines they quote: {:?}",
+        wrong
+    );
+}
+
+/// The file and line a citation names, when it names one inside the repository as an explicit path.
+///
+/// Returns `None` for a bare filename (which the screen resolves through a candidate list, so the row's target is
+/// not this path), for a range (whose row is the range's first line, a separate rule), and for a path that leaves
+/// the root once `..` is applied. The last is a lexical decision for the reason `citation::relative_to_root`
+/// exists: `Path::starts_with` compares the un-normalised path, so `../inside` would pass it while resolving out
+/// of the tree.
+fn in_root_cited_file(cite: &str, root: &Path) -> Option<(PathBuf, usize)> {
+    if !cite.contains('/') {
+        return None;
+    }
+    let (path, num) = cite.rsplit_once(':')?;
+    let n: usize = num.parse().ok()?;
+    if n == 0 || !path.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+        return None;
+    }
+    let joined = root.join(path);
+    let rel = citation::relative_to_root(&joined, root)?;
+    let inside = root.join(rel);
+    inside.is_file().then_some((inside, n))
 }
 
 /// Run an already-configured command to completion with a deadline, returning what it printed.
@@ -1490,6 +1656,260 @@ fn unreadable_doc_is_reported_not_silently_skipped_sam() {
     fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+// ---------------------------------------------------------------------------
+// The oracle machinery itself.
+//
+// `full_tree_parity_sam` and its two companions derive their expectation from a capture instead of pinning a
+// number, which moves the risk: a bug in the derivation silently changes what is required, and the direction it
+// changes in is "fewer claims matter", which reads as green. So each primitive is planted with the case that
+// should make it fail, not only the case that makes it pass.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn captured_verdict_parses_both_message_shapes_sam() {
+    // The two spellings the shell emits, and the field the key deliberately drops. Parsing is what the whole
+    // parity argument rests on, and a capture line that parsed into the wrong fields would compare a claim
+    // against itself and always agree.
+    let spanned = quote::parse_captured_verdict(
+        "QUOTE_MISMATCH scripts/quote-selftest-sam.md:23 -> arena.hpp:172 [MADV_POPULATE_WRITE] \
+         in `madvise(MADV_POPULATE_WRITE)` not on or near that line (absent_from_file)",
+    )
+    .expect("spanned shape parses");
+    assert_eq!(spanned.doc, "scripts/quote-selftest-sam.md");
+    assert_eq!(spanned.line, 23);
+    assert_eq!(spanned.cite, "arena.hpp:172");
+    assert_eq!(spanned.ident, "MADV_POPULATE_WRITE");
+    assert_eq!(
+        spanned.span.as_deref(),
+        Some("madvise(MADV_POPULATE_WRITE)"),
+        "the span is the backticked text, without the markers"
+    );
+    assert_eq!(spanned.note, "absent_from_file");
+    assert_eq!(
+        spanned.key(),
+        quote::verdict_key("scripts/quote-selftest-sam.md", 23, "arena.hpp:172", "MADV_POPULATE_WRITE"),
+        "the key agrees with the one a live Mismatch reports"
+    );
+    let bare = quote::parse_captured_verdict(
+        "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line (in_file)",
+    )
+    .expect("bare shape parses");
+    assert_eq!(bare.span, None, "the bare branch names no span");
+    assert_eq!(bare.note, "in_file");
+    // The note is the one field a later tree may legitimately change, so the text comparison has to remove
+    // exactly it and nothing else.
+    assert_eq!(
+        quote::strip_note("QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line (in_file)"),
+        "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line"
+    );
+    assert_eq!(
+        spanned.text_without_note(),
+        "QUOTE_MISMATCH scripts/quote-selftest-sam.md:23 -> arena.hpp:172 [MADV_POPULATE_WRITE] \
+         in `madvise(MADV_POPULATE_WRITE)` not on or near that line",
+        "a wrapped capture line keeps its continuation, because only the trailing label is dropped"
+    );
+}
+
+#[test]
+fn capture_parser_rejects_malformed_verdict_lines_sam() {
+    // What must not happen is a line that looks like a verdict and parses into something else: the oracle's
+    // obligations are derived from these fields, so a silent misparse narrows the gate. The two shapes that are
+    // rejected here are a truncated note and a body the grammar does not have.
+    assert!(
+        quote::parse_captured_verdict("QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line").is_none(),
+        "no note means the line was cut off"
+    );
+    assert!(
+        quote::parse_captured_verdict(
+            "QUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] in `x` extra words not on or near that line (in_file)"
+        )
+        .is_none(),
+        "a body between the span and the phrase is not the shell's wording"
+    );
+    assert!(
+        quote::parse_captured_verdict("QUOTE_MISMATCH a.md:x -> b.rs:2 [thing] not on or near that line (in_file)")
+            .is_none(),
+        "a non-numeric line number is not a verdict"
+    );
+    // And the counter part: an unparseable line is counted, so a truncated capture is visible rather than short.
+    let text = "header\nQUOTE_MISMATCH a.md:1 -> b.rs:2 [thing] not on or near that line (in_file)\n\
+                QUOTE_MISMATCH truncated line\n";
+    assert_eq!(quote::captured_verdicts(text).len(), 1);
+    assert_eq!(
+        quote::unparsed_capture_lines(text),
+        vec!["QUOTE_MISMATCH truncated line".to_string()],
+        "the bad line is named, not dropped"
+    );
+    // Lines that are not verdicts are not errors.
+    assert!(quote::unparsed_capture_lines("ABSENT a.md:1 -> b.rs\n   b.rs:1 code\n").is_empty());
+}
+
+#[test]
+fn summary_parser_binds_each_number_to_its_name_sam() {
+    let s = quote::parse_summary(
+        "check-citations: 3381 citations; out_of_range=0 unvendored=382 absent=140 quote_spans=444 \
+         quote_mismatch=104",
+    )
+    .expect("the capture's own summary line parses");
+    assert_eq!(
+        (
+            s.citations,
+            s.out_of_range,
+            s.unvendored,
+            s.absent,
+            s.spans,
+            s.mismatch
+        ),
+        (3381, 0, 382, 140, 444, 104)
+    );
+    // A transposition is a corruption here, not a plausible reading: the fields are matched by name.
+    assert_eq!(
+        quote::parse_summary(
+            "check-citations: 3381 citations; out_of_range=0 unvendored=382 absent=140 quote_mismatch=444 \
+             quote_spans=104"
+        ),
+        None,
+        "swapped field names must not silently swap values"
+    );
+    assert_eq!(
+        quote::parse_summary("check-citations: 3381 citations; out_of_range=0 unvendored=382 absent=140"),
+        None,
+        "a partial summary is not a summary"
+    );
+}
+
+#[test]
+fn claim_state_follows_the_prose_on_the_citing_line_sam() {
+    // The four states a captured claim can be in, planted rather than observed, because the parity gate's whole
+    // tolerance for repair rests on this partition being right in both directions: too eager to call a claim
+    // retired and the oracle stops testing anything; too reluctant and an honest repair fails the gate.
+    let dir = scratch("claims");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "see `x.rs:1` for ALPHA and BETA\nsee `x.rs:1` for ALPHA only\nsee `y.rs:9` for GAMMA\n\
+         gone from this file entirely\n",
+    );
+    let v = |line: u32, cite: &str, ident: &str| quote::CapturedVerdict {
+        doc: "docs-sam/d.md".into(),
+        line,
+        cite: cite.into(),
+        ident: ident.into(),
+        span: None,
+        note: "absent_from_file".into(),
+        raw: format!(
+            "QUOTE_MISMATCH docs-sam/d.md:{line} -> {cite} [{ident}] not on or near that line (absent_from_file)"
+        ),
+    };
+    let claims = vec![
+        v(1, "x.rs:1", "ALPHA"),
+        v(1, "x.rs:1", "BETA"),
+        v(2, "x.rs:1", "ALPHA"),
+        v(3, "y.rs:9", "GAMMA"),
+        v(2, "x.rs:1", "GAMMA"),
+        v(3, "z.rs:1", "GAMMA"),
+        v(4, "x.rs:1", "ALPHA"),
+        v(99, "x.rs:1", "ALPHA"),
+    ];
+    let (live, retired) = quote::claim_states(&dir, &claims);
+    assert_eq!(
+        live.iter().map(|c| (c.line, c.ident.clone())).collect::<Vec<_>>(),
+        vec![
+            (1, "ALPHA".into()),
+            (1, "BETA".into()),
+            (2, "ALPHA".into()),
+            (3, "GAMMA".into()),
+        ],
+        "a claim survives while its line still carries both the citation and the symbol"
+    );
+    assert_eq!(
+        retired,
+        vec![
+            (v(2, "x.rs:1", "GAMMA"), quote::ClaimState::SymbolGone),
+            (v(3, "z.rs:1", "GAMMA"), quote::ClaimState::CitationGone),
+            (
+                v(4, "x.rs:1", "ALPHA"),
+                quote::ClaimState::CitationGone
+            ),
+            (v(99, "x.rs:1", "ALPHA"), quote::ClaimState::SiteGone),
+        ],
+        "each retirement says why, and the reason distinguishes an edited line from a deleted one: line 2 lost \
+         the symbol, line 3 names a coordinate it never carried, line 4 is prose that cites nothing, and line 99 \
+         is past the end of the file"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn unexplained_verdict_detects_a_finding_the_tree_does_not_contain_sam() {
+    // The oracle-free rule, with its failure case planted. A screen that invented a verdict, or replayed one
+    // from a stale report, would satisfy every comparison against a capture, because a capture records what was
+    // found and never why. This is the check that can see the difference.
+    let dir = scratch("unexplained");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "the honest line cites `x.rs:1` for ALPHA\nnothing relevant here\n",
+    );
+    let honest = "QUOTE_MISMATCH docs-sam/d.md:1 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
+    let invented = "QUOTE_MISMATCH docs-sam/d.md:2 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
+    let phantom_line = "QUOTE_MISMATCH docs-sam/d.md:9 -> x.rs:1 [ALPHA] not on or near that line (absent_from_file)";
+    let wrong_word =
+        "QUOTE_MISMATCH docs-sam/d.md:1 -> x.rs:1 [ALPHABET] not on or near that line (absent_from_file)";
+    let out = quote::unexplained_verdicts(
+        &dir,
+        &[honest.into(), invented.into(), phantom_line.into(), wrong_word.into()],
+    );
+    assert_eq!(
+        out.len(),
+        3,
+        "only the line the tree actually carries is explained: {out:?}"
+    );
+    assert!(
+        out[0].contains("citation not on site line"),
+        "a verdict naming a citation its own line dropped: {out:?}"
+    );
+    assert!(out[1].contains("site line gone"), "a verdict past the end: {out:?}");
+    assert!(
+        out[2].contains("symbol not a word"),
+        "a symbol that only appears as part of a longer word is not the claim: {out:?}"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn ordered_subsequence_allows_inserts_and_flags_loss_sam() {
+    // Prose growth inserts verdicts anywhere, so the capture has to be a subsequence rather than a prefix or an
+    // equality. What it must never tolerate is a missing element, and the report has to name it, because "the
+    // screen found fewer things" is not an actionable failure message.
+    let need = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    assert_eq!(
+        ordered_subsequence(&need, &["a".into(), "x".into(), "b".into(), "c".into()]),
+        None,
+        "interleaved growth is fine"
+    );
+    assert_eq!(
+        ordered_subsequence(&need, &["a".into(), "c".into(), "b".into()]),
+        Some("c".to_string()),
+        "a reordering fails, and names the first claim that could not be matched in sequence: `b` is consumed at \
+         index 2, so nothing is left for `c`. Which name surfaces is not the diagnosis, that the set is present \
+         out of order is"
+    );
+    assert_eq!(
+        ordered_subsequence(&need, &["a".into(), "b".into()]),
+        Some("c".to_string()),
+        "a dropped claim is named"
+    );
+    assert_eq!(
+        ordered_subsequence(&need, &["c".into(), "b".into(), "a".into()]),
+        Some("b".to_string()),
+        "the reverse order places `a` at the end and then has nothing left for `b`"
+    );
+    assert_eq!(
+        ordered_subsequence(&[], &["a".into()]),
+        None,
+        "an empty obligation set is vacuously satisfied, which is why the caller asserts it is not empty"
+    );
+}
+
 #[test]
 fn summary_line_shape_sam() {
     // Field order and spelling are the contract: the runner greps `quote_mismatch=[0-9]+` and
@@ -1533,12 +1953,52 @@ fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
         nums[1], 0,
         "the tree gained an out-of-range citation, so exit 0 is no longer expected: {summary}"
     );
-    assert_eq!(nums[5], FULL_MISMATCHES, "quote_mismatch moved: {summary}");
+    // The process-level form of the same parity, without re-deriving it from the library. `quote_mismatch` is
+    // the count of verdict lines the binary itself printed, so the summary cannot drift from its own output here;
+    // and the count the capture supports is derived from the oracle rather than pinned, because the tree is
+    // bigger than the capture and repairs shrink it again.
+    let printed: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH "))
+        .collect();
+    assert_eq!(
+        printed.len(),
+        nums[5],
+        "the summary's quote_mismatch is the number of verdict lines, whatever the corpus size: {summary}"
+    );
+    let (live, retired) = oracle_claims(&r);
+    let got_keys: Vec<String> = printed
+        .iter()
+        .filter_map(|s| quote::parse_verdict_line(s))
+        .collect();
+    assert_eq!(
+        got_keys.len(),
+        printed.len(),
+        "every printed verdict line parses back through the same key the oracle uses"
+    );
+    let need_keys: Vec<String> = live.iter().map(|c| c.key()).collect();
+    assert_eq!(
+        ordered_subsequence(&need_keys, &got_keys),
+        None,
+        "the binary stopped reporting a captured claim the tree still asserts"
+    );
     assert!(
-        nums[4] >= FULL_MIN_SPANS,
+        nums[5] >= oracle().1.mismatch.saturating_sub(retired.len()),
+        "fewer verdicts than the capture minus its retirements: {summary}"
+    );
+    // The lines the binary printed are each explained by the prose they name - checked here, at process level,
+    // because a report assembled from stale or replayed state would pass a count comparison and fail this one.
+    assert_eq!(
+        quote::unexplained_verdicts(r.root(), &printed.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+        Vec::<String>::new(),
+        "the binary printed findings its own cited lines do not contain"
+    );
+    assert!(
+        nums[4] >= min_spans(),
         "quote_spans fell below the measured reach: {summary}"
     );
-    assert!(nums[0] >= FULL_MIN_CITATIONS, "citation floor: {summary}");
+    assert!(nums[0] >= min_citations(), "citation floor: {summary}");
 
     // Reproduce the runner's two extraction pipelines literally (`run-gates-sam.sh:467-470`), because a wording
     // change that keeps the fields but breaks the grep is exactly what a library-level test cannot see.
@@ -1564,7 +2024,7 @@ fn cli_default_corpus_exit_and_greps_match_the_shell_sam() {
     );
     assert_eq!(
         mismatch_extract(),
-        Some(FULL_MISMATCHES),
+        Some(nums[5]),
         "`grep -oE 'quote_mismatch=[0-9]+'` must extract the counter the runner branches on"
     );
 

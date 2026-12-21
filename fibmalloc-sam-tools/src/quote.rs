@@ -903,6 +903,275 @@ pub fn parse_verdict_line(line: &str) -> Option<String> {
     Some(verdict_key(doc, num.parse().ok()?, cite, ident))
 }
 
+/// One verdict line, parsed into the parts a comparison needs, including the two the key deliberately drops.
+///
+/// [`verdict_key`] identifies *which* finding a line is, which is the right granularity for a set diff but the
+/// wrong one for a text diff: two verdicts can share a key and differ in the quoted span or the note. This type
+/// keeps the whole line, so a gate can be strict about the message and still reason about identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedVerdict {
+    pub doc: String,
+    pub line: u32,
+    pub cite: String,
+    pub ident: String,
+    /// The backticked span, present only in the spanned message shape (see [`Mismatch::render`]).
+    pub span: Option<String>,
+    /// The trailing note label, `in_file` or `absent_from_file`, as written. Kept as text rather than [`Note`]
+    /// because a capture is somebody's log and an unrecognised label should surface in a diff, not be dropped.
+    pub note: String,
+    /// The line exactly as read, so a failure can quote the artefact rather than a reconstruction of it.
+    pub raw: String,
+}
+
+impl CapturedVerdict {
+    /// This verdict's identity, matching [`verdict_key`] and so matching [`Mismatch::key`].
+    pub fn key(&self) -> String {
+        verdict_key(&self.doc, self.line, &self.cite, &self.ident)
+    }
+
+    /// The rendered line with its note label removed.
+    ///
+    /// This is the text comparison a capture can sustain. The note answers "does this name occur *somewhere* in
+    /// the target file", which is a fact about the target's other lines rather than about the claim being
+    /// checked, and it is the one field a port that found the same defect in the same prose can legitimately
+    /// disagree about when the target moved. Every other field describes the claim itself.
+    pub fn text_without_note(&self) -> &str {
+        strip_note(&self.raw)
+    }
+}
+
+/// Drop a trailing ` (in_file)` or ` (absent_from_file)` label from a rendered verdict.
+pub fn strip_note(line: &str) -> &str {
+    for label in ["(in_file)", "(absent_from_file)"] {
+        let suffix = format!(" {label}");
+        if let Some(head) = line.strip_suffix(suffix.as_str()) {
+            return head.trim_end();
+        }
+    }
+    line
+}
+
+/// Parse one verdict line completely, accepting both message shapes.
+///
+/// Written against the shell's grammar rather than [`Mismatch::render`]'s output so that a capture taken from
+/// the retired script parses with the same code the port's own rendering uses; the two agree because both
+/// descend from the same transcription of the script.
+pub fn parse_captured_verdict(line: &str) -> Option<CapturedVerdict> {
+    let rest = line.strip_prefix("QUOTE_MISMATCH ")?;
+    let (loc, tail) = rest.split_once(" -> ")?;
+    let (cite, after) = tail.split_once(" [")?;
+    let (ident, msg) = after.split_once(']')?;
+    let (doc, num) = loc.rsplit_once(':')?;
+    let line_no: u32 = num.parse().ok()?;
+    // The spanned shape reads `... [id] in `<span>` not on or near that line (<note>)`; the bare shape omits
+    // the ` in ` part entirely. Splitting on ` not on or near that line` separates both from their note.
+    let (body, note) = msg.rsplit_once(" not on or near that line")?;
+    let body = body.trim_start();
+    let span = body
+        .strip_prefix("in `")
+        .and_then(|s| s.strip_suffix('`'))
+        .map(str::to_string);
+    if !body.is_empty() && span.is_none() {
+        return None;
+    }
+    // A line that stops at the phrase is a truncated capture, not a verdict with an unusual label, and reading it
+    // as the latter would compare a claim against a shorter version of itself. The label has to be there; whether
+    // its contents are one of the two known notes is deliberately not checked, so an unfamiliar spelling survives
+    // into the text diff instead of silently vanishing here.
+    let note = note.trim();
+    let note = note
+        .strip_prefix('(')
+        .and_then(|n| n.strip_suffix(')'))
+        .filter(|n| !n.is_empty())?
+        .to_string();
+    Some(CapturedVerdict {
+        doc: doc.to_string(),
+        line: line_no,
+        cite: cite.to_string(),
+        ident: ident.to_string(),
+        span,
+        note,
+        raw: line.trim_end().to_string(),
+    })
+}
+
+/// Every verdict line in a capture, in file order, ignoring headers, `SHOW` rows, comments and the summary.
+///
+/// Paired with [`unparsed_capture_lines`]: this returns what could be read, and that returns the lines that
+/// could not, so a truncated or hand-edited capture surfaces as a named gap rather than as a silently smaller
+/// obligation set. Deriving expectations from a capture means the cost of the capture being incomplete has to be
+/// paid somewhere visible.
+pub fn captured_verdicts(text: &str) -> Vec<CapturedVerdict> {
+    let mut out = Vec::new();
+    for l in text.lines() {
+        if !l.starts_with("QUOTE_MISMATCH ") {
+            continue;
+        }
+        if let Some(v) = parse_captured_verdict(l) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// `QUOTE_MISMATCH` lines in a capture that [`captured_verdicts`] could not parse.
+///
+/// Only lines that *claim* to be verdicts are considered, so a capture carrying the shell's other output (the
+/// `check-citations: upstream` header, `UNVENDORED`/`ABSENT` rows, `SHOW` rows, the summary) is clean.
+pub fn unparsed_capture_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.starts_with("QUOTE_MISMATCH "))
+        .filter(|l| parse_captured_verdict(l).is_none())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Why a recorded claim is or is not something the current tree still asks the screen to prove.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ClaimState {
+    /// The site line still literally makes this claim, so the screen must still report it.
+    Written,
+    /// The site file, or that line of it, is gone.
+    SiteGone,
+    /// The line survives but no longer names the cited coordinate.
+    CitationGone,
+    /// The line still cites the coordinate but no longer quotes the claimed identifier.
+    SymbolGone,
+}
+
+impl ClaimState {
+    pub fn is_live(self) -> bool {
+        matches!(self, ClaimState::Written)
+    }
+}
+
+/// Split a capture's claims into the ones this tree still asserts and the ones it has retired, with a reason.
+///
+/// A recorded verdict is a claim about two pieces of text: the prose on the citing line, and the code at the
+/// coordinate. Only the first is a precondition of the second being checked, so the obligations a capture
+/// places on the screen are derived from what the prose *still says* rather than from what it said when the log
+/// was taken. That is what lets the gate survive an honest repair: rewrite the sentence so the quoted symbol
+/// really is on the cited line and the claim drops out of the obligation set on its own, with no constant to
+/// edit and no exemption to declare.
+///
+/// The test is literal and deliberately weaker on the safe side: the site line has to contain the citation as
+/// written and the identifier as a whole word (`grep -Fqw`, [`word_matches`]). Anything looser would let a
+/// paraphrase count as a retired claim, which is how a screen going blind reads as prose having moved.
+pub fn claim_states(
+    root: &Path,
+    claims: &[CapturedVerdict],
+) -> (Vec<CapturedVerdict>, Vec<(CapturedVerdict, ClaimState)>) {
+    let mut live = Vec::new();
+    let mut retired = Vec::new();
+    let mut cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    for c in claims {
+        let lines = cache
+            .entry(c.doc.clone())
+            .or_insert_with(|| crate::citation::read_lines(&root.join(&c.doc)).ok());
+        let state = match lines.as_ref().and_then(|l| l.get(c.line as usize - 1)) {
+            None => ClaimState::SiteGone,
+            Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
+            Some(site) if !word_matches(site, &c.ident) => ClaimState::SymbolGone,
+            Some(_) => ClaimState::Written,
+        };
+        if state.is_live() {
+            live.push(c.clone());
+        } else {
+            retired.push((c.clone(), state));
+        }
+    }
+    (live, retired)
+}
+
+/// Verdicts that the tree does not explain, as rendered lines.
+///
+/// The screen's rule is about the *target* file: report when the identifier is absent from the cited line and
+/// from the twelve lines around it. This function asks the independent question of the *citing* line: does that
+/// line still literally carry both the citation and the quoted symbol? Every honest verdict has to answer yes,
+/// because the verdict is a statement about that prose. A no therefore means the finding was produced by
+/// something other than the text it names, which is the invention direction a count cannot see: stale state, a
+/// replayed report, or a screen that matched a line it then moved on from.
+///
+/// Measured over the whole tree: all 125 current verdicts and all 104 captured ones pass, so this is a
+/// constraint the real corpus satisfies rather than an allowance written to fit it.
+pub fn unexplained_verdicts(root: &Path, rendered: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    for line in rendered {
+        let Some(v) = parse_captured_verdict(line) else {
+            out.push(format!("{line}  [not a verdict this parser reads]"));
+            continue;
+        };
+        let lines = cache
+            .entry(v.doc.clone())
+            .or_insert_with(|| crate::citation::read_lines(&root.join(&v.doc)).ok());
+        let site = lines.as_ref().and_then(|l| l.get(v.line as usize - 1));
+        match site {
+            None => out.push(format!("{}  [site line gone]", v.raw)),
+            Some(s) if !s.contains(&v.cite) => {
+                out.push(format!("{}  [citation not on site line]", v.raw))
+            }
+            Some(s) if !word_matches(s, &v.ident) => {
+                out.push(format!("{}  [symbol not a word on site line]", v.raw))
+            }
+            Some(_) => {}
+        }
+    }
+    out
+}
+
+/// The six counters of a summary line, in the shell's field order.
+///
+/// The field *names* are matched, not just the positions, because the gate runner extracts two of these numbers
+/// by name out of a log. A line whose fields are transposed fails to parse rather than returning the wrong
+/// quantity under the right name, which is the failure this ordering contract exists to prevent.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub citations: usize,
+    pub out_of_range: usize,
+    pub unvendored: usize,
+    pub absent: usize,
+    pub spans: usize,
+    pub mismatch: usize,
+}
+
+/// Parse a `check-citations:` summary line back into its counters.
+pub fn parse_summary(line: &str) -> Option<Summary> {
+    let mut it = line.split_whitespace();
+    if it.next() != Some("check-citations:") {
+        return None;
+    }
+    let citations: usize = it.next()?.parse().ok()?;
+    if it.next() != Some("citations;") {
+        return None;
+    }
+    let mut v = [usize::MAX; 5];
+    for (i, want) in [
+        "out_of_range",
+        "unvendored",
+        "absent",
+        "quote_spans",
+        "quote_mismatch",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (k, got) = it.next()?.split_once('=')?;
+        if k != want {
+            return None;
+        }
+        v[i] = got.parse().ok()?;
+    }
+    Some(Summary {
+        citations,
+        out_of_range: v[0],
+        unvendored: v[1],
+        absent: v[2],
+        spans: v[3],
+        mismatch: v[4],
+    })
+}
+
 /// Classify which accept rule turned `span` into a claim for `ident`.
 ///
 /// Derived by re-running [`cxx_accepts_token`] and [`plain_identifier`] instead of recording the decision during
