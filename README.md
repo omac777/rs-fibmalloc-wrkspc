@@ -22,8 +22,8 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 |---|---|---|---|---|---|---|---|---|
 | 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::allocate` | the public entry point |
 | 2 | free it | ✓ | ✗ | ✓ | ½ | **63** | `Arena::pop` / `ts_pop` | entry point, drop discipline |
-| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 16 unit cases + RESIZE sweep `killed=9 bad=0` (13:36Z) | entry point; 0 sweep GAPs (both closed by probing the input space, not by a fixture) |
-| 4 | shrink a block in place | ✓ | ✗ | ✓ | ½ | **63** | same, in-place arm; `every_class_edge_shrinks_in_place_and_keeps_its_prefix` is 22 tier edges, and `resize_at_exact_old_...` pins the `n == old` boundary the sweep needed | entry point; the `n < old` mutant is now killed |
+| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 16 unit cases + RESIZE sweep `killed=9 bad=0` (13:36Z) | entry point; B was ½ partly on 2 sweep GAPs, now 0 - the remaining breadth gap is one route: a grant that fails from *real window exhaustion* (not the `arena.rs:6566` harden ceiling) has no test at any level, and there is no `#[cfg(test)]` allocation cap to build one bounded |
+| 4 | shrink a block in place | ✓ | ✗ | ✓ | ✓ | **75** | same, in-place arm; `every_class_edge_shrinks_in_place_and_keeps_its_prefix` is 22 tier edges, the 43-step up/down `boundary_walk_...` covers shrink with `keep == usize::MAX`, and `resize_at_exact_old_...` pins the `n == old` boundary the sweep needed | entry point; B cleared 14:52Z - the arm is the only shrink exit and every guard exit has a named test, `shrink: n < old` is killed in dev *and* release, and the frozen/redzone rewrite is const-folded dead (`config.rs:402` asserts `!REDZONE`) so no reachable path is untested. Upstream `:1185`-`:1217` has seven `return`s and this port exits six ways (five `return`s plus the tail expression), the missing one being `:1202` inside the dead `if constexpr` |
 | 5 | zeroed allocation (`calloc`) | ½ | ✗ | ✗ | ✗ | **13** | metadata zeroing only | zeroed-grant path + entry |
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** | emergent from class grants (UC-07) | aligned family + release pair |
 | 7 | heap introspection (`musage`-style) | ✓ | ½ | ½ | ½ | **63** | `ArenaState` queries | snapshot-diff rewrite of UC-06 (RTM: false green), per-class parity, free-function entry |
@@ -38,7 +38,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | Layer | Progress | Reproduce |
 |---|---|---|
 | Mechanism (internals ported) | **78 %** | `bash rs-fibmalloc/scripts/arena-ledger-sam.sh` -> 58/74 names |
-| Capability (promises half-shipped) | **30 %** | mean of the rows above; re-scored 11:40Z for rows 3-4 after the level-1 matrix and the RESIZE sweep, from 27 % |
+| Capability (promises half-shipped) | **30 %** | mean of the rows above (exact 30.36); re-scored 11:40Z for rows 3-4 after the level-1 matrix and the RESIZE sweep, from 27 %; row 4's B cleared 14:52Z to 75, which moves the exact mean from 29.46 to 30.36 without changing the rounded figure |
 | Product (a usable allocator) | **0 %** | `grep -rn "no_mangle\|GlobalAlloc" rs-fibmalloc/fibmalloc-core/src/` -> comment only |
 
 The scenario column is real, not aspirational: `rs-fibmalloc/fibmalloc-core/tests/uc_slice_test.rs` runs 8
