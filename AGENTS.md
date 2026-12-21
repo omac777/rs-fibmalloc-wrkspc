@@ -267,3 +267,25 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   worse, 47 against 644, because `cargo fmt` passes a root `--config-path` that overrides per-file discovery for
   *every* member, so it reformats `fibmalloc-core` as well. Measure a config change by counting hunks both ways
   before landing it, and look at which member the new hunks belong to. See 1ff1454.
+
+## 11. Scratch state is shared state
+
+- **The lock board is per git repository, not per workspace.** `scripts/locks-sam.sh` resolves its directory with
+  `git rev-parse --git-common-dir` (line 59), so there are two tables: `rs-fibmalloc-wrkspc/.git/fiblocks-sam` and
+  `rs-fibmalloc/.git/fiblocks-sam`. Running the library's script with a CWD at the workspace root silently registers
+  a claim on the *workspace* table for a path that lives in the *library*, and `list` from the library then reads
+  "no claims held" while a claim is held elsewhere. Acquire from the repo whose file you are editing. My claim for
+  `fibmalloc-core/tests/uc01_sizes_test.rs` sat on the wrong board for fifteen minutes before I noticed, because the
+  script happily accepted a path that does not exist in the repo it was run from.
+- **A probe file under `fibmalloc-core/tests/` is a build input, not a scratch file.** Anything matching
+  `tests/*.rs` there is compiled by every `--all-targets` sweep: `clippy -D warnings`, cold clippy, `cargo fmt`
+  (a `rustfmt` run over the whole member), and every test-count baseline. One leftover `zz_branch_sam.rs`, deleted
+  and recreated three times during mutation probing, flipped `clippy=101 clippy_cold=101 fmt=1` on an otherwise
+  green run, and the failures were reported against the lane that happened to be running, not against the file.
+  Remove the probe in the same command that reads its output. Two specific traps that bit: `Arena::pop` is
+  `#[must_use]`, so a cleanup loop that ignores its return value is a hard clippy error in a probe that compiles
+  fine with `cargo test`; and an unformatted probe makes the *crate* look fmt-dirty.
+- **A gate field that was green and goes red is my fault until the working tree proves otherwise.** The cheap
+  check that settles it is `git status --porcelain` including untracked, in the repo the gate reads, not just in
+  the repo I typed commands from. Both failures above were self-inflicted and both looked like someone else's
+  regression.
