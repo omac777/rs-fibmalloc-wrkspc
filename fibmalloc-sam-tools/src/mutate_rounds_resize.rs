@@ -29,20 +29,21 @@
 //! arena, so the compiler rejects it and no deadlock is ever reachable. `let _ = _access;` is *not* such a
 //! mutant - it binds and drops immediately, so it is a disguised no-op - which is why it does not appear here.
 //!
-//! # Measured outcome, and the re-run that changed one row
+//! # Measured outcome, and the re-run that closed both GAPs
 //!
-//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize` re-run 2026-12-21 at 11:31Z, after the engine fix
-//! and after `resize_at_exact_old_...` / `resize_grow_with_default_keep_clamps_...` landed: 78.7s,
-//! `killed=7 survived=5 bad=0 skipped=0 restored=yes`, baseline 13 ok, kill paths
-//! `KILLED-RUNTIME=6 KILLED-COMPILE=1`. The first sweep measured `killed=4 survived=7 bad=1` against an
-//! 11-test baseline; the re-run after only the engine fix measured `killed=5 survived=7 bad=0`. The
-//! interesting part is still where measurement disagreed with prediction:
+//! `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize` re-run 2026-12-21 at 13:36Z, after
+//! `resize_grow_past_the_harden_ceiling_...`, `resize_grow_by_one_past_a_full_grant_...`, and
+//! `resize_leaves_no_owner_on_any_arm_and_reenters_cleanly` landed: `killed=9 survived=3 bad=0 skipped=0
+//! restored=yes`, baseline 16 ok, kill paths `KILLED-RUNTIME=8 KILLED-COMPILE=1`, `equivalences asserted: 3`.
+//! Earlier runs for provenance: the first sweep measured `killed=4 survived=7 bad=1` against an 11-test
+//! baseline; after the engine fix `killed=5 survived=7 bad=0`; after `resize_at_exact_old_...` and
+//! `resize_grow_with_default_keep_clamps_...` (11:31Z) `killed=7 survived=5 bad=0`.
 //!
 //! | mutant | predicted | measured |
 //! |---|---|---|
 //! | null arm: wrong size requested | kill | KILLED-RUNTIME via `resize_null_is_a_plain_allocation_...` |
 //! | foreign arm: guard dropped | kill | KILLED-RUNTIME via the foreign and interior tests |
-//! | zero-size arm: guard dropped | kill | KILLED-RUNTIME via `resize_to_zero_...` |
+//! | zero-size arm: guard dropped | kill | KILLED-RUNTIME via `resize_to_zero_...` and the no-owner test |
 //! | shrink arm: no return | kill | KILLED-RUNTIME via both shrink tests and the exact-`old` test |
 //! | zero-size arm: extent is n not 0 | equivalent | SURVIVED, as claimed |
 //! | copy: bound ignores the new size | equivalent | SURVIVED, as claimed |
@@ -50,8 +51,8 @@
 //! | copy: bound is keep alone | **kill** | KILLED-RUNTIME, the process aborts; the default-`keep` grow is the input |
 //! | shrink: n < old | **kill** | KILLED-RUNTIME via `resize_at_exact_old_...`, which is the `n == old` input |
 //! | outer: guard held across push | compile-kill | KILLED-COMPILE, `error[E0499]`; was BAD-MUT, see below |
-//! | grow: null fresh unchecked | equivalent | SURVIVED, *mislabelled*: the arm is never entered |
-//! | grow: off-by-one request | equivalent | SURVIVED, *mislabelled*: bin rounding is unproven here |
+//! | grow: null fresh unchecked | ~~equivalent~~ | **KILLED-RUNTIME** via `resize_grow_past_the_harden_ceiling_...` |
+//! | grow: off-by-one request | ~~equivalent~~ | **KILLED-RUNTIME** via `resize_grow_by_one_past_a_full_grant_...` |
 //!
 //! Three conclusions, none of them flattering to the first draft. Four survivors had been labelled `equiv`,
 //! which asserts no input can kill them, when each in fact had a known killing input; they were unlabelled so
@@ -66,11 +67,21 @@
 //! `bad` drops to 0. A harness that cannot see a compile failure reports it as neither kill nor survive, which
 //! is how a real guarantee about the type system sat invisible for a whole sweep.
 //!
-//! Two GAPs remain, and both need a condition the harness cannot arrange cheaply rather than a missing input:
-//! `grow: null fresh unchecked` needs the arena driven to exhaustion mid-grow so `push` returns null, and
-//! `grow: off-by-one request` needs a request that straddles a bin boundary, where the tier's rounding means no
-//! ledger assertion distinguishes `push(n)` from `push(n - 1)`. They are left unlabelled rather than called
-//! equivalent, so the engine keeps naming them.
+//! Zero GAPs remain, and the two survivors that were still open as of the 11:31Z run closed for a reason worth
+//! keeping: the harness had recorded *what the tests could not do* instead of *what the inputs could not do*.
+//! `grow: null fresh unchecked` was annotated "the arena is never driven to exhaustion mid-grow, so
+//! `fresh.ptr` is never null", and `grow: off-by-one request` was annotated as needing a bin-straddling request
+//! the tier's rounding would hide. Both annotations were false, and both kills needed no fixture at all. A
+//! request above the harden ceiling (`arena.rs:6566`, the port of `harden.hpp:73`, i.e. `n > usize::MAX >> 1`)
+//! makes `push` -> `allocate` return `Chunk::EMPTY` on its second line: null `fresh.ptr` through the public
+//! API, with no exhaustion and no boot. A request of `FIB_UNIT + 1` makes `push(n)` round a grant up to
+//! `2 * FIB_UNIT` while `push(n - 1)` returns the exact `FIB_UNIT` grant, i.e. shorter than the request, which
+//! trips the copy-bound contract at `:7201`. Both were measured in a scratch probe before being written down.
+//! The lesson is not that the earlier author was careless: an unreachable-looking arm is a claim about the
+//! *input* space, and the input space of a public API that takes a `usize` includes every `usize`. Probing the
+//! ceiling cases costs one test binary and would have closed both rows in the first draft. They are still
+//! unlabelled rather than marked `equiv`, so a profile that stops killing them shows up as a GAP instead of a
+//! satisfied claim.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -101,7 +112,8 @@ pub static RESIZE: Round = Round {
     name: "resize",
     files: RESIZE_FILES,
     targets: RESIZE_TARGETS,
-    // The eleven tests of U10b, all `resize_`-prefixed and unique to this battery.
+    // Sixteen tests match this filter: U10b's eleven, the two GAP-closing cases from the 13:36Z re-run, and
+    // the no-owner pin. All are `resize_`-prefixed and unique to this battery.
     filters: &["resize_"],
     classify: Classify::Runtime,
     neuter: None,
@@ -199,18 +211,20 @@ const RESIZE_MUTANTS: &[Mutant] = &[
         "let _access = _access;",
     )
     .compile(),
-    // Unexercised rather than equivalent: nothing drives the arena to exhaustion mid-grow, so `fresh.ptr` is
-    // never null and the arm's early return never runs. A near-full arena grown past its ceiling would kill it.
+    // KILLED-RUNTIME, and the reason it used to survive is recorded in the module header: the arm needs no
+    // exhaustion. `usize::MAX` is refused inside `allocate` (`arena.rs:6566`), so `fresh.ptr` is null through
+    // the public API. In the dev profile the mutant dies on the copy-bound `debug_assert!` (`:7201`), which is
+    // why the kill is reported as a runtime abort rather than as one of this test's own assertions.
     Mutant::new(
         "grow: null fresh unchecked",
         "resize",
         "if fresh.ptr.is_null() {",
         "if false {",
     ),
-    // Unexercised, and this one hides a possible real defect rather than merely a missing test: if the
-    // dedicated tier rounds a request up to its bin, `push(n-1)` can still grant `>= n` bytes, so no ledger
-    // assertion distinguishes it. §9.7's own bin-rounding case shows the tier does round. Killing it needs a
-    // request straddling a bin boundary, which is why it stays a GAP and not a claim of equivalence.
+    // KILLED-RUNTIME. The 11:31Z run had this as a GAP because the claim that bin rounding hides it was never
+    // tested; `n = FIB_UNIT + 1` is the boundary where rounding does *not* hide it (`push(n - 1)` grants less
+    // than `n`), so the mutant trips `:7201`. Like every `equiv` row in this battery the result is
+    // profile-bound: a release build has no runtime check at `:7201`, so the kill is a dev-profile fact.
     Mutant::new(
         "grow: off-by-one request",
         "resize",
