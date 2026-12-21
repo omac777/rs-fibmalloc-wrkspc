@@ -364,3 +364,24 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   with it. The fact was wrong too: `region.frozen` is a public `AtomicBool` (`region.rs:83`), so reachability was
   never the argument. `Arena::resize` has no frozen load at all; its three mentions in `arena.rs:7142`-`:7221` are
   comments. Search, then write the reason that survives the search.
+
+## 11. Lessons from the ALLOC round (2026-12-21, row 1 breadth)
+
+- **Split a composite demotion reason into its claims and test each one separately.** Row 1's `B ½` rested on
+  one sentence, "no level-1 matrix, no mutation sweep", which was actually two claims with opposite truth
+  values: the matrix existed all along (`uc01_sizes_test.rs`, landed 01:57, before the 05:52 note cited its
+  absence), while the sweep genuinely was missing for the dispatch body. Confirming or refuting "the reason"
+  as a unit would have got both halves wrong: accepting it misses an existing matrix, rejecting it wholesale
+  skips building the round that turns the rejection into evidence. A recorded reason is a conjunction, and a
+  conjunction needs one verdict per conjunct.
+- **Check what an anchor substring matches in, not just that it matches.** `if n < FIB_UNIT` appears in the
+  generated catalogue (`mutate_rounds.rs:983`), which reads as "the tier boundary is already swept" until
+  you look up and find it is `temporal_key`'s body, a different function with similar bounds code. Same for
+  `return Chunk::EMPTY;`, which appears three times in `allocate` itself, so a one-line anchor is ambiguous
+  and needs a second line to pin the arm. The check that costs one `sed -n` around each hit is the check that
+  keeps a coverage claim honest.
+- **libtest ORs multiple positional filters; put them all after `--`.** `mitts test -p fibmalloc-core --lib
+  -- allocate_ cadence_` runs the union (4 tests, 410 filtered, verified before the sweep). Without the `--`
+  the second filter is rejected outright as an unexpected argument, which I hit with a hand-typed command.
+  A round with two test families needs both filters or one family silently has no oracle, and its mutants
+  survive for the wrong reason - which no per-mutant line in the report distinguishes from a true GAP.

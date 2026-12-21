@@ -1098,3 +1098,66 @@ section 10), not drive-by noise on a one-line data change.
 were asserted from reasoning about the gate rather than running it. The pattern is the same one AGENTS
 section 1 and section 10 keep recording: a property you derive without executing the check is a guess about
 the check, and this tree has now twice been bitten by exactly that in one cycle.
+
+### 11.14 21:03Z - row 1 (allocate) B-half rested on two claims, and both measured false
+
+After row 3 closed, the next tractable B gap was row 1 (`allocate`), which sat at `B ½` on the section 11.2
+recorded reason: *"no level-1 matrix, no mutation sweep"*. That reason is two claims, and I went after them
+separately rather than assuming the pair.
+
+**"No level-1 matrix" was false when it was written.** `fibmalloc-core/tests/uc01_sizes_test.rs` is that
+matrix: its own header says "UC-01 at level 1: the size-class table, drilled down from the scenario cases", and
+it carries seven cases (full ladder aligned/disjoint/writable, the whole precise tier, edge triples on both
+sides of every rung, the two refusals, page/direct extent+content, exact spacing, per-arm bucketing). It was
+added at commit `328f220`, author date **01:57**, and last touched by `912f6f3` at 07:20. The 11.2 note that
+cites its absence is timestamped **05:52**. So the file predates the claim by roughly three and a half hours;
+the claim was wrong the moment it was written, not merely overtaken later. `git ls-files` confirms it is
+tracked at library HEAD (`f830c44`), so the matrix is not a local artefact.
+
+**"No mutation sweep" was genuinely true for the dispatch body.** This is the half that was real, and I checked
+it the way 11.12 says to: by reading the generated catalogue, not by trusting the string match. Grep for the
+body's own anchors over `mutate_rounds.rs` returns **zero** for every one of them - `if n == 0 {`,
+`if n > (usize::MAX >> 1)`, `!self.boot()`, `state.small(cls, n)`, `state.whole(rank, n)`,
+`state.dedicated(n)`, `CLASSES_BY_SIZE[`, `standby.is_some`, `cadence & 31`. A substring hit on
+`if n < FIB_UNIT` and `FIB_DIRECT_LIMIT - FIB_DIAGNOSTIC` *does* exist at `mutate_rounds.rs:983`+, but reading
+the enclosing round shows it is `temporal_key` (line 976), a different function with superficially similar
+bounds code. Had I grepped the token and stopped there I would have recorded the same false "already covered"
+that the substring match invites; the enclosing-function check is what separated coverage from coincidence.
+
+**The round, and how it scored.** I added a hand-authored ALLOC round (`mutate_rounds_alloc.rs`, deliberately
+outside the generated catalogue like RESIZE) with 14 behavioural mutants over the `allocate` body at
+`arena.rs:6560`-`:6608`, scoped by signature, every one-line anchor measured unique in the span so none needs
+an `occ`. The oracle battery is the four unit tests `--lib allocate_ cadence_` lists (verified: 4 run, 410
+filtered, both filters OR correctly). First live sweep, debug runner: **killed=13 survived=1 bad=0 skipped=0
+restored=yes**, baseline 4 ok, 100.7s (workspace commit `ed96672` carries the round + its static gate; no
+library commit, no gitlink move).
+
+The one survivor is `zero arm extent` - the single mutant labelled `equiv` - and it survived *exactly as
+claimed*: it edits the arm where `n == 0`, so `Chunk { len: n }` and `Chunk::EMPTY` are the same value and no
+input distinguishes them. Unlike the RESIZE lane (11.12), this round has **zero unlabelled survivors**, so
+there is no GAP to close and no new test input to write. Two mutants were left unlabelled on purpose -
+`boot guard polarity` and `rank truncates instead of rounding up` - precisely because deciding them needs an
+argument about inputs, the kind of argument the RESIZE draft got wrong twice. Both came back **KILLED**. That
+is the lesson paying off rather than costing anything: a pre-emptive `equiv` on either would have hidden a
+real kill and turned a proof of coverage into an unfalsifiable claim.
+
+**Rescoring.** Row 1 `B ½` -> `B ✓`: 63 -> 75. Mean over the 14 rows, computed on exact fractional gate values
+(not the rounded display numbers): 31.25 -> **32.14** (display 31 % -> 32 %). No library code changed, so the
+gitlink stays at `f830c44`; the round and its gate live in the workspace only.
+
+**What this does not close.** E (the public entry point, D1-D4 owner decisions) is untouched, so row 1 is now
+`✓ ✗ ✓ ✓`, still capped by entry, and improving B never closes E on its own. Row 2 (`free`) shares the same
+recorded reason in 11.2 but I have **not** re-audited it independently this cycle - `pop`/`ts_pop` have their
+own dispatch arms and their own test set, so the same two-claim split (is there a matrix? is there a sweep?
+checked by reading, not by substring) has to be run on free before I move its score. That audit is the next
+tractable B item.
+
+**Gate results for this cycle, and one number carried forward wrong.** The static ALLOC gate is 7 passed
+(`mutate_alloc_sam.rs`), clippy on `fibmalloc-sam-tools --tests` is clean, and after these records the prose
+gates are green: bare 38, citation 30 (1 ignored), quote 66, exit 0. Two of my new workspace files
+(`mutate_rounds_alloc.rs`, `mutate_alloc_sam.rs`) are under `fibmalloc-sam-tools/`, outside the bare sweep's
+library-root set, so - unlike the row 3 integration binary in 11.13 - they need no `POST_CAPTURE_FILES`
+declaration; that was verified by running the bare gate, not assumed. On the citation count: 11.13 records
+"citation 29", but the gate file is byte-identical between `2640171` and here (`git diff` is empty, 31
+`#[test]`, one `#[ignore]`, so 30 run), which means the 11.13 run was already passing 30 and the note
+transcribed one low. Not worth rewriting 11.13 for; recorded here so the current figure has a source.

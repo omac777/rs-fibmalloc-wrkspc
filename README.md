@@ -18,11 +18,12 @@ type layout, never the reverse - and `mitts tree -p fibmalloc-core` printing `li
 What a user can actually do with the port, per promise, scored on four equally weighted gates - mechanism,
 entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is gates over four):
 
-> <mark>Highlighted</mark> = new this round (RESIZE row 3 breadth). A temporary marker, safe to strip once reviewed.
+> <mark>Highlighted</mark> = new this round (RESIZE row 3 breadth, then ALLOC row 1 breadth). A temporary
+> marker, safe to strip once reviewed.
 
 | # | Capability | M | E | S | B | % | Where it surfaces | What closes it |
 |---|---|---|---|---|---|---|---|---|
-| 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | ½ | **63** | `Arena::allocate` | the public entry point |
+| 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | <mark>✓</mark> | <mark>**75**</mark> | `Arena::allocate`; level-1 matrix `tests/uc01_sizes_test.rs` (7 cases: full ladder aligned/disjoint/writable, whole precise tier, edge triples, refusals, extent, spacing, per-arm bucketing) + ALLOC sweep `killed=13 bad=0` <mark>(21:02Z)</mark> | the public entry point; <mark>B was ½ on "no level-1 matrix, no mutation sweep" - both measured false: `uc01_sizes_test.rs` landed 01:57 (`328f220`), before the 05:52 note that cited its absence, and a hand-authored ALLOC round now covers the dispatch arms that no generated round touched (none of `n == 0`, `usize::MAX >> 1`, `!self.boot()`, `small/whole/dedicated`, `CLASSES_BY_SIZE`, `standby`, `cadence & 31` appears in `mutate_rounds.rs`) - so B clears: 14 mutants, 13 killed, the lone survivor is the provable `n == 0` extent equivalence, and the two cases left unlabelled on purpose (boot polarity, rank truncation) both died</mark> |
 | 2 | free it | ✓ | ✗ | ✓ | ½ | **63** | `Arena::pop` / `ts_pop` | entry point, drop discipline |
 | 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | <mark>✓</mark> | <mark>**75**</mark> | `Arena::resize` (committed `4cdd788`); level-1 matrix `uc02_realloc_test.rs` (6 `keep` values incl. above-`old`, `usize::MAX`; neighbour isolation `growing_one_block_never_tramples_another`) + 16 unit cases + <mark>`tests/resize_exhaustion_sam.rs` (degradation)</mark> + RESIZE sweep `killed=9 bad=0` <mark>(19:24Z)</mark> | entry point; <mark>B was ½ on "no test for a grant *failing* from real window exhaustion" - measured false, so B now cleared: a drained reservation does not fail a grow, `region::back` degrades to an out-of-reservation map (`region.rs:431`-`:457`) and `WINDOW_LIMIT` (9) only gates discarding (`arena.rs:2313`), so `resize_exhaustion_sam.rs` pins the real branch at region and grow altitude</mark> |
 | 4 | shrink a block in place | ✓ | ✗ | ✓ | ✓ | **75** | same, in-place arm; `every_class_edge_shrinks_in_place_and_keeps_its_prefix` is 22 tier edges, the 43-step up/down `boundary_walk_...` covers shrink with `keep == usize::MAX`, and `resize_at_exact_old_...` pins the `n == old` boundary the sweep needed | entry point; B cleared 14:52Z - the arm is the only shrink exit and every guard exit has a named test, `shrink: n < old` is killed in dev *and* release, and the frozen/redzone rewrite is const-folded dead (`config.rs:402` asserts `!REDZONE`) so no reachable path is untested. Upstream `:1185`-`:1217` has seven `return`s and this port exits six ways (five `return`s plus the tail expression), the missing one being `:1202` inside the dead `if constexpr` |
@@ -40,7 +41,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | Layer | Progress | Reproduce |
 |---|---|---|
 | Mechanism (internals ported) | **78 %** | `bash rs-fibmalloc/scripts/arena-ledger-sam.sh` -> 58/74 names |
-| Capability (promises half-shipped) | <mark>**31 %**</mark> | mean of the rows above <mark>(exact 31.25)</mark>; re-scored 11:40Z for rows 3-4 after the level-1 matrix and the RESIZE sweep, from 27 %; row 4's B cleared 14:52Z to 75 (mean 29.46 to 30.36); <mark>row 3's B cleared 19:24Z to 75 after the exhaustion claim was measured false (mean 30.36 to 31.25)</mark> |
+| Capability (promises half-shipped) | <mark>**32 %**</mark> | mean of the rows above <mark>(exact 32.14)</mark>; re-scored 11:40Z for rows 3-4 after the level-1 matrix and the RESIZE sweep, from 27 %; row 4's B cleared 14:52Z to 75 (mean 29.46 to 30.36); row 3's B cleared 19:24Z to 75 after the exhaustion claim was measured false (mean 30.36 to 31.25); <mark>row 1's B cleared 21:02Z to 75 after both halves of its recorded reason were measured false (mean 31.25 to 32.14)</mark> |
 | Product (a usable allocator) | **0 %** | `grep -rn "no_mangle\|GlobalAlloc" rs-fibmalloc/fibmalloc-core/src/` -> comment only |
 
 The scenario column is real, not aspirational: `rs-fibmalloc/fibmalloc-core/tests/uc_slice_test.rs` runs 8
