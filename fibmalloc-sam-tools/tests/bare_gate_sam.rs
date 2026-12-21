@@ -1733,15 +1733,87 @@ const RETIRED_SCRIPTS: &[&str] = &[
     "scripts/check-topology-footprint-sam.sh",
 ];
 
+/// Files added to the swept prefixes *after* the shell capture was taken. The capture is a frozen 44-file run with
+/// no commit stamp in it, so the drift cannot be derived from the log and has to be declared.
+///
+/// `RETIRED_SCRIPTS` already made the expectation presence-aware for *deletions*; this list is the other half of
+/// the same symmetry. Without it the gate asserts a corpus that grows on its own, so it fails for every lane that
+/// adds a document or a test - which is what happened: fourteen swept files had landed since the capture, the
+/// sweep reported 56 against an expected 44 (42 after retirements), and the failure looked like a regression in
+/// the port rather than growth of the tree.
+///
+/// A new swept file that is not listed here is *still* a failure, and the message names it, so this is a
+/// declaration rather than a licence to stop counting. One line added to this list is the whole cost.
+///
+/// Untracked files are deliberately NOT exempted wholesale. The sweep set comes from
+/// `git ls-files --cached --others --exclude-standard`, so an untracked document in a swept prefix is really
+/// scanned, and hiding that behind a blanket exemption would let scratch files enter and leave the corpus
+/// without the gate noticing. The non-vacuity of that rule was proven by temporarily removing one entry: the
+/// test failed and named the file.
+const POST_CAPTURE_FILES: &[&str] = &[
+    "docs-sam/api-crust-rtm-sam.md",
+    "docs-sam/citation-runs-sam.md",
+    "docs-sam/fibmalloc-build-sam.md",
+    "docs-sam/fibmalloc-implementation-status-sam.md",
+    "docs-sam/fibmalloc-requirements-traceability-sam.md",
+    "docs-sam/fibmalloc-test-harness-sam.md",
+    "docs-sam/fibmalloc-unit-map-sam.md",
+    "docs-sam/fibmalloc-usage-sam.md",
+    "docs-sam/u10-review-goat-sam.md",
+    "docs-sam/u10-review-sam.md",
+    "fibmalloc-core/tests/uc01_sizes_test.rs",
+    "fibmalloc-core/tests/uc02_realloc_test.rs",
+    "fibmalloc-core/tests/uc_slice_test.rs",
+    "scripts/crust-probe-2c-sam.rs",
+];
+
+/// The sweep set the port must produce, as a *set* rather than a number: every captured file still in the tree,
+/// plus every declared post-capture file in the tree. Compared both ways, so a file the port skipped and a file
+/// it gained beyond the declaration are each named rather than netted into a count that happens to agree.
+///
+/// Deleting a swept file can never break this, which is the property `RETIRED_SCRIPTS` was built for; adding one
+/// requires declaring it, which is what the frozen 44 could not do.
+fn expected_sweep(oracle: &Oracle, r: &Repo) -> std::collections::BTreeSet<String> {
+    let mut want = std::collections::BTreeSet::new();
+    for (name, _, _) in &oracle.files {
+        if r.root().join(name).exists() {
+            want.insert(name.clone());
+        }
+    }
+    for name in POST_CAPTURE_FILES {
+        if r.root().join(name).exists() {
+            want.insert((*name).to_string());
+        }
+    }
+    want
+}
+
+/// Set difference in both readable directions, so a missing file and an unexpected one are each named rather
+/// than netted into a count that happens to agree. Both sides are normalised to one set element type first,
+/// because `BTreeSet<String>` cannot be probed with a `&str` and `contains` on nested references reads badly.
+fn diff_sets(want: &std::collections::BTreeSet<String>, got: &std::collections::BTreeSet<&str>) -> (Vec<String>, Vec<String>) {
+    let want_set: std::collections::BTreeSet<&str> = want.iter().map(String::as_str).collect();
+    let got_set: std::collections::BTreeSet<&str> = got.iter().copied().collect();
+    let missing = want_set.difference(&got_set).map(|s| s.to_string()).collect();
+    let extra = got_set.difference(&want_set).map(|s| s.to_string()).collect();
+    (missing, extra)
+}
+
 /// Presence-aware parity expectation derived from the frozen oracle:
 /// `(files_to_expect, citation_floor, oracle rows the port must still match)`. A file still in the tree is kept in
 /// the comparison untouched; a retired one is dropped from the count, the citation floor, and the per-file rows.
 /// So while every script is present this asserts byte-for-byte the shell's own sweep, and each deletion removes
 /// exactly that file's contribution and nothing else.
+///
+/// `files_to_expect` is the *size of the live set*, not 44 minus retirements: the tree also grows, and files
+/// declared in `POST_CAPTURE_FILES` belong to the expectation on exactly the same presence basis as the captured
+/// ones. Before that, adding any swept document failed this gate for every lane that touched the tree.
 fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, usize, usize)>) {
     let is_retired = |name: &str| RETIRED_SCRIPTS.contains(&name) && !r.root().join(name).exists();
     if !oracle.files.iter().any(|(n, _, _)| is_retired(n)) {
-        return (oracle.agg.0, oracle.agg.1, oracle.files.clone());
+        // No retirement to subtract, but the set may still have grown since the capture, so the count comes from
+        // the live set here too. Returning `oracle.agg.0` was the second half of the frozen-44 bug.
+        return (expected_sweep(oracle, r).len(), oracle.agg.1, oracle.files.clone());
     }
     let mut rows = Vec::with_capacity(oracle.files.len());
     let mut dropped_cites = 0usize;
@@ -1766,7 +1838,7 @@ fn oracle_expectation(oracle: &Oracle, r: &Repo) -> (usize, usize, Vec<(String, 
             .count(),
         "every script absent from the tree must appear in the shell's capture, or the capture predates the port and cannot be the parity oracle"
     );
-    (oracle.agg.0 - dropped, oracle.agg.1 - dropped_cites, rows)
+    (expected_sweep(oracle, r).len(), oracle.agg.1 - dropped_cites, rows)
 }
 
 /// The decisive parity gate: the binary's default sweep satisfies the runner contract and matches the shell
@@ -1795,9 +1867,27 @@ fn cli_default_sweep_satisfies_the_runner_contract_sam() {
     let (cli_files, cli_cites) = runner_extracts(tail)
         .expect("the summary line must parse by the runner's exact citation(s) and file(s) scanned patterns");
     let (exp_files, exp_floor, _) = oracle_expectation(&oracle, &r);
+    // The set, not just its size: a bare `56 != 42` says nothing about why, and the why here is files that
+    // landed after the capture was frozen, which is growth of the tree rather than a fault in the port.
+    let cli = parse_log(&out.stdout);
+    let want = expected_sweep(&oracle, &r);
+    let got: std::collections::BTreeSet<&str> = cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
+    let (missing, extra) = diff_sets(&want, &got);
+    assert!(
+        missing.is_empty(),
+        "the port skipped {} file(s) the shell swept or the tree declares: {missing:?}",
+        missing.len()
+    );
+    assert!(
+        extra.is_empty(),
+        "the port swept {} file(s) outside the capture and POST_CAPTURE_FILES; add the file to that list if the \
+         addition was intended: {extra:?}",
+        extra.len()
+    );
     assert_eq!(
         cli_files, exp_files,
-        "the file count is the sweep's reach; the port scans the same set the shell did, less the retired checker itself once it is deleted"
+        "the file count is the sweep's reach: the shell's set, less a retired checker once it is deleted, plus \
+         the declared post-capture additions"
     );
     assert!(
         cli_cites >= exp_floor,
@@ -1856,6 +1946,17 @@ fn cli_per_file_matches_the_shell_oracle_sam() {
         .map(|(n, c, r)| (n.as_str(), (*c, *r)))
         .collect();
     let (exp_files, _, exp_rows) = oracle_expectation(&oracle, &r);
+    let want = expected_sweep(&oracle, &r);
+    let got: std::collections::BTreeSet<&str> = cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
+    let (missing, extra) = diff_sets(&want, &got);
+    assert!(
+        missing.is_empty(),
+        "the port scanned a different set than the shell recorded; missing {missing:?}"
+    );
+    assert!(
+        extra.is_empty(),
+        "the port scanned file(s) outside the capture and POST_CAPTURE_FILES: {extra:?}"
+    );
     assert_eq!(
         cli.files.len(),
         exp_files,
