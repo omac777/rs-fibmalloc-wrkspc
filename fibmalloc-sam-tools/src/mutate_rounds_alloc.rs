@@ -87,7 +87,7 @@
 //! - `zero guard dropped` - KILLED by `allocate_refuses_zero_and_oversize_before_it_boots` (the `n - 1`
 //!   underflow, debug arithmetic panic, as predicted).
 //! - `boot guard polarity` - KILLED, not the equivalence the header worried about. This is the RESIZE lesson
-//!   honoured: it *survived-or-killed is a question about inputs*, so it stayed unlabelled and the sweep
+//!   honoured: whether it survives is a question about inputs, so it stayed unlabelled and the sweep
 //!   answered - entering the tiers unprovisioned is observable, and `allocate_refuses_zero_and_oversize`
 //!   catches it. A pre-emptive `equiv` would have hidden a real kill.
 //! - `rank truncates instead of rounding up` - KILLED by the tier-boundary test, as its own note allowed for.
