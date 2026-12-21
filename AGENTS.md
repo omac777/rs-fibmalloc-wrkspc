@@ -216,6 +216,13 @@ Rules that follow from substring matching rather than fighting it:
 - Count with `rg -c` per file and sum, and verify a number before quoting it. Use `rg -F` for literals
   containing regex punctuation, and check exit status: `rg` returns 1 on no match, which is a finding,
   not an error.
+- **Do not invent a CLI flag and then read the tool's own help text as its output.** I ran
+  `fib-citation-sam --check`, got `unknown option`, and the usage block printed
+  `exit: 0 clean, 1 hard findings, 2 audit did not run`. That last line is a *legend for exit codes*, and I
+  briefly recorded it as "1 hard finding" from my own edits. The tools take no `--check`: `fib-quote-sam --full`
+  and `fib-citation-sam` with no option. When a command errors, the output that follows describes the command,
+  not the tree. Read the real invocation from the caller (`run-gates-sam.sh:504`), and check whether a number
+  appearing in help text could possibly be a measurement of anything.
 
 ## 9. Where durable knowledge belongs
 
