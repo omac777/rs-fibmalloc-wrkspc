@@ -899,3 +899,56 @@ Deliberately not done: no `rustfmt.toml` added at the workspace root. Measured, 
 worse (47 to 644 hunks) because `cargo fmt` passes a root `--config-path` that overrides
 per-file discovery for every member, so it reformats `fibmalloc-core` too. If the two crates
 should share a style, that is a decision for the user; it is not a fmt-only commit any more.
+
+### 11.10 12:22Z - `features=1` is closed, and it was a real over-strict oracle
+
+The runner now reports `GATES: all passed`, `PIPELINE_COMPLETE ... clippy=0 clippy_cold=0
+features=0 fmt=0 gate_fmt=0` at 912f6f3 / 8271fd0. `features=1` had been red since the file
+was added at 01:57 (`328f220`) and was recorded nowhere as a *current* failure: section 7.6
+item 4 above called the fmt drift out-of-scope, and `fibmalloc-harness-port-sam.md` 2.x
+records an older `features=1` with five different test names, so the counter looked known and
+stale rather than newly broken. It was neither; it was one live defect in one new test.
+
+**What was wrong.** `consecutive_grants_of_one_size_are_spaced_by_exactly_their_capacity`
+asserted gap == capacity for *every* consecutive pair. That holds only inside a run. Under
+`run-batch` the twelfth grant opens a second run and sits 12x to 873x its capacity away, which
+is where the next run begins, not a defect. Measured at n=64: bases 0,64,...,704, then 0 in a
+new frame.
+
+**Why this was a test bug and not a code bug, checked rather than assumed.** Verified zero
+overlap across all 77 pairs in both profiles, so nothing was ever double-handed. The C++
+witness `fib/basic.cpp:11` asserts `if ( b <= a && b >= a + size ) return 3;`, i.e.
+disjointness, and the file's own header line 25 says exactly that. So the test asserted a
+strictly stronger property than its oracle claims, and the extra strength was profile-invalid.
+
+**The repair (912f6f3), and the evidence it kept its teeth.** `gap >= capacity` on every pair
+(the witness claim, unweakened) plus `gap == capacity` for near pairs (`g <= 2c`): 77/77 pairs
+in default, 71/77 in run-batch. Two controls, both run:
+- dropping the stride from slot addressing at `arena.rs:3883` now fails the new assertion:
+  `UC-01: 64: grant 0x7fbf9fe0e001 inside 0x7fbf9fe0e000`. It catches ground sharing, which is
+  the bug the case exists to hunt.
+- widening the near-pair gate to `16c` fails at n=300, so the equality branch is live code.
+- A page-frame gate was my first attempt and I rejected it before committing: measured 9 same /
+  2 cross at n=1024 and **0 same / 11 cross at n=4096**, i.e. it would have asserted equality
+  nowhere for whole-run sizes. An assertion that silently stops running is the exact failure
+  mode section 10 of AGENTS.md is about.
+
+Edit was 14/14 lines so all 13 cited lines stay byte-identical (44 refs into this file across
+`api-crust-rtm-sam.md`, `api-crust-rust-expert-sam.md` and the `mutation-round2`/`2d` evidence
+logs, where a shifted line would falsify a recorded kill site). One error in that commit
+message: it says "33 refs"; the measured count is 44 occurrences / 13 distinct lines. The
+substantive claim holds; the number does not, and pushing a rewrite to a shared branch to fix a
+prose number is not worth the force-push, so it is corrected here instead.
+
+**My own process failures in this window, both recorded in AGENTS.md section 11:**
+1. A probe file `fibmalloc-core/tests/zz_branch_sam.rs` was left in the tree between three
+   recreate/delete cycles. Because `tests/*.rs` is a build input to every `--all-targets`
+   sweep, it turned `clippy`, `clippy_cold` and `fmt` red on an otherwise clean run, and the
+   red looked like someone else's regression. `Arena::pop` is `#[must_use]`, so an ignored
+   cleanup return is a hard error there.
+2. I claimed `fibmalloc-core/tests/uc01_sizes_test.rs` on the **workspace** board while editing
+   a **library** file, because `locks-sam.sh` resolves its table from `--git-common-dir` at the
+   CWD and does not validate that the path exists in that repo. Then, ~60 seconds after writing
+   the rule about it, I made the same mistake again with `STATE-RUST-PORT-sam.md` (a workspace
+   file) and had to move it back. A rule that fails twice in two minutes is not holding; the
+   script needs to refuse an unknown path.
