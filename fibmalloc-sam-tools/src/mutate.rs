@@ -1461,12 +1461,27 @@ impl Default for Runner {
             program: std::env::var("FIBMALLOC_MUTATE_CMD").unwrap_or_else(|_| "mitts".to_string()),
             pkg: "fibmalloc-core".to_string(),
             lib: true,
-            extra: Vec::new(),
+            extra: profile_args(&profile_from_env()),
         }
     }
 }
 
 impl Runner {
+    /// The profile this Runner compiles the battery under, read back from `extra` so it can never disagree
+    /// with what `args` will actually spawn. `test(dev)` is cargo's default `test` profile (which inherits
+    /// `dev`), i.e. what every sweep in this repo has been measured under unless the note says otherwise.
+    pub fn profile(&self) -> &str {
+        if self.extra.iter().any(|a| a == "--release") {
+            return "release";
+        }
+        if let Some(pos) = self.extra.iter().position(|a| a == "--profile")
+            && let Some(name) = self.extra.get(pos + 1)
+        {
+            return name.as_str();
+        }
+        "test(dev)"
+    }
+
     /// Build the argument vector. Exposed so a test can assert the shape without running anything.
     pub fn args(&self, filters: &[String]) -> Vec<String> {
         let mut a = vec!["test".to_string(), "-p".to_string(), self.pkg.clone()];
@@ -1502,11 +1517,25 @@ impl Runner {
 pub trait Backend {
     /// Run the filters and return combined output.
     fn run(&mut self, root: &Path, filters: &[String]) -> Result<String, EngineError>;
+
+    /// Which build profile this backend compiles the battery under, or `None` when the backend does not say.
+    /// The reason this is part of the report rather than left in the caller's shell is that an `[equiv]` label
+    /// (`Labels::equiv`) and a "this kill is profile-conditional" annotation are both claims about one
+    /// profile, as the header of this module and the doc on `Labels::equiv` already say. A recorded sweep
+    /// number that does not name its profile cannot be reproduced or re-checked. A scripted fixture answers
+    /// `None`, which keeps the canned-output gates in the original summary shape.
+    fn profile_note(&self) -> Option<String> {
+        None
+    }
 }
 
 impl Backend for Runner {
     fn run(&mut self, root: &Path, filters: &[String]) -> Result<String, EngineError> {
         Runner::run(self, root, filters)
+    }
+
+    fn profile_note(&self) -> Option<String> {
+        Some(self.profile().to_string())
     }
 }
 
@@ -1808,9 +1837,22 @@ pub struct Report {
     pub total: usize,
     /// Count per bucket.
     pub kill_paths: Vec<(Status, usize)>,
+    /// Which build profile the battery ran under, e.g. `test(dev)` or `release`. Empty when the backend does not
+    /// say, which is the scripted-fixture case. A verdict is a measurement about one profile, so a recorded
+    /// number needs this line to stay checkable.
+    pub profile_note: String,
 }
 
 impl Report {
+    /// The profile line, or nothing when the backend was silent about its profile.
+    pub fn profile_line(&self) -> String {
+        if self.profile_note.is_empty() {
+            String::new()
+        } else {
+            format!("profile: {}", self.profile_note)
+        }
+    }
+
     /// The retired harnesses' summary line.
     pub fn summary_line(&self) -> String {
         format!(
@@ -1890,6 +1932,11 @@ impl Report {
         s.push('\n');
         s.push_str(&self.kill_path_line());
         s.push('\n');
+        let pl = self.profile_line();
+        if !pl.is_empty() {
+            s.push_str(&pl);
+            s.push('\n');
+        }
         let bl = self.baseline_line();
         if !bl.is_empty() {
             s.push_str(&bl);
@@ -2221,6 +2268,9 @@ pub fn sweep<B: Backend>(
     let mut report = Report {
         round: round.name.to_string(),
         total: view.mutants.len(),
+        // Only a live sweep compiles the battery, so only its report can carry a profile: `dry_run` checks
+        // anchors without building, which is why it leaves this field empty.
+        profile_note: backend.profile_note().unwrap_or_default(),
         ..Default::default()
     };
     let filters: Vec<String> = round.filters.iter().map(|s| s.to_string()).collect();
@@ -2527,6 +2577,33 @@ pub fn limit_from_env() -> usize {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0)
+}
+
+/// Read `FIBMALLOC_MUTATE_PROFILE`. Unset, empty, `dev`, or `test` means the default `test` profile every
+/// recorded sweep has used; `release` forces the release profile. Any other value is passed through as a named
+/// profile, which is how a `[profile.NAME]` with `inherits` gets swept without a wrapper binary.
+///
+/// Why a knob here instead of the wrapper the RESIZE release re-run used: that run set
+/// `FIBMALLOC_MUTATE_CMD` to a shell script that appended `--release`, and the script lived in disposable
+/// scratch, so the release numbers recorded in the `mutate_rounds_resize` header are not reproducible from
+/// the tree. It also ran a `.sh` through the engine's own program slot, which is the shape `AGENTS.md`
+/// section 2 forbids. `cargo test` and `mitts test` take the same profile flags, so the argument belongs on
+/// the Runner.
+pub fn profile_from_env() -> String {
+    match std::env::var("FIBMALLOC_MUTATE_PROFILE") {
+        Ok(v) => v.trim().to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+/// The `extra` arguments that select a profile. Empty for the default, so a run under no override builds
+/// exactly what it built before this knob existed.
+pub fn profile_args(profile: &str) -> Vec<String> {
+    match profile {
+        "" | "dev" | "test" => Vec::new(),
+        "release" => vec!["--release".to_string()],
+        other => vec!["--profile".to_string(), other.to_string()],
+    }
 }
 
 /// Whether full live sweeps are enabled. `FIBMALLOC_MUTATE_FULL` unset means dry gates only, which is what a

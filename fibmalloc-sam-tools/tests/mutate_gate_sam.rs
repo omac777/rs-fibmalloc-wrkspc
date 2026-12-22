@@ -59,7 +59,7 @@ use mutate::{
     Runner, Scripted, Session, Span, Status, SweepOptions, Target, apply_in_span, apply_mutant,
     block_end, check_block_anchor, classify_output, dry_run, failing_tests, fn_span,
     full_sweeps_enabled, is_code_line, last_ident, mask_against_baseline, options_from_env,
-    parse_fn_sig, repo_root, round_selected, rounds_from_env, span_between, sweep,
+    parse_fn_sig, profile_args, repo_root, round_selected, rounds_from_env, span_between, sweep,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -2614,5 +2614,116 @@ fn gate_full_sweep_is_off_unless_asked_for_sam() {
     assert!(
         SELF.contains("FIBMALLOC_MUTATE_FULL"),
         "opt-in must be stated where it is read"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The profile knob: which build profile a sweep measured
+// ---------------------------------------------------------------------------
+
+#[test]
+fn profile_args_map_names_to_runner_flags_sam() {
+    // The mapping the sweep backend depends on. `dev`/`test`/empty all mean "build what cargo builds by
+    // default", so they must add nothing: a recorded `test(dev)` number has to stay reproducible with the
+    // knob unset, which is every gate run this repo has ever done.
+    assert!(profile_args("").is_empty());
+    assert!(profile_args("dev").is_empty());
+    assert!(profile_args("test").is_empty());
+    assert_eq!(profile_args("release"), vec!["--release".to_string()]);
+    // An unknown name passes through as a named profile rather than silently becoming dev, because a
+    // `[profile.NAME]` with `inherits` is exactly the case the knob has to reach.
+    assert_eq!(
+        profile_args("bench-ish"),
+        vec!["--profile".to_string(), "bench-ish".to_string()]
+    );
+    // Trimming happens at the read (`profile_from_env`), not here, so `profile_args` is a pure name->argv map:
+    // `"release "` would fall through to the named-profile arm. Asserted as behaviour, not as a bug, because a
+    // caller that hands in an untrimmed name gets a `--profile release ` the runner would reject loudly rather
+    // than a silent dev build.
+    assert_eq!(
+        profile_args("release "),
+        vec!["--profile".to_string(), "release ".to_string()]
+    );
+}
+
+#[test]
+fn runner_profile_reads_back_its_own_args_sam() {
+    // The label a report prints is read from the argv the Runner would spawn, never from a second copy of
+    // the environment, so the note cannot disagree with the build.
+    let plain = Runner {
+        program: "mitts".into(),
+        pkg: "fibmalloc-core".into(),
+        lib: true,
+        extra: Vec::new(),
+    };
+    assert_eq!(plain.profile(), "test(dev)");
+    assert_eq!(
+        plain.args(&[]).iter().filter(|a| *a == "--release").count(),
+        0
+    );
+
+    let rel = Runner {
+        extra: vec!["--release".into()],
+        ..plain.clone()
+    };
+    assert_eq!(rel.profile(), "release");
+    assert!(
+        rel.args(&["release_".into()])
+            .iter()
+            .any(|a| a == "--release")
+    );
+
+    let named = Runner {
+        extra: vec!["--profile".into(), "instrumented".into()],
+        ..plain.clone()
+    };
+    assert_eq!(named.profile(), "instrumented");
+
+    // `--profile` with no value falls back to the default label rather than panicking on a short argv.
+    let dangling = Runner {
+        extra: vec!["--profile".into()],
+        ..plain
+    };
+    assert_eq!(dangling.profile(), "test(dev)");
+}
+
+#[test]
+fn report_carries_profile_and_dry_run_does_not_sam() {
+    // A profile line only appears when a live sweep could have compiled the battery. The scripted backend
+    // (the `impl Backend` the gates inject) keeps the original summary shape because it asserts nothing
+    // about profiles.
+    let mut r = Report {
+        round: "free".into(),
+        total: 2,
+        killed: 2,
+        restored: true,
+        profile_note: "release".into(),
+        ..Default::default()
+    };
+    assert_eq!(r.profile_line(), "profile: release");
+    assert!(r.text().contains("profile: release"));
+    r.profile_note = String::new();
+    assert!(r.profile_line().is_empty());
+    assert!(!r.text().contains("profile:"));
+
+    // The dry gate checks anchors without building, so it leaves the field empty by construction.
+    const ENGINE: &str = include_str!("../src/mutate.rs");
+    let dry = ENGINE
+        .split("pub fn dry_run(")
+        .nth(1)
+        .and_then(|s| s.split("pub fn ").next())
+        .expect("dry_run is defined");
+    assert!(
+        !dry.contains("profile_note:"),
+        "dry_run compiles nothing and must not claim a profile"
+    );
+    let live = ENGINE
+        .split("pub fn sweep<B: Backend>(")
+        .nth(1)
+        .and_then(|s| s.split("\n}").next())
+        .expect("sweep is defined");
+    assert!(
+        live.contains("profile_note: backend.profile_note()"),
+        "a live sweep must record the profile it built under"
     );
 }
