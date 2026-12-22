@@ -1206,8 +1206,9 @@ static test in `mutate_free_sam.rs` (`scrub_binding_is_still_dead_sam`,
 loudly rather than rotting into a comment.
 
 **Seven were real gaps, each killed by a new dedicated test** in `fibmalloc-core/src/arena_test.rs`:
-`release_refuses_an_interior_offset_within_a_classed_run` (slot index sign, dev-profile OOB panic on the
-mutant), `release_drops_a_frozen_retiring_direct_rather_than_parking_it`,
+`release_refuses_an_interior_offset_within_a_classed_run` (slot index sign; this line said "dev-profile OOB
+panic on the mutant", which 11.17 measured false: the bounds check is not a debug assertion and the kill
+reproduces in release), `release_drops_a_frozen_retiring_direct_rather_than_parking_it`,
 `release_drops_an_over_cap_direct_instead_of_caching_it`,
 `release_clears_an_unclassed_temporal_memo_by_its_rank_key`,
 `release_does_not_quarantine_a_frozen_retiring_whole_grant`,
@@ -1267,3 +1268,89 @@ library fmt now clean at 0, and `gate_fmt=1` is the pre-existing tools-crate `li
 informational, not the coordination `VIOLATION` (that needs `collisions>0`, which is 0): it is two old detached
 sweep worktrees (`mutate-head-sam` 113 behind, `mutate-verify-sam` 114 behind) left from earlier rounds, not
 live claims. Library pushed `87b327c`, workspace gitlink bumped `03f0c74`, both synced, both boards drained.
+
+### 11.17 02:08Z - the FREE sweep re-run under release, and a wrapper that should never have been the mechanism
+
+11.16 left one thread open: `killed=31 survived=4 bad=0` was measured in the default `test` profile, and one of
+the seven gap kills was annotated as resting on a dev-only out-of-bounds panic. Since 11.11 had just shown a
+RESIZE "dev-profile fact" annotation measured false, the annotation was a liability either way: correct and
+unproven, or wrong. So the round was re-swept under release.
+
+**Result: identical, mutant for mutant.** `killed=31, survived=4, bad=0, skipped=0, restored=yes`,
+`equivalences asserted: 4`, baseline 58 ok, `profile: release`. Not compared by totals: both logs were parsed
+into per-name tables and diffed, giving 35 rows on each side, 35 matching verdicts, no row present in one and
+missing from the other. `arena.rs` came back byte-identical (md5 `20312f1539cb925456081d5e426caa45` before and
+after, plus the harness's own `restored=yes`), no `// mutated:` marker left. The library tree was clean at
+`87b327c` when the sweep finished; the only library change since is the `arena_test.rs` doc note below.
+The four `[equiv]` labels hold under release too, so none of them was a dev-only survival; they are equivalences
+by construction, which is the stronger claim, and the measurement is consistent with it.
+
+**The falsified annotation, and the mechanism.** `slot index sign dropped` removes the `i < 0 ||` guard, so
+`index`'s -1 sentinel becomes `usize::MAX` and reaches `self.live[slot]` in `Run::has`. The note said that was a
+dev-profile panic. It is not, and the reason is structural: `live` is `[AtomicU8; RUN_SLOTS]` (`runs.rs:301`),
+and a Rust **array bounds check is not a `debug_assert!`**. It is emitted in every profile unless something passes
+`-C bounds-checks=off`, and this tree passes it nowhere (checked in both `.cargo/config.toml` files, both
+`Cargo.toml` profiles, and every script). Confirmed from the artifact rather than from the language rule: the
+release test binary carries the `index out of bounds` panic strings, and the release sweep names
+`release_refuses_an_interior_offset_within_a_classed_run` as the killing test instead of reporting an aborted
+process. RESIZE 11.11 differed in exactly this way; `grow: null fresh unchecked` died by SIGSEGV under release
+with no summary line, so the harness could only say `test process aborted`. Here the evidence is the same in both
+profiles, so the difference the RESIZE run exposed does not arise. Same lesson though, and it is the one worth
+keeping: both rounds had claimed a dev-only kill, and in both cases the kill was profile-independent. The claim
+was cheap to check and nobody had checked it. The `arena_test.rs` doc note that carried the claim is corrected in
+the library commit this section describes.
+
+**One real gap in the harness, now closed in-tree.** 11.11's release re-run used `FIBMALLOC_MUTATE_CMD` pointed
+at a shell wrapper that appended `--release`. That wrapper was never committed; the only copy was
+`$SCRATCH/cargo-release-sam.sh`, and scratch is disposable, so the recorded RESIZE release numbers were not
+reproducible from the tree. It also ran a `.sh` through the engine's own program slot, which is the shape
+AGENTS section 2 forbids, and it worked only because the wrapper dropped the leading `test` argument. The
+mechanism now lives in the engine: `FIBMALLOC_MUTATE_PROFILE` (`profile_from_env`, `profile_args`), read by
+`Runner::default` into `extra`, plus `Runner::profile()`, `Backend::profile_note()`, and
+`Report::profile_note`/`profile_line`, so every live report prints the profile it measured. `release` maps to
+`--release`, an unknown name to `--profile <name>` for a `[profile.NAME]` with `inherits`, and `dev`/`test`/unset
+to no argument at all, which is what every sweep in this repo has been. Three gate tests cover it
+(`profile_args_map_names_to_runner_flags_sam`, `runner_profile_reads_back_its_own_args_sam`,
+`report_carries_profile_and_dry_run_does_not_sam`); the last also asserts `dry_run` leaves the field empty, since
+a dry run compiles nothing and must not claim a profile. The command, now reproducible by anyone:
+`FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=free FIBMALLOC_MUTATE_PROFILE=release cargo test -p
+fibmalloc-sam-tools --test mutate_free_sam free_full_sweep_sam`. Cost: 861 s for 35 mutants on this board, vs
+248 s for the same sweep in dev, so a release re-sweep is roughly 3.5x and worth it once per round, not per edit.
+
+**One open detail in the harness's own reporting.** Two rows state one more failing test than they list names
+for, in dev only: `owner guard always refuses` (30 claimed / 29 listed) and `persistent early return` (9 / 8).
+Under release both agree (29/29, 8/8). The listed names are the same set either way, so which tests catch the
+mutant is not profile-dependent, and no verdict is affected. The count and the names come from different readers
+(`test_result_re` sums `test result:` lines, `failed_line_re` collects `^test NAME ... FAILED` lines), so the
+explanation has to be one reader seeing a failure the other did not. A process dying by signal is the obvious
+candidate, and RESIZE saw the mirror image of it, but I did not verify that, and I am not writing it down as a
+cause. Pinning it needs the raw per-mutant output, which the sweep does not keep, plus a name-level filter, which
+`SweepOptions.names` has but `options_from_env` never populates. Filed as a harness detail, not a finding about
+the allocator.
+
+**The 11.16 lesson fired again on the way, and this time it was worth the repeat.** My first gate-scope clippy
+run on the tools crate found one error: `unnecessary_to_owned` on
+`rel.args(&["release_".into()]).contains(&"--release".to_string())`, in the profile test I had added twenty
+minutes earlier, under the same `mitts`-shaped invocation I had previously satisfied myself with at dev scope.
+It also only appeared in `--all-targets`, because the offending line is in an integration test target, which is
+why a library-side clippy run could never have shown it. Two things follow, and the second is the useful one: a
+lesson written down is not a lesson applied, and re-running the check after a formatting pass is not optional -
+my first clean run linted the bytes *before* I re-ran rustfmt, so I had to run it a third time to certify what
+actually gets committed. `cargo clippy --release --manifest-path fibmalloc-sam-tools/Cargo.toml --all-targets
+-D warnings` in a cold target dir is now the recorded command for this crate.
+
+**A citation hole the gates do not cover.** `mutate_rounds_free.rs` and `mutate_rounds_alloc.rs` both cited
+`Runner::default` as `mutate.rs:1410`-`:1411`. That range falls inside `Session::write`, not `Runner::default`, and
+it was wrong at HEAD too, so the reference was already stale when it was written; my own edit then moved the
+target further away. The citation screen never fails on this, and I want the reason recorded accurately because my
+first draft of this paragraph had it wrong. It is not that `mutate.rs` is invisible: the screen resolves it, and
+`Repo::open` deliberately wires the sibling tools crate in (via `TOOLS_DIR`), which is what puts
+`fibmalloc-sam-tools/src` in the scanned set. The ref resolves, the file is long enough
+that 1410 is in range, and the cited lines simply contain none of the anchor identifiers, which is
+`Kind::AnchorMiss` - and `is_soft` classifies `AnchorMiss`, `Unvendored`, and `External` as "reported and counted
+but never a failure on its own", while only `OutOfRange`, `Unresolved`, and `ReversedRange` are hard. The
+evidence is the delta, not my reading of the code: `anchor_miss` fell **770 -> 768** between the run before those
+two refs were removed and the run after, while `out_of_range=0`, `unresolved=0`, `unvendored=136` and `hard=0`
+were unchanged. So a wrong-but-in-range line number is a soft count here, and with 768 of them a new one is
+undetectable by eye. Both refs now name `Runner::default` without a coordinate, which cannot go stale.
+Practical rule: inside the tools crate, cite a symbol, not a line.
