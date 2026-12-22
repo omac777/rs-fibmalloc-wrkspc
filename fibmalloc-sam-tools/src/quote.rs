@@ -1100,13 +1100,15 @@ pub fn claim_states(
         let state = match lines.as_ref().and_then(|l| l.get(c.line as usize - 1)) {
             None => ClaimState::SiteGone,
             Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
-            Some(site) if !word_matches(site, &c.ident) => ClaimState::SymbolGone,
             // The screen would decline this span today whatever the prose says, because the span names nothing
-            // that either language could declare. Retiring it here rather than leaving it live is what keeps
-            // the accept path and the obligation set in step: a rule narrowed in the screen has to narrow the
+            // that either language could declare. Retiring it here rather than leaving it live is what keeps the
+            // accept path and the obligation set in step: a rule narrowed in the screen has to narrow the
             // capture's demands by the same amount, in the same direction, or parity becomes a demand to
-            // reproduce a finding the screen no longer believes in.
+            // reproduce a finding the screen no longer believes in. It is tested before the quoting rule below
+            // because that rule runs the accept path too, so a digit-led span would fail it and be reported as
+            // prose that moved when in fact the rule narrowed.
             Some(_) if !name_shaped(&c.ident) => ClaimState::NotAName,
+            Some(site) if !asserts_claim(site, &c.cite, &c.ident) => ClaimState::SymbolGone,
             Some(_) => ClaimState::Written,
         };
         if state.is_live() {
@@ -1116,6 +1118,45 @@ pub fn claim_states(
         }
     }
     (live, retired)
+}
+
+/// Whether a doc line still *quotes* a claim the way the screen would recognise it.
+///
+/// This is the screen's own accept path run over one line: a backtick span, other than the citation span itself,
+/// that yields the identifier under the rule for the cited target's language. A claim the screen cannot re-derive
+/// is not a claim the screen owes a verdict on, so liveness has to be judged by this and not by whether the two
+/// strings merely occur somewhere on the line.
+///
+/// The weaker form agreed with the screen only while the screen had found a finding, because a `QuoteMismatch`
+/// report is produced from a span that passed these gates. It parts company on the other two verdict kinds. An
+/// `AbsentFromTarget` claim never saw a span gate at all, so its line can keep the identifier as unquoted prose
+/// while the quoted form is gone. Both readings keep the citation and the name on the line, so a substring test
+/// calls the claim live forever and parity demands a verdict no screen run can produce, which would make the
+/// documented remedy of dropping the backticks a way to fail the gate rather than a way to settle a claim.
+///
+/// No pairing between span and citation is required, matching the screen: it runs every span on the line against
+/// every citation on the line. For C++ the question is whether the token is accepted *somewhere* in a span rather
+/// than whether it leads one. The screen does stop at the first accepted token that fails proximity, so an
+/// earlier accepted token in the same span can suppress a later one from the count, but that is an ordering
+/// effect about which verdict the line yields, not evidence that the prose stopped asserting the name.
+/// Restricting liveness to the leading token retired a live claim whose verdict the current screen still
+/// prints, turning a silent-drop bug into a gate failure.
+///
+/// The target language is read from the cited name rather than the resolved file, unlike the screen, because a
+/// capture records only what the author wrote.
+pub fn asserts_claim(line: &str, cite: &str, ident: &str) -> bool {
+    if is_cxx(cited_file(cite)) {
+        backtick_spans(line).into_iter().any(|span| {
+            span != cite
+                && cxx_tokens(span)
+                    .into_iter()
+                    .any(|t| t.id == ident && cxx_accepts_token(span, &t))
+        })
+    } else {
+        backtick_spans(line)
+            .into_iter()
+            .any(|span| span != cite && plain_identifier(span) == Some(ident))
+    }
 }
 
 /// Verdicts that the tree does not explain, as rendered lines.
@@ -1129,6 +1170,11 @@ pub fn claim_states(
 ///
 /// Measured over the whole tree: all 125 current verdicts and all 104 captured ones pass, so this is a
 /// constraint the real corpus satisfies rather than an allowance written to fit it.
+///
+/// Deliberately weaker than [`asserts_claim`], which the parity partition uses. This is the one check that does
+/// not consult the screen's own accept grammar, so a screen that misparses a span can still be caught asserting a
+/// symbol that is nowhere on the line it names. Folding the two together would remove a failure mode from view by
+/// making the checker inherit the checked rule's mistakes.
 pub fn unexplained_verdicts(root: &Path, rendered: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut cache: HashMap<String, Option<Vec<String>>> = HashMap::new();

@@ -343,8 +343,16 @@ fn a_span_written_as_an_object_id_is_not_a_name_sam() {
     // exists at the cited line. Neither Rust nor C++ can declare such a name: an identifier has to begin with a
     // letter or an underscore. That is the whole justification for the rule, and it is why the rule is stated in
     // terms of the leading character rather than of any particular set of ids.
-    assert_eq!(quote::plain_identifier("249d239"), None, "digit-led: not a name");
-    assert_eq!(quote::plain_identifier("1u"), None, "too short to be a name anyway");
+    assert_eq!(
+        quote::plain_identifier("249d239"),
+        None,
+        "digit-led: not a name"
+    );
+    assert_eq!(
+        quote::plain_identifier("1u"),
+        None,
+        "too short to be a name anyway"
+    );
     assert_eq!(
         quote::plain_identifier("get_cycles"),
         Some("get_cycles"),
@@ -401,7 +409,10 @@ fn object_id_spans_retire_a_captured_claim_without_blinding_the_screen_sam() {
     );
     assert_eq!(
         retired,
-        vec![(v(1, "arena.rs:3188", "249d239"), quote::ClaimState::NotAName)],
+        vec![(
+            v(1, "arena.rs:3188", "249d239"),
+            quote::ClaimState::NotAName
+        )],
         "the digit-led claim retires with its reason; the letter-led hex and the real name do not"
     );
     assert_eq!(
@@ -459,7 +470,10 @@ fn screen_declines_an_object_id_span_on_a_rust_target_sam() {
         ),
         "documented in `249d239` and implemented by `release_run_for`",
     );
-    assert_eq!(rep2.spans, 1, "the id contributes no span in either position");
+    assert_eq!(
+        rep2.spans, 1,
+        "the id contributes no span in either position"
+    );
     assert_eq!(
         rep2.mismatch, 0,
         "the name is on the cited line; only the id was ever in question"
@@ -1927,11 +1941,19 @@ fn claim_state_follows_the_prose_on_the_citing_line_sam() {
     // The four states a captured claim can be in, planted rather than observed, because the parity gate's whole
     // tolerance for repair rests on this partition being right in both directions: too eager to call a claim
     // retired and the oracle stops testing anything; too reluctant and an honest repair fails the gate.
+    //
+    // The lines are written as real captured prose is written, with the symbol backticked, because liveness now
+    // asks the same question the screen asks when it decides whether a span is a claim at all. Line 1 carries two
+    // claims in two spans. Line 2 is the documented remedy applied to `BETA`: the citation and the name are both
+    // still on the line as text, and that is exactly why a substring test would be wrong here.
     let dir = scratch("claims");
     write(
         &dir.join("docs-sam/d.md"),
-        "see `x.rs:1` for ALPHA and BETA\nsee `x.rs:1` for ALPHA only\nsee `y.rs:9` for GAMMA\n\
-         gone from this file entirely\n",
+        "see `x.rs:1` for `ALPHA` and `BETA`\n\
+         see `x.rs:1` for `ALPHA`; BETA is unquoted prose now\n\
+         see `y.rs:9` for `GAMMA`\n\
+         gone from this file entirely\n\
+         member `__fib_lengths<__default_redzone> lengths{}` at `fib_runs.hpp:116`\n",
     );
     let v = |line: u32, cite: &str, ident: &str| quote::CapturedVerdict {
         doc: "docs-sam/d.md".into(),
@@ -1948,9 +1970,12 @@ fn claim_state_follows_the_prose_on_the_citing_line_sam() {
         v(1, "x.rs:1", "ALPHA"),
         v(1, "x.rs:1", "BETA"),
         v(2, "x.rs:1", "ALPHA"),
+        v(2, "x.rs:1", "BETA"),
         v(3, "y.rs:9", "GAMMA"),
-        v(2, "x.rs:1", "GAMMA"),
         v(3, "z.rs:1", "GAMMA"),
+        v(5, "fib_runs.hpp:116", "__default_redzone"),
+        v(5, "fib_runs.hpp:116", "__fib_lengths"),
+        v(5, "fib_runs.hpp:116", "NOT_QUOTED"),
         v(4, "x.rs:1", "ALPHA"),
         v(99, "x.rs:1", "ALPHA"),
     ];
@@ -1964,20 +1989,45 @@ fn claim_state_follows_the_prose_on_the_citing_line_sam() {
             (1, "BETA".into()),
             (2, "ALPHA".into()),
             (3, "GAMMA".into()),
+            (5, "__default_redzone".into()),
+            (5, "__fib_lengths".into()),
         ],
-        "a claim survives while its line still carries both the citation and the symbol"
+        "a claim survives while some span on its line still asserts it, including a C++ token that is not the \
+         first accepted one in its span and sits in a different span from the citation"
     );
     assert_eq!(
         retired,
         vec![
-            (v(2, "x.rs:1", "GAMMA"), quote::ClaimState::SymbolGone),
+            (v(2, "x.rs:1", "BETA"), quote::ClaimState::SymbolGone),
             (v(3, "z.rs:1", "GAMMA"), quote::ClaimState::CitationGone),
+            (
+                v(5, "fib_runs.hpp:116", "NOT_QUOTED"),
+                quote::ClaimState::SymbolGone
+            ),
             (v(4, "x.rs:1", "ALPHA"), quote::ClaimState::CitationGone),
             (v(99, "x.rs:1", "ALPHA"), quote::ClaimState::SiteGone),
         ],
         "each retirement says why, and the reason distinguishes an edited line from a deleted one: line 2 lost \
-         the symbol, line 3 names a coordinate it never carried, line 4 is prose that cites nothing, and line 99 \
-         is past the end of the file"
+         the quotation marks so the screen can no longer see the claim, line 3 names a coordinate it never \
+         carried, line 5 never backticked that name, line 4 is prose that cites nothing, and line 99 is past the \
+         end of the file"
+    );
+    // The remedy has to work in both directions, or doc repair becomes impossible to complete: unquoting a name
+    // retires the obligation, and re-quoting it on a line that carries the citation revives it.
+    assert!(quote::asserts_claim(
+        "see `x.rs:1` for `BETA`",
+        "x.rs:1",
+        "BETA"
+    ));
+    assert!(
+        !quote::asserts_claim("see `x.rs:1` for BETA", "x.rs:1", "BETA"),
+        "an unquoted name is not a claim, which is what makes dropping the backticks a way to settle one"
+    );
+    assert!(
+        quote::asserts_claim("see `x.rs:1-9` for `BETA`", "x.rs:1", "BETA"),
+        "a citation widened to a range still counts as the claim being asserted, because the screen pairs every \
+         span on a line with every citation on it; the range itself being read as one coordinate is the separate \
+         continuation-coordinate question, and pretending otherwise here would hide that it is still open"
     );
     fs::remove_dir_all(&dir).expect("cleanup");
 }
