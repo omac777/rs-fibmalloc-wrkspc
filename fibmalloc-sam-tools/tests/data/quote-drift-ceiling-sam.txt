@@ -1,0 +1,26 @@
+# Quote-drift ratchet ceiling. ONE NUMBER, and lowering it is the only edit it wants.
+#
+#   measured 112   on library 35470f7 / workspace b5be5c5, 2026-12-22
+#   raised from    104 (the capture's own total, which understated the tree)
+#
+# This is the count of QUOTE_MISMATCH verdicts the screen reports over the default doc scope. It is a ceiling,
+# not an expectation: a run at or below it passes, a run above it fails, and a run below it should be met by
+# rewriting this file to the smaller number rather than by leaving headroom for the next regression to spend.
+#
+# Why a ceiling and not an equality. Every other number this suite compares is derived from a claim-by-claim
+# oracle, because a frozen total is a claim about a tree nobody can rebuild (see AGENTS.md section 10). This one
+# is different in kind: the parity test already owns "did the screen stop reporting something it should". A
+# second per-claim rule here would only re-test that. What parity structurally cannot see is drift *upward*,
+# because it tolerates prose growth by design, and tolerating growth is what let 104 become 122 without any gate
+# noticing. So this file's whole job is the direction parity does not look at.
+#
+# Why exactly 112 and not a rounder allowance. It is the measured number, twice, from two different working
+# directories, so that the ceiling does not smuggle in the slack it exists to prevent. `absent` was seen to move
+# 237 -> 256 across those two directories; `quote_mismatch` did not move, which is why it is safe to pin here
+# and `absent` is not (AGENTS.md: do not pin the working-directory-sensitive counters).
+#
+# What a failure here means. Not "fix the screen". It means a citation was written or edited to a line that does
+# not carry the symbol it is quoted against. `fib-quote-sam --full --triage` names each one and prints where the
+# identifier actually lives, and the screen's own remedy is either to move the citation or to take the backticks
+# off prose that names a concept rather than quoting code.
+112

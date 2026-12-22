@@ -3231,3 +3231,120 @@ fn hand_invoked_binary_still_finds_the_repository_sam() {
         probe.stderr
     );
 }
+
+// ---------------------------------------------------------------------------
+// Drift ratchet: the direction the per-claim oracle cannot see.
+// ---------------------------------------------------------------------------
+
+/// The ceiling, read from its artefact rather than restated in test source.
+///
+/// The file carries provenance and a number. Parsing it as "the last line that is only digits" means the prose
+/// around the number can be edited freely without moving the gate, and a file whose number has gone missing is a
+/// hard error here rather than a silently absent comparison.
+fn drift_ceiling() -> usize {
+    let text = fs::read_to_string(data("quote-drift-ceiling-sam.txt"))
+        .expect("missing quote-drift-ceiling-sam.txt: the ratchet needs its artefact");
+    text.lines()
+        .map(str::trim)
+        .rev()
+        .find(|l| !l.is_empty() && !l.starts_with('#') && l.chars().all(|c| c.is_ascii_digit()))
+        .and_then(|l| l.parse().ok())
+        .expect("quote-drift-ceiling-sam.txt has no bare-number line")
+}
+
+#[test]
+fn drift_ratchet_reader_is_the_ceiling_and_nothing_else_sam() {
+    // The reader is doing string surgery on a file a human edits, so its boundaries get a test of their own:
+    // comments must not be parsed as the number, and a number embedded in prose must not be found by accident.
+    let dir = scratch("ceiling");
+    write(
+        &dir.join("c.txt"),
+        "# measured 999 on some commit\n#   raised from 104\n\n112\n",
+    );
+    let read = |p: &Path| {
+        fs::read_to_string(p)
+            .expect("read")
+            .lines()
+            .map(str::trim)
+            .rev()
+            .find(|l| !l.is_empty() && !l.starts_with('#') && l.chars().all(|c| c.is_ascii_digit()))
+            .and_then(|l| l.parse::<usize>().ok())
+    };
+    assert_eq!(
+        read(&dir.join("c.txt")),
+        Some(112),
+        "the number, not the comments about numbers"
+    );
+    write(&dir.join("d.txt"), "# 104 -> 112 was measured\n");
+    assert_eq!(
+        read(&dir.join("d.txt")),
+        None,
+        "a comment-only file has no ceiling to read"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(drift_ceiling() > 0, "the real artefact parses");
+}
+
+#[test]
+fn quote_drift_does_not_exceed_the_ceiling_sam() {
+    // The ratchet. `full_tree_parity_sam` deliberately tolerates prose growth, because writing documentation is
+    // not a screen regression and the capture predates most of this tree. That tolerance is exactly what let the
+    // verdict count walk from 104 to 122 with every gate green the whole way: nothing was looking upward.
+    //
+    // So this test is not a second opinion on accuracy (parity owns that, claim by claim) and not a frozen
+    // expectation either. It is a monotone bound: today's honest total, with any decrease required to be written
+    // into the artefact by the person who caused it. A ceiling that can only be lowered is a ratchet, and the
+    // artefact's comment says a smaller number should replace this one rather than be left as headroom for the
+    // next regression to spend.
+    //
+    // Why a pinned number is defensible here when AGENTS.md warns against them: the workspace pins this exact
+    // library commit through the gitlink, so the tree the ceiling was measured on is reproducible, and
+    // quote_mismatch was measured stable across working directories where absent was not. A frozen count on a
+    // tree nobody can rebuild is the failure; a bound on a pinned tree, with provenance in the artefact, is the
+    // repair for it.
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let docs = quote::default_docs(&r);
+    let rep = quote::screen_at(&r, &docs, r.root());
+    let ceiling = drift_ceiling();
+    assert!(
+        rep.mismatch <= ceiling,
+        "quote drift rose to {} verdicts, above the ceiling of {}. Parity cannot see this direction, so this \
+         is the gate that can: a citation was written or edited to a line that does not carry the symbol quoted \
+         against it. `fib-quote-sam --full --triage` names each one and where the identifier actually lives. If \
+         the increase is genuinely intended, raise the artefact to the new number and say why in the commit \
+         message; a ceiling nobody had a reason to move should not be moved to make a lane green.",
+        rep.mismatch,
+        ceiling
+    );
+    eprintln!(
+        "ratchet: {} verdicts at or below the ceiling of {ceiling}",
+        rep.mismatch
+    );
+}
+
+#[test]
+fn the_ratchet_catches_a_drift_it_must_catch_sam() {
+    // A bound nobody can make fail is not a bound. AGENTS.md section 10 established this shape of proof for the
+    // per-claim oracle ("proven by deleting a single munmap ident from the screen and watching the gate name
+    // it"), and the ratchet needs it more, because a ceiling test's failure mode is silently passing forever.
+    //
+    // Planted rather than mutated into the real tree: a target with the symbol far from the cited line, so one
+    // fabricated citation moves the count and nothing else can.
+    let dir = scratch("ratchet-catch");
+    let mut body = String::from("fn near() { let _ = 1; }\n");
+    for i in 0..40 {
+        body.push_str(&format!("fn pad_{i}() {{ let _ = {i}; }}\n"));
+    }
+    body.push_str("fn far_target() { let _ = 1; }\n");
+    let before = screen_line(&dir, "t.rs", &body, "t.rs:1", "nothing quoted here").mismatch;
+    let after = screen_line(&dir, "t.rs", &body, "t.rs:1", "see `far_target`").mismatch;
+    assert_eq!(before, 0, "the control line raises no verdict");
+    assert_eq!(after, 1, "one drifted citation raises exactly one");
+    // And the relation the real test depends on: the ceiling is compared against a count that this kind of edit
+    // moves. If drift did not reach `mismatch`, `quote_drift_does_not_exceed_the_ceiling_sam` would be vacuous.
+    assert!(
+        drift_ceiling() > 0 && after > before,
+        "drift is visible to the counter the ratchet reads"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
