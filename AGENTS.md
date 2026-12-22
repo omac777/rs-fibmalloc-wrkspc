@@ -103,20 +103,32 @@ Session root `~/milkv-titan-f45-vibe-jcode/` is **not** a git repository. Everyt
 |---|---|---|
 | `rs-fibmalloc-wrkspc/rs-fibmalloc/` | **canonical library**: workspace submodule, branch `master`, remote `github.com/omac777/rs-fibmalloc` | 7382 lines, `resize` present |
 | `rs-fibmalloc-wrkspc/` | **canonical workspace** repo: tools, `docs-sam/`, gates | n/a |
-| `mutate-verify-sam/`, `mutate-head-sam/` | registered **git worktrees** of the library, detached HEADs `6398c5d` / `2dc024b` | 4428 lines, **no `resize`**: pre-U10 code |
-| `rs-fibmalloc-wrkspc/{probe,mut-crust,head-probe,headcensus,head20c}-sam/` | **plain file copies**, no `.git` at any level, `/probe-sam/` is gitignored | 7382, 7382, **7178**, absent, 7382 lines: mixed vintages, and edits are invisible to every repo |
+| `mutate-verify-sam/`, `mutate-head-sam/` | registered **git worktrees** of the library, detached HEADs `6398c5d` / `2dc024b`, 121 and 120 behind `master` | 4428 lines, **no `resize`**: pre-U10 code |
+| `headcensus-sam/` (at `davidmarceau-projects-sam/`, **not** inside the workspace) | plain file copy, no `.git` | 6 files, no `arena.rs` at all; every one byte-identical to a blob already in library history, so it holds nothing unique |
+| ~~`rs-fibmalloc-wrkspc/{probe,mut-crust,head-probe,head20c}-sam/`~~ | **all four absent as of 22 Dec.** Only `probe-sam` has any record of removal: the status board's mouse row says "Resolved 13:55Z by me, not by you", and that row mixes coordinator and lane prose, so who did it is not actually established. Nothing at all records the other three | were 7382, 7382, **7178**, absent, 7382 lines: mixed vintages, and edits were invisible to every repo |
 
 This is the single biggest way to silently lose work here. The set is not stable: `head20c-sam` appeared
 between two listings of the same directory inside one session, so count the copies again rather than
 trusting this table - `find . -name arena.rs -not -path '*/target/*'` is the only honest census.
+Re-counted 22 Dec 06:45Z: that find returns **3** paths now (canonical plus the two worktrees), not four.
+The table's previous row claimed the five plain copies sat under `rs-fibmalloc-wrkspc/`; four no longer
+exist, and the one that does was never there, it is a sibling of the workspace. Both errors are the same
+failure the rest of this file is about, reading the table instead of running the command. Two empty
+`wire-green-sam`/`wire-nobin-sam` and a 4-file `wire-nous-sam` (5 lines of gate logs in total) also sit at
+that level; checked for uniqueness, none. `rs-fibmalloc-wrkspc/cycles-sam/` looks like another stray copy
+by name but is ordinary tracked content, `git ls-files` lists all five of its markdown notes, so it is not
+listed above as a hazard.
 
 - `rg -l 'pub fn resize'` matches the file in several different trees. A hit proves nothing about which
   repo you are in; only `git -C <path> rev-parse --show-toplevel` does, and it reports the *workspace*
   root for a snapshot copy rather than erroring, because the copy sits inside a tracked parent. That makes
   it worse, not safer: the file looks tracked when the snapshot itself is not committed anywhere.
-- Editing a snapshot copy compiles and passes tests, then commits nothing. These copies occupy roughly
+- Editing a snapshot copy compiles and passes tests, then commits nothing. These copies used to occupy roughly
   117M (`probe-sam` 53M, `mut-crust-sam` 46M, `head-probe-sam` 14M, `head20c-sam` 3.8M, `headcensus-sam`
-  636K) of stale forks that `find` matches as easily as the real file.
+  636K) of stale forks that `find` matches as easily as the real file. Re-measured 22 Dec: of that list only
+  `headcensus-sam` (636K) survives, so the 117M is a snapshot of a condition that has largely gone away, and
+  the live total at that level is now 636K plus the two worktrees (`mutate-verify-sam` 165M, `mutate-head-sam`
+  24M), which are real checkouts rather than copies and are the bigger consumers.
 - The git worktrees are the inverse trap: they are tracked, so `git status` works, but they are pinned to
   commits that **predate** U10, so code you expect to exist is absent, and a commit there lands on a
   detached HEAD nobody will ever merge.
