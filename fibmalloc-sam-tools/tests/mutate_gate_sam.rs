@@ -1147,7 +1147,10 @@ fn captured_dev_logs_now_name_every_test_they_count_sam() {
     // `failed_line_re` was anchored on `^test NAME ... FAILED` and libtest inserts ` - should panic` for an
     // annotated test. `classify_output` is the function that builds the row, and it takes its count from the
     // summary line and its names from this list, so the assertion is exactly the invariant the report violated.
-    let cases = [("mutate-ownerguard-dev-sam.log", 30usize), ("mutate-persistent-dev-sam.log", 9)];
+    let cases = [
+        ("mutate-ownerguard-dev-sam.log", 30usize),
+        ("mutate-persistent-dev-sam.log", 9),
+    ];
     let dropped = "arena::arena_test::release_refuses_a_cache_bin_outside_the_array";
     let old_anchor = regex::Regex::new(r"(?m)^test (\S+) \.\.\. FAILED").unwrap();
 
@@ -1182,7 +1185,11 @@ fn captured_dev_logs_now_name_every_test_they_count_sam() {
 
         // The row itself has to agree with its own list, which is what 11.17 recorded it failing to do.
         let (status, detail) = classify_output(&text, Classify::Runtime, Labels::default());
-        assert_eq!(status, Status::KilledRuntime, "{name}: a failing battery is a kill");
+        assert_eq!(
+            status,
+            Status::KilledRuntime,
+            "{name}: a failing battery is a kill"
+        );
         let claimed: usize = detail
             .split_whitespace()
             .next()
@@ -1222,7 +1229,9 @@ fn annotated_failure_lines_are_not_invisible_to_the_name_list_sam() {
     // annotation that occupies the slot before the dots. The tolerant arm is still written to survive a period
     // there, so if libtest ever moves that text the name does not silently disappear again.
     assert_eq!(
-        failing_tests("test dotted_one - should panic. yes ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"),
+        failing_tests(
+            "test dotted_one - should panic. yes ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"
+        ),
         vec!["dotted_one".to_string()],
         "annotation text containing a period still yields the bare name"
     );
