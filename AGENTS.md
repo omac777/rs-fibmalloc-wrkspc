@@ -122,6 +122,11 @@ One active file per worker is the intended constraint, not an obstacle. Then app
 `working on` / `completed` / `touched` rows in `docs-sam/team-file-status-sam.md`, and say so to the other
 workers. Never run `cargo fmt` across the package when another lane has uncommitted files - format your
 own paths.
+- **A denied `acquire` does not stop a `;`-chained command, and the board cannot protect a file you edit after
+  it refuses you.** `locks: DENIED` goes to stderr and the shell moves on, so `acquire X; echo >> X` edits a
+  file you were just told you do not hold. Chain with `&&`, or check the exit status, before any write. Cost me
+  a stray line in `mutate_rounds_free.rs`; caught it the same command, restored it against a saved copy, and
+  confirmed the md5 matched the certified bytes, so no commit was affected.
 
 ## 5. Runtime budget: you are co-tenant with the koji web server on this RISC-V box
 
@@ -324,8 +329,25 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   process, so a reservation drain inside `arena_test.rs` would starve `carve_reserved` for every later
   in-reservation `va::contains` check in that same binary. Give such a test its own `fibmalloc-core/tests/*.rs`
   integration binary to contain the blast radius. A side benefit is that it stays out of the `--lib` mutation
-  baseline (`mutate.rs:1421`-`:1422`), which is right here: the test asserts a *degradation*, so it should not
+  baseline (`Runner::args` pushes `--lib`), which is right here: the test asserts a *degradation*, so it should not
   count as a mutant-kill oracle for the target-bearing allocation paths.
+- **A citation into the tools crate can be wrong and the gate will not fail, because the kinds that catch it are
+  soft.** `Repo::open` wires the sibling `fibmalloc-sam-tools` crate into the scan on purpose (via `TOOLS_DIR`),
+  so a line-numbered reference into `mutate.rs` resolves. If the number is merely wrong but still inside the file,
+  the finding is `Kind::AnchorMiss`, and `is_soft` puts `AnchorMiss`, `Unvendored`, `External` in the
+  "counted, never a failure" bucket while only `OutOfRange`, `Unresolved`, `ReversedRange` are hard. With
+  several hundred anchor misses already on the board a new one is invisible by eye too: removing two stale
+  references from the FREE and ALLOC round docs moved `anchor_miss` by exactly 2 and left every other counter
+  untouched, which is the only reason the effect was visible at all. So a wrong-but-in-range line number is not
+  caught, and `files=86` includes the tools sources. Rule for this crate: cite a symbol, not a line, because a
+  symbol cannot silently drift. The corpus is narrower than the repo, though, and that matters for status prose:
+  `scan_files` walks `SCAN_DIRS` (`docs-sam`, `fibmalloc-core/src`, `probes-sam`, `scripts`), plus `ROOT_SCAN_FILES`
+  which is `README.md` only, plus `fibmalloc-sam-tools/src`. `AGENTS.md` and `STATE-RUST-PORT-sam.md` sit at the
+  root and are in neither list, so a bad citation in them is not reported at all. Measured: rewording two
+  references in `AGENTS.md`, one of them an explicit `mutate.rs:1410`-`:1411`, left every counter identical.
+  Do not infer a gate's coverage from which files you think it scans, and do not write an explanation of a
+  silent-pass into the state doc until the delta has been measured. My first draft of this claimed `mutate.rs`
+  was invisible to the screen; it was not.
 
 ## 11. Scratch state is shared state
 
