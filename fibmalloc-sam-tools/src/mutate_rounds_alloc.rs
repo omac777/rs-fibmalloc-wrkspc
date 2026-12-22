@@ -14,7 +14,7 @@
 //! a substring match alone would have claimed coverage that does not exist. The README's rows 1-2 say "no
 //! mutation sweep", and for the dispatch body that is exactly right.
 //!
-//! The battery is `--lib` (see `Runner::default`, `mutate.rs:1410`-`:1411`), so the oracles are the four unit
+//! The battery is `--lib` (see `Runner::default`), so the oracles are the four unit
 //! tests whose filters are below, not the `uc01_sizes_test.rs` integration matrix (invisible to `--lib`).
 //! That is a real limit of this round, recorded rather than hidden: it sweeps the *decision arms* of
 //! `allocate` against unit-altitude witnesses that call `allocate` directly.
