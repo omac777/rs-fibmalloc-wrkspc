@@ -40,12 +40,13 @@ unverified statements - including claims about my own tools that were wrong in t
 
 - **A recalled number is not evidence either, and digits are the easiest thing to invent.** Writing up the fix above
   I claimed `AGENTS.md` cited `mutate.rs` at line 1420, and that the file kept exactly one line citation. Neither was
-  true: `git log -S'1420' -- AGENTS.md` is empty, and the file carries a dozen-plus citations across `arena.rs`,
-  `va.rs`, `run-gates-sam.sh` and others. The real reference was the range 1421-1422, and `0117b9e` removed it, so I
-  had mangled a number I read minutes earlier and then generalised from it. Adjectives get checked because they read
-  as opinions; a four-digit number reads as a fact, which is why it survives longer. This bullet deliberately does
-  not state how many line citations `AGENTS.md` holds, because writing one here changed that count. Quote a symbol,
-  or run the `rg`.
+  true: that file has never carried a citation pointing at 1420 in `mutate.rs`, and it holds a dozen-plus line
+  citations across `arena.rs`, `va.rs`, `run-gates-sam.sh` and others. The real reference was the range 1421-1422, and
+  `0117b9e` removed it, so I had mangled a number I read minutes earlier and then generalised from it. Adjectives get
+  checked because they read as opinions; a four-digit number reads as a fact, which is why it survives longer. This
+  bullet spells neither a count nor the `file`-colon-`line` form of the number it is about, because writing that
+  citation here would make the claim about citations false, and a count would go stale on the next edit. Quote a
+  symbol, or run the `rg`.
 
 ## 2. Do not write shell or Python harnesses
 
