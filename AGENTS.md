@@ -139,8 +139,10 @@ together could not be held as a unit, so the next file got edited while unclaima
 the register exists to prevent. Serialisation is now per-lane rather than per-file, which is stronger against the
 collision that actually happened, not weaker. `land` releases one file and keeps the ball; `release` with no path
 gives the whole set back. A commit past `LAND_MAX_FILES` (default 10, overridable to 100) still needs a `--sweep
-"<reason>"` that goes into history. `scripts/locks-sam-test-sam.sh` exercises all of it, 33 assertions, in its own
-temp repo, so it is safe to run while a real claim is held.
+"<reason>"` that goes into history. `scripts/locks-sam-test-sam.sh` exercises all of it in its own
+throwaway repo (`bash rs-fibmalloc/scripts/locks-sam-test-sam.sh` prints a `pass=/fail=` tally), so it is safe to
+run while a real claim is held. I do not put its assertion count here on purpose: it grew the moment the land
+check got tests, and a stale count in guidance is the same drift the rest of this file warns about.
 
 Then append your state to the `working on` / `completed` / `touched` rows in
 `docs-sam/team-file-status-sam.md`, and say so to the other workers. Never run `cargo fmt` across the package when

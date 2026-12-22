@@ -1423,9 +1423,20 @@ right to edit a set of files"), then raised the commit ceiling from 3 to a defau
 one lane holds the ball and may extend it to a set (`SET_MAX`), any other lane is denied while it is held, and
 `land` still demands a `--sweep` reason past `LAND_MAX_FILES`. Serialisation moved from per-file to per-lane, which
 is strictly stronger against the collision that actually happened. `scripts/locks-sam-test-sam.sh` is new and
-durable, 33 assertions, self-contained in a temp repo; it found that the bare-invocation help was `sed -n '22,34p'`
+durable, 38 assertions (33 at first writing, +5 when the land check below was found), self-contained in a temp repo; it found that the bare-invocation help was `sed -n '22,34p'`
 a hardcoded range into the file I was editing, so my own header growth had silently turned `--help` into prose.
 Now marker-based. It also found the sweep-wedge risk: naively the ball rule lets a late claimer block a lease
 holder's next file, so the holder checks exact paths instead. `board_num` clamps and rejects junk because both
 bounds feed `[ -gt ]`, where a parse error exits non-zero and reads as "not over the limit", disabling the guard.
 See library `fibmalloc-phase4-ordering-sam.md` lesson 31.
+
+**A second board hole, found while landing this.** `land` checked that HEAD touched the path but not that the path
+still equalled HEAD, so a lane can land against an earlier commit that happens to name the file while newer edits
+to it sit uncommitted. I did exactly that to `AGENTS.md`: landed at `ab914d4`, corrected the same file twice, landed
+again. Two history entries, one of them certifying a version that was no longer the one being released. The fix
+refuses a land whose path differs from the named commit (dirty or staged), and leaves `release` permissive,
+because abandoning a claim with dirt in the tree is legitimate and blocking it would push lanes to discard work
+rather than announce it. The suite found two things about my own fixture first: the cleanliness branch is
+unreachable unless HEAD already names the path, so the fixture needs a real content change, and deliberate dirt has
+to be restored before the lease block since a lease is granted only on a clean tree. Both failures were mine, not
+the code's, which is the normal outcome when a test is written before the behaviour is read.
