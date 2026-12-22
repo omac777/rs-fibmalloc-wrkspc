@@ -337,6 +337,137 @@ fn plain_identifier_is_whole_span_sam() {
 }
 
 #[test]
+fn a_span_written_as_an_object_id_is_not_a_name_sam() {
+    // The screen's Rust branch asked only whether a span was made of identifier characters, so a bare commit
+    // reference quoted in prose (`implemented in `1feff79``) was read as a claim that a function named `1feff79`
+    // exists at the cited line. Neither Rust nor C++ can declare such a name: an identifier has to begin with a
+    // letter or an underscore. That is the whole justification for the rule, and it is why the rule is stated in
+    // terms of the leading character rather than of any particular set of ids.
+    assert_eq!(quote::plain_identifier("249d239"), None, "digit-led: not a name");
+    assert_eq!(quote::plain_identifier("1u"), None, "too short to be a name anyway");
+    assert_eq!(
+        quote::plain_identifier("get_cycles"),
+        Some("get_cycles"),
+        "an ordinary name is unaffected"
+    );
+    assert_eq!(
+        quote::plain_identifier("_private"),
+        Some("_private"),
+        "a leading underscore is legal in both languages, so it stays claimable"
+    );
+    // A letter-led hex string is a *valid* identifier shape (`a03e39e` could name something), so the leading-
+    // character rule deliberately does not decline it. Those cases are prose quoting a commit id, and they are
+    // fixed by editing the prose, not by teaching the screen to read hex: a rule that declined all-hex runs
+    // would also silence a real symbol that merely happened to be spelled in hex digits.
+    assert_eq!(
+        quote::plain_identifier("a03e39e"),
+        Some("a03e39e"),
+        "letter-led stays on the screen; the shape alone is not proof of an id"
+    );
+}
+
+#[test]
+fn object_id_spans_retire_a_captured_claim_without_blinding_the_screen_sam() {
+    // Parity constraint, not cosmetics. The eight captured verdicts over commit references are live claims: the
+    // prose still literally cites the coordinate and still literally carries the token, so `claim_states` calls
+    // them `Written` and the gate then demands the screen re-report them. Suppressing them in the accept path
+    // alone would therefore fail the subsequence assert. The retirement has to come from the same rule the
+    // screen applies, which is what this plants.
+    let dir = scratch("decline-claims");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "documented by `arena.rs:3188` in `249d239`\n\
+         the note on `arena.rs:528` was rewritten in `a03e39e`\n\
+         `release_run_for` at `arena.rs:3188` is the real claim\n",
+    );
+    let v = |line: u32, cite: &str, ident: &str| quote::CapturedVerdict {
+        doc: "docs-sam/d.md".into(),
+        line,
+        cite: cite.into(),
+        ident: ident.into(),
+        span: None,
+        note: "absent_from_file".into(),
+        raw: format!(
+            "QUOTE_MISMATCH docs-sam/d.md:{line} -> {cite} [{ident}] not on or near that line (absent_from_file)"
+        ),
+    };
+    let (live, retired) = quote::claim_states(
+        &dir,
+        &[
+            v(1, "arena.rs:3188", "249d239"),
+            v(2, "arena.rs:528", "a03e39e"),
+            v(3, "arena.rs:3188", "release_run_for"),
+        ],
+    );
+    assert_eq!(
+        retired,
+        vec![(v(1, "arena.rs:3188", "249d239"), quote::ClaimState::NotAName)],
+        "the digit-led claim retires with its reason; the letter-led hex and the real name do not"
+    );
+    assert_eq!(
+        live.iter().map(|c| c.ident.clone()).collect::<Vec<_>>(),
+        vec!["a03e39e", "release_run_for"],
+        "declining a shape must not quietly retire everything that looks hexadecimal"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn screen_declines_an_object_id_span_on_a_rust_target_sam() {
+    // End to end: the span that produced a verdict before the rule produces none now, while a genuine
+    // fabrication on the same line is still caught. Without the second half this test would pass for a screen
+    // that had simply stopped comparing anything.
+    let dir = scratch("decline-screen");
+    // The definition sits far below both coordinates so the +-12 window cannot rescue either claim.
+    let mut body = String::from("line one\n");
+    for i in 2..40 {
+        body.push_str(&format!("padding {i}\n"));
+    }
+    body.push_str("pub fn release_run_for() {}\n");
+    let rep = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &body,
+        "arena.rs:1",
+        "documented in `249d239` and implemented by `release_run_for`",
+    );
+    assert_eq!(
+        rep.spans, 1,
+        "only the name is a symbol claim; the id is not counted at all"
+    );
+    assert_eq!(
+        rep.mismatches()
+            .iter()
+            .map(|m| m.ident.clone())
+            .collect::<Vec<_>>(),
+        vec!["release_run_for".to_string()],
+        "the name is absent from the cited region, and declining the id did not remove that finding"
+    );
+
+    // The same line with the citation moved onto the definition: the name is then satisfied and the id is
+    // still declined, so the line yields no verdict and no span.
+    let rep2 = screen_line(
+        &dir,
+        "fibmalloc-core/src/arena.rs",
+        &body,
+        &format!(
+            "arena.rs:{}",
+            body.lines()
+                .position(|l| l.contains("release_run_for"))
+                .expect("definition present")
+                + 1
+        ),
+        "documented in `249d239` and implemented by `release_run_for`",
+    );
+    assert_eq!(rep2.spans, 1, "the id contributes no span in either position");
+    assert_eq!(
+        rep2.mismatch, 0,
+        "the name is on the cited line; only the id was ever in question"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
 fn is_expression_span_sam() {
     // Keyed on the whole span holding ANY non-identifier character (`case "$span" in * [!A-Za-z0-9_]*)`, `:341`).
     // `ArenaChunk::` is an expression span under that test: the `::` are non-identifier characters. Being an

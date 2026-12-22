@@ -72,10 +72,10 @@ pub const RULE: &str = concat!(
     "  1. the line holds exactly one numbered citation: a second `file:NN`, any unnumbered `file.rs`\n",
     "     mention, or a range `:a-b` / list `:a,b` disables the check for the whole line;\n",
     "  2. the line is not a table row (leading `|`) and carries no `citation-check:ignore`;\n",
-    "  3. against a Rust target the whole span is one bare identifier of 4+ characters, so `foo`,\n",
-    "     `__x_bar`, `arena.rs:6109`, and `a.b` raise no claim while `window_of` does; against a C++\n",
-    "     target any 4+ character identifier counts if it starts `__`, or is ALL_CAPS_WITH_UNDERSCORE\n",
-    "     standing in parenthesised position;\n",
+    "  3. against a Rust target the whole span is one bare identifier of 4+ characters not starting with\n",
+    "     a digit, so `foo`, `__x_bar`, `arena.rs:6109`, `a.b`, and `249d239` raise no claim while\n",
+    "     `window_of` does; against a C++ target any 4+ character identifier counts if it starts `__`,\n",
+    "     or is ALL_CAPS_WITH_UNDERSCORE standing in parenthesised position;\n",
     "  4. the identifier must then occur as a whole word (GNU `grep -Fqw`) on the cited line or\n",
     "     within +-12 lines of it.\n",
     "\n",
@@ -475,10 +475,33 @@ pub fn cxx_accepts_token(span: &str, t: &Token<'_>) -> bool {
     !t.id.bytes().any(|c| c.is_ascii_lowercase())
 }
 
+/// Whether a span could be the name of anything in a Rust or C++ source tree.
+///
+/// One addition to the shell's text: a span cannot begin with a digit. Neither Rust nor C++ can declare such a
+/// name, so a citation quoted beside a bare `249d239` cannot be a symbol claim at all, only a commit reference
+/// the prose chose to put in backticks. The shell's bracket expression `[A-Za-z0-9_]` admitted a leading digit,
+/// so the port inherited that and reported documentation commit references as fabricated symbols. Declining them
+/// removes a class of verdict that could never have been true rather than tolerating drift.
+///
+/// The test is the leading character and nothing else. A letter-led hex run such as `a03e39e` has a legal
+/// identifier shape and could genuinely name something, so it stays on the screen; that case is prose quoting an
+/// id, and it is fixed by editing the prose. Going further and declining every hexadecimal-looking run would
+/// silence a real symbol merely because its spelling happened to use six digits and a letter.
+///
+/// Both accept branches agree on this by construction: the C++ rule requires a leading `_` or an ASCII capital,
+/// so it never accepted a digit-led token either. That is why [`claim_states`] can retire a captured claim on
+/// this shape alone without knowing which branch produced it.
+fn name_shaped(span: &str) -> bool {
+    !span.starts_with(|c: char| c.is_ascii_digit())
+}
+
 /// The Rust-target rule, unchanged since before the C++ widening (`:386-389`): the whole span must be a bare
 /// identifier of at least four characters, and not an internal symbol.
 pub fn plain_identifier(span: &str) -> Option<&str> {
     if span.is_empty() || span.chars().any(|c| !is_ident_char(c)) {
+        return None;
+    }
+    if !name_shaped(span) {
         return None;
     }
     if span.chars().count() < 4 {
@@ -1037,6 +1060,12 @@ pub enum ClaimState {
     CitationGone,
     /// The line still cites the coordinate but no longer quotes the claimed identifier.
     SymbolGone,
+    /// The claimed span cannot be the name of anything, so the screen no longer treats it as a symbol claim.
+    ///
+    /// Distinct from [`ClaimState::SymbolGone`], which means the prose moved. Here the prose is unchanged and the
+    /// screen's rule got narrower, and saying so keeps a rule change reviewable instead of showing up as
+    /// unexplained vanishing claims. See [`plain_identifier`].
+    NotAName,
 }
 
 impl ClaimState {
@@ -1072,6 +1101,12 @@ pub fn claim_states(
             None => ClaimState::SiteGone,
             Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
             Some(site) if !word_matches(site, &c.ident) => ClaimState::SymbolGone,
+            // The screen would decline this span today whatever the prose says, because the span names nothing
+            // that either language could declare. Retiring it here rather than leaving it live is what keeps
+            // the accept path and the obligation set in step: a rule narrowed in the screen has to narrow the
+            // capture's demands by the same amount, in the same direction, or parity becomes a demand to
+            // reproduce a finding the screen no longer believes in.
+            Some(_) if !name_shaped(&c.ident) => ClaimState::NotAName,
             Some(_) => ClaimState::Written,
         };
         if state.is_live() {
