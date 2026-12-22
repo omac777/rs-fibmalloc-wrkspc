@@ -157,10 +157,16 @@ check got tests, and a stale count in guidance is the same drift the rest of thi
 **`land` names the last commit that touched the path, not HEAD.** So you can commit a batch in logical groups and
 land them one at a time, in any order, after later groups are committed. Before this, `land` required HEAD itself to
 touch the path. Commit a second group before landing the first and the first was unlandable, and the escape hatch that
-offered itself was `release`, which logs a drop rather than a landing and silently omits work that had actually been
-committed and pushed. The cleanliness check still means the landed blob is the version in the working tree.
-Attribution no longer proves your commit is the newest one in the repository, and it never proved you did not batch:
-the width ceiling is what governs that.
+offered itself was a bare `release`, which leaves no commit reference in the ledger at all. The cleanliness check
+still means the landed blob is the version in the working tree. Attribution no longer proves your commit is the newest
+one in the repository, and it never proved you did not batch: the width ceiling is what governs that.
+
+**Reading the ledger: a `RELEASE` line is not by itself a drop.** `do_land` releases the claim before writing its
+`LAND` line, so every landing logs a `RELEASE` first. A drop is a `RELEASE` with no `LAND` at the same timestamp *and*
+`removed=1`; `removed=0` means the path was not held, and still logs. Audit with the pairing and the count, never the
+verb alone, because scanning for `RELEASE` finds almost only landings. The history file is
+`$(git rev-parse --git-common-dir)/fiblocks-sam/history.log`, and it is per repository, so the workspace board and the
+library board are separate ledgers.
 
 Then append your state to the `working on` / `completed` / `touched` rows in
 `docs-sam/team-file-status-sam.md`, and say so to the other workers. Never run `cargo fmt` across the package when

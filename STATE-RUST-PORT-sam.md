@@ -1489,11 +1489,27 @@ mutation happened* is the kind of detail that makes a later reader distrust the 
 
 **The evidence move then surfaced a third board hole, by hitting it.** The attribution guard written above named HEAD
 and verified HEAD touched the path, so committing a batch in logical groups made every group but the newest
-unlandable. `mutate.rs` (429f97b) and `AGENTS.md` (2bfcbf1) both refused to land once a later group was committed. The
-alternative the board offered was `release`, which writes a RELEASE line and no commit, so the ledger would have
-recorded committed, tested, pushed work as a lane dropping its claim. That is worse than an incomplete record: `land`
-versus `release` is the board's only way to tell certified from abandoned, and the error is one-directional, so every
-future audit of the history undercounts what was landed. Fixed in the library at e25256c. `rev` is now
+unlandable. `mutate.rs` (429f97b) and `AGENTS.md` (2bfcbf1) both hit it once a later group was committed. `AGENTS.md`
+is the one the ledger proves: `RELEASE dromedary AGENTS.md removed=1` at 06:03:45Z with no LAND beside it, a real gap
+of about seven minutes before the fix let it land at its own commit. The script edit was on disk from 06:06:49Z and
+e25256c was not committed until 06:11:12Z, so the repair ran against an uncommitted working-tree fix, which is worth
+saying because it is the ordering a reader would otherwise assume the other way. A *refused* land writes nothing at
+all, which is why the blocked `mutate.rs` attempts leave no trace; its only evidence is that the land at 429f97b
+shows up at 06:10:54, nearly eighteen minutes after the commit.
+
+The remedy was `release`, and the reason it is bad for the record is subtler than I first wrote it, so here is the
+version I checked rather than the one I guessed. `do_land` calls `do_release` before writing its LAND line, so a
+RELEASE line is not by itself a mark of abandonment. Every landing in this history is preceded by one: 85 LANDs among
+100 RELEASEs on the workspace board. Of the 15 RELEASEs with no LAND at the same timestamp, 11 name a path with
+`removed=1` and are real drops, and 4 are `removed=0`, releasing something not held, which still logs. So the ledger
+can distinguish certified from abandoned, but only by pairing on timestamp and reading the count, not by the verb.
+I had written that a release "reads *lane dropped its claim*", and that phrasing appears nowhere in the script or the
+log: invented, and invented inside a section whose subject is not inventing things. The real risk is narrower and still
+worth the fix: a lane pushed to `release` by an unlandable path produces a lone `RELEASE removed=1`, which is the same
+shape as genuine abandonment, so the distinction survives only if the reader does the pairing. The fix removes the
+pressure that produces the ambiguous shape.
+
+Fixed in the library at e25256c. `rev` is now
 `git log -1 --format=%H -- "$path"`, the last commit that touched the path, falling back to HEAD only when there is no
 history, which is the untracked case. The relaxation is safe for a reason worth stating rather than assuming: the
 named commit contains the path by construction, the cleanliness check still proves the path equals the working tree,
