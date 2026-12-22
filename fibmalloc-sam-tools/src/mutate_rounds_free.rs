@@ -32,7 +32,7 @@
 //!
 //! # Battery
 //!
-//! The runner is `--lib` (see `Runner::default`, `mutate.rs:1410`-`:1411`), so the oracles are unit tests.
+//! The runner is `--lib` (see `Runner::default`), so the oracles are unit tests.
 //! `release_` now selects 47 tests and `pop_` (a substring, so it also matches every `ts_pop_` case) 58 in
 //! total; libtest ORs the filters, so the union is the battery. One correction to a prior note here: an earlier
 //! draft claimed the free path had *no* integration-level coverage, and a revision of it then called
@@ -120,21 +120,55 @@
 //! equivalences, labelled with the source arguments above), and seven real gaps: `slot index sign dropped`,
 //! `retire arm ignores frozen`, `cap bound dropped`, `temporal key always class`, `quarantine frozen gate
 //! dropped`, `pop retire flag flipped`, `ts_pop retire flag flipped`. Each gap now has a dedicated killing
-//! test in `arena_test.rs` (seven tests, named in the doc comment above each): interior-offset refusal
-//! (dev-profile OOB panic on the mutant), frozen-retiring-direct drop, over-128-MiB direct drop, unclassed
+//! test in `arena_test.rs` (seven tests, named in the doc comment above each): interior-offset refusal,
+//! frozen-retiring-direct drop, over-128-MiB direct drop, unclassed
 //! temporal memo keyed by rank, frozen retiring whole grant kept out of quarantine, and the mirrored
 //! park-versus-quarantine witnesses for the two wrapper retire flags. Re-sweep after the relabels and the
 //! gap tests: **killed=31, survived=4, bad=0, skipped=0, restored=yes** over a 58-test battery, and the four
 //! survivors are exactly the four labelled equivalences (`scrub value dropped`, `size source flipped`,
 //! `ts_pop null guard dropped`, `huge tombstone dropped`), no unlabelled survivor. Each gap kill was witnessed
 //! by its dedicated test and no other: interior offset -> `release_refuses_an_interior_offset_within_a_classed_run`
-//! (KILLED-RUNTIME, the mutant reaches `live[usize::MAX]` and panics in dev), frozen retiring direct ->
+//! (KILLED-RUNTIME, the mutant reaches `live[usize::MAX]` and aborts on the array bounds check), frozen retiring direct ->
 //! `release_drops_a_frozen_retiring_direct_rather_than_parking_it`, over-cap direct ->
 //! `release_drops_an_over_cap_direct_instead_of_caching_it`, temporal key ->
 //! `release_clears_an_unclassed_temporal_memo_by_its_rank_key`, quarantine gate ->
 //! `release_does_not_quarantine_a_frozen_retiring_whole_grant`, and the wrapper flags ->
 //! `pop_parks_a_whole_grant_rather_than_quarantining_it` / `ts_pop_quarantines_a_whole_grant_rather_than_parking_it`.
 //! The re-sweep was the last gate; see STATE 11.15.
+//!
+//! # The same sweep under release
+//!
+//! Both recorded numbers above were measured in the default `test` profile, and the table had just been written
+//! when `FIBMALLOC_MUTATE_PROFILE=release` became available, so the whole round was re-run through it. Result:
+//! **`killed=31, survived=4, bad=0, skipped=0, restored=yes`**, `equivalences asserted: 4`, baseline 58 ok,
+//! identical to the table above **mutant for mutant across all 35 rows** (verified by parsing both logs and
+//! comparing status per name, not by eyeballing the totals), and `arena.rs` restored byte-for-byte against a
+//! saved md5.
+//!
+//! That run falsified the one annotation in this file that leaned on profile behaviour. An earlier draft said the
+//! interior-offset kill was a *dev-profile OOB panic*. It is not, and the reason is worth keeping: `has` reads
+//! `self.live[slot]` where `live` is `[AtomicU8; RUN_SLOTS]` (`runs.rs:301`), and a Rust array bounds check is
+//! **not** a `debug_assert!`. It is emitted in every profile unless `-C bounds-checks=off` is passed, which this
+//! tree does nowhere. Confirmed directly rather than from the language rule: the release test artifact carries
+//! the `index out of bounds` panic strings, and the release sweep names
+//! `release_refuses_an_interior_offset_within_a_classed_run` as the killing test instead of reporting an
+//! aborted process. Dropping `i < 0 ||` therefore turns -1 into `usize::MAX` and aborts in both profiles.
+//!
+//! Two rows differ in *evidence*, not verdict, and the difference is inside the harness's own reporting. For
+//! `owner guard always refuses` and `persistent early return`, the dev row claims one more failing test than it
+//! lists names for (30 claimed / 29 listed, 9 claimed / 8 listed) while the release row's claim matches its list
+//! exactly (29/29, 8/8). The listed names are the same set in both profiles, so which tests catch the mutant is
+//! not profile-dependent. The count and the names come from two different readers (`test result:` summaries are
+//! summed by `test_result_re`, names come from `^test NAME ... FAILED` lines via `failed_line_re`), so any
+//! explanation has to be about one reader seeing a failure the other did not. A process that dies by signal is
+//! the obvious candidate and RESIZE 11.11 saw the mirror image of it, but I did not verify that here: the raw
+//! per-mutant output is not kept, and pinning it needs a name filter the harness does not expose as an env var.
+//! So it is recorded as an open detail in the harness's own reporting, not as a finding about the allocator. It
+//! changes no verdict, in either direction.
+//!
+//! The four `[equiv]` labels also hold under release: all four survive there too, so none of them was a
+//! dev-only survival. They are equivalences by construction (the source arguments are in the notes above each
+//! mutant), which is the stronger claim, and the release run is consistent with it. See STATE 11.17.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
