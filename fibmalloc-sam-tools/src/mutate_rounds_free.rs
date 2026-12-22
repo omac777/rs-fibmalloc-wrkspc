@@ -160,10 +160,14 @@
 //! exactly (29/29, 8/8). Neither reader was wrong about its own input: the count comes from summing `test result:`
 //! summaries, the names come from per-test lines, and the per-test reader was anchored on
 //! `^test NAME ... FAILED`. libtest puts an annotation between the name and the dots for a `#[should_panic]` test,
-//! so it prints `test NAME - should panic ... FAILED` and the anchor skipped it. Reproduced by hand, by applying
-//! the mutant's exact one-byte change to a scratch copy of `arena.rs` and running the same dev battery: the
-//! summary said `30 failed`, the old pattern found 29, and the line it dropped was
-//! `release_refuses_a_cache_bin_outside_the_array - should panic ... FAILED`. That test carries
+//! so it prints `test NAME - should panic ... FAILED` and the anchor skipped it. Reproduced by hand: the library
+//! board was taken, each mutant's exact one-byte change applied to the real `arena.rs`, and the same dev battery
+//! run: the summary said `30 failed`, the old pattern found 29, and the line it dropped was
+//! `release_refuses_a_cache_bin_outside_the_array - should panic ... FAILED`. `arena.rs` was then restored and
+//! md5-confirmed at `20312f1539cb925456081d5e426caa45`. The capture is tracked, at
+//! `tests/data/mutate-ownerguard-dev-sam.log` and `tests/data/mutate-persistent-dev-sam.log`, and
+//! `captured_dev_logs_now_name_every_test_they_count_sam` reads them, so the 29-versus-30 split stays checkable
+//! after scratch is wiped. The test it dropped carries
 //! `#[cfg_attr(debug_assertions, should_panic)]`, so it passes under release and the annotated FAILED line never
 //! appears there, which is exactly why dev disagreed with itself and release agreed. Fixed in `failed_line_re`
 //! by tolerating the annotation slot, with a gate test; the recorded verdicts were never at risk, because both
