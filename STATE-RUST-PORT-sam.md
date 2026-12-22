@@ -1388,8 +1388,11 @@ line, `sweep` tallies it into `report.masked` and flags the row `BASELINE`, and 
 `mask_against_baseline` was accurate here where my prose was not. The damage is subtler than invisibility: `is_kill`
 matches only the four Killed variants, so a mutant genuinely caught by an annotated test scores as *not killed*,
 and a row can read BASELINE when the honest answer is KILLED. It would have been visible as a label and wrong as a
-verdict. The fix matters for the next round, not this one. Worth noting the shape of that error: I wrote "proving
-nothing, invisibly" into a commit message and two status rows before checking, and the code contradicted it. The
+verdict. The fix matters for the next round, not this one. Worth noting the shape of that error: the claim went
+into commit df762b9's message as "proved nothing, with no signal in the report", and into three prose drafts as
+"invisibly" / "on invisible evidence", all of it written before I had opened the reporting code. The commit message
+is the one that shipped unqualified; each of the three had the correction in place before it landed, and reading
+them back to find out which had really gone out wrong produced two more misstatements in this very paragraph. The
 under-crediting version is less dramatic and is the one that is true.
 
 **The fix** is one regex, `^test (\S+)(?: - [^\n]+?)? \.\.\. FAILED`, tolerant of the slot, with the name captured

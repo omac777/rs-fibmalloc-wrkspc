@@ -26,18 +26,17 @@ unverified statements - including claims about my own tools that were wrong in t
   the wrong place, and a note that says "robust" without naming the guard is the same error dressed up.
 
 - **Adjectives in a claim about behaviour are unaudited until the behaviour is read.** I wrote that a MASKED row
-  "would have graded MASKED and proved nothing, with no signal in the report" into commit df762b9's message, and
-  "invisibly" into STATE and the status row, the last of these written before I had opened the reporting code -
-  which prints
+  "invisibly" into three prose drafts and "no signal in the report" into commit df762b9's message, all of it
+  written before opening the reporting code, which prints
   `MASKED name : detail`, tallies it, and flags the row `BASELINE`. The part that survives checking is narrower and
   less dramatic: `is_kill` matches only the four `Killed` variants, so the row is *visible* and merely not
   *counted as a kill*. "Invisibly", "silently", "no signal" are verdicts about the report, and the report is a
   function you can read in ten seconds. Same session, same shape: `rg --no-matches` and `Report::gaps_block` were
-  both invented names I typed before checking they existed. The one that actually shipped unqualified is the commit
-  message; by the time STATE and the status row landed they carried the correction, and the round note never
-  carried the error. Reading back to find out which of my own claims had really landed, I mis-stated it twice more -
-  "proves nothing, invisibly" (a splice of two different phrasings) and "three prose files" (two, and both flagged).
-  The lesson is the checking, not the count.
+  both invented names I typed before checking they existed. Checking which version ever shipped: `git show` on every
+  landed blob finds the claim only in df762b9's commit message. STATE, the status row, and the round note were all
+  corrected before their commits went in, and `rg -c invisib` on the pre-session versions is clean, so nothing
+  landed as a claim. That is the useful part - the error was caught by reading the code, and only the message is
+  stuck with it.
 
 ## 2. Do not write shell or Python harnesses
 
