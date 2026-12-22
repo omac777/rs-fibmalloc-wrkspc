@@ -154,6 +154,14 @@ throwaway repo (`bash rs-fibmalloc/scripts/locks-sam-test-sam.sh` prints a `pass
 run while a real claim is held. I do not put its assertion count here on purpose: it grew the moment the land
 check got tests, and a stale count in guidance is the same drift the rest of this file warns about.
 
+**`land` names the last commit that touched the path, not HEAD.** So you can commit a batch in logical groups and
+land them one at a time, in any order, after later groups are committed. Before this, `land` required HEAD itself to
+touch the path. Commit a second group before landing the first and the first was unlandable, and the escape hatch that
+offered itself was `release`, which logs a drop rather than a landing and silently omits work that had actually been
+committed and pushed. The cleanliness check still means the landed blob is the version in the working tree.
+Attribution no longer proves your commit is the newest one in the repository, and it never proved you did not batch:
+the width ceiling is what governs that.
+
 Then append your state to the `working on` / `completed` / `touched` rows in
 `docs-sam/team-file-status-sam.md`, and say so to the other workers. Never run `cargo fmt` across the package when
 another lane has uncommitted files - format your own paths.

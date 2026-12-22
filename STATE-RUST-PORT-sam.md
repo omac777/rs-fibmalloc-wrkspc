@@ -1442,7 +1442,8 @@ right to edit a set of files"), then raised the commit ceiling from 3 to a defau
 one lane holds the ball and may extend it to a set (`SET_MAX`), any other lane is denied while it is held, and
 `land` still demands a `--sweep` reason past `LAND_MAX_FILES`. Serialisation moved from per-file to per-lane, which
 is strictly stronger against the collision that actually happened. `scripts/locks-sam-test-sam.sh` is new and
-durable, 38 assertions (33 at first writing, +5 when the land check below was found), self-contained in a temp repo; it found that the bare-invocation help was `sed -n '22,34p'`
+durable, 38 assertions (33 at first writing, +5 when the land check below was found; 42 after 11.18's land fix added
+section 14 and rewrote section 11), self-contained in a temp repo; it found that the bare-invocation help was `sed -n '22,34p'`
 a hardcoded range into the file I was editing, so my own header growth had silently turned `--help` into prose.
 Now marker-based. It also found the sweep-wedge risk: naively the ball rule lets a late claimer block a lease
 holder's next file, so the holder checks exact paths instead. `board_num` clamps and rejects junk because both
@@ -1485,3 +1486,43 @@ mechanism wrong in the reassuring direction: I edited the real file, took the li
 rather than damaging nothing at all. `mutate_rounds_free.rs` carries both its tracked-log pointer and this
 contradiction's removal in one commit (e0e40cb), and it is worth stating plainly because a wrong claim about *where a
 mutation happened* is the kind of detail that makes a later reader distrust the numbers.
+
+**The evidence move then surfaced a third board hole, by hitting it.** The attribution guard written above named HEAD
+and verified HEAD touched the path, so committing a batch in logical groups made every group but the newest
+unlandable. `mutate.rs` (429f97b) and `AGENTS.md` (2bfcbf1) both refused to land once a later group was committed. The
+alternative the board offered was `release`, which writes a RELEASE line and no commit, so the ledger would have
+recorded committed, tested, pushed work as a lane dropping its claim. That is worse than an incomplete record: `land`
+versus `release` is the board's only way to tell certified from abandoned, and the error is one-directional, so every
+future audit of the history undercounts what was landed. Fixed in the library at e25256c. `rev` is now
+`git log -1 --format=%H -- "$path"`, the last commit that touched the path, falling back to HEAD only when there is no
+history, which is the untracked case. The relaxation is safe for a reason worth stating rather than assuming: the
+named commit contains the path by construction, the cleanliness check still proves the path equals the working tree,
+and no commit after the last toucher can have touched the path, so the path equals the named commit's version. The
+check that *was* being made, "HEAD is the commit that landed this file," is given up knowingly. And what attribution
+was never doing, which my commit message initially claimed before I tested it: preventing batching. One commit spanning
+ten files still passes attribution for all ten, because that commit does contain each of the ten paths; if anything
+the fix makes quiet batching marginally easier, since all ten now name the same commit instead of nine being refused.
+`LAND_MAX_FILES` plus its recorded `--sweep` reason is the batching guard, and the code comment says that at the point
+where the opposite claim would be tempting.
+
+Suite went 38 assertions to 42 (`pass=42 fail=0`). Section 11 had to be rewritten rather than extended, which is the
+more instructive part: it asserted that landing a tracked file whose newest commit did not name it prints `does not
+touch`, and that is exactly the behaviour being removed, so a passing test had become a test of the bug. It now covers
+an untracked path, where there is no commit to name and last-toucher selection genuinely cannot help. Section 14 is
+new and lands a file whose commit is not HEAD, greps the LAND line out of `$(git rev-parse --git-common-dir)
+/fiblocks-sam/history.log`, and asserts the recorded hash is the file's own commit rather than HEAD. Full hash on
+purpose: `git rev-parse --short` width varies, so a message-based assertion would break on an unrelated reword. Then
+it re-claims, dirties the file while HEAD is elsewhere, and asserts the land still refuses and still keeps the claim.
+`git log -1 -- path` also simplifies history, which mattered enough to check rather than read about, because
+`git show --name-only` prints nothing for a merge and a merge returned as last toucher would make every such path
+unlandable. A throwaway repo with a `--no-ff -X ours` merge returned the ordinary parent commit with one parent and a
+non-empty file list, so no special case was added. Verified live by landing `AGENTS.md` at 2bfcbf1 and `mutate.rs` at
+429f97b, the two files the old rule had blocked; `AGENTS.md` section 6 now documents the rule instead of the old one.
+
+**One thing this session proved about the size rule without meaning to.** `LAND_MAX_FILES` counts files, not lines. My
+lesson 32 commit is 30 lines in one file and passed with no `--sweep`, so the 30-line ceiling is enforced by judgement
+and by nothing on the board. It is the mirror image of the ceiling itself, which counts files and ignores lines. A
+limit that guards the dimension the other one ignores is not a ceiling on the risk, it is a ceiling on one axis of
+it. Not fixed: the knob exists because the ball made wide batches impossible, and treating a one-file 30-line commit
+as a violation would only train lanes to reach for `--sweep` until the reason stops meaning anything. Recorded so
+nobody cites the limit as though it bounded commit size.
