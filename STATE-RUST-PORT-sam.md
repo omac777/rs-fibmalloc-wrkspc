@@ -1046,8 +1046,8 @@ where the corruption is contained. Inside one `#[test]` I do control -> drain ->
 outside -> grow-altitude serve in a fixed order, because two separate `#[test]`s would let the drain
 race the control (no cross-test ordering).
 
-**Baseline not moved, checked not assumed.** The new binary is `--lib`-invisible (`mutate.rs:1420`
--`:1422`), so the RESIZE sweep cannot collect it. `cargo test --lib resize_ -- --list` still reports
+**Baseline not moved, checked not assumed.** The new binary is `--lib`-invisible (`Runner::args` pushes `--lib`,
+so an integration-test binary is never collected), so the RESIZE sweep cannot collect it. `cargo test --lib resize_ -- --list` still reports
 exactly the 16 recorded tests, and a full `FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=resize`
 sweep re-ran in 81.65s to `killed=9 survived=3 bad=0 skipped=0 restored=yes` on a `16 ok` baseline,
 with `arena.rs` restored byte-for-byte. (A first attempt looked green in 0.00s; that was the
@@ -1354,3 +1354,75 @@ two refs were removed and the run after, while `out_of_range=0`, `unresolved=0`,
 were unchanged. So a wrong-but-in-range line number is a soft count here, and with 768 of them a new one is
 undetectable by eye. Both refs now name `Runner::default` without a coordinate, which cannot go stale.
 Practical rule: inside the tools crate, cite a symbol, not a line.
+
+### 11.18 05:00Z - the count-versus-names gap was a libtest annotation the harness could not see
+
+11.17 left that as "an open detail in the harness's own reporting" with a candidate cause (a process dying by
+signal) that I had explicitly *not* verified. It was wrong, and pinning it was worth an hour because the same
+blind spot reaches the verdict logic, not only the prose.
+
+**How it was pinned, without new features.** The sweep keeps no per-mutant raw output and `options_from_env` never
+populates `SweepOptions.names`, so 11.17 concluded that reproducing it needed harness work. It did not: both
+mutants are one-byte edits, so I took the library board, applied each edit by hand to `arena.rs`, and ran the same
+dev battery shape (`mitts test -p fibmalloc-core --lib -- release_ pop_`) capturing the raw output. `arena.rs` was
+restored from a saved baseline and md5-confirmed at `20312f1539cb925456081d5e426caa45`, matching the certified
+copy, and a clean baseline run confirmed the tree was whole again.
+
+**The cause.** libtest puts an annotation between the name and the dots for a `#[should_panic]` test. It prints
+`test NAME - should panic ... FAILED`. `failed_line_re` was anchored on `^test (\S+) \.\.\. FAILED`, so it skipped
+those lines. The count and the names come from two different readers, `test_result_re` summing the summary lines
+versus `failed_line_re` collecting the per-test lines, which is why a row could say `30 test(s) failed` and then
+list 29 names. Measured on the captured bytes with `rg`: old pattern 29, new pattern 30, summary 30. Same for
+`persistent early return`, 8 versus 9 against a summary of 9. The dropped test in both cases is
+`release_refuses_a_cache_bin_outside_the_array`, which carries `#[cfg_attr(debug_assertions, should_panic)]`, so
+the annotated FAILED line only appears in dev. That is the whole profile asymmetry: not a different set of tests
+catching the mutant, only a different set of lines being *legible*.
+
+**Why no recorded verdict was at risk, and why that is luck rather than safety.** `mask_against_baseline` returns
+early when the baseline holds no failing names, and both sweeps ran clean (`baseline: SURVIVED (tests ran, 58 ok)`,
+zero pre-existing failures, zero MASKED rows in either log), so masking was inert and the counts could not have
+moved a status. But `failing_tests` feeds the baseline too, via `read_baseline`, and `Status::Masked` is not a kill.
+On a tree that already failed one plain test, a mutant whose only *new* failure was annotated would have produced
+an empty `fresh` and been graded `Masked`. That is *not* silent - `Report::text` prints a `MASKED name : detail`
+line, `sweep` tallies it into `report.masked` and flags the row `BASELINE`, and the doc comment on
+`mask_against_baseline` was accurate here where my prose was not. The damage is subtler than invisibility: `is_kill`
+matches only the four Killed variants, so a mutant genuinely caught by an annotated test scores as *not killed*,
+and a row can read BASELINE when the honest answer is KILLED. It would have been visible as a label and wrong as a
+verdict. The fix matters for the next round, not this one. Worth noting the shape of that error: I wrote "proving
+nothing, invisibly" into a commit message and two status rows before checking, and the code contradicted it. The
+under-crediting version is less dramatic and is the one that is true.
+
+**The fix** is one regex, `^test (\S+)(?: - [^\n]+?)? \.\.\. FAILED`, tolerant of the slot, with the name captured
+bare so baseline equality still matches. Two things I checked rather than assumed. The slot is delimited by a
+newline, not a dot: a scratch probe showed `#[ignore]` does *not* use that slot at all (it prints
+`test NAME ... ignored, reason. with a period`, reason after the status), so the earlier draft's claim that
+`ignore` shares the annotation shape was false and is corrected. And the corpus logs contain exactly one slot
+value, ` - should panic`. `annotated_failure_lines_are_not_invisible_to_the_name_list_sam` asserts the annotated
+FAILED line is listed, an annotated pass and an ignore are not, the name comes back bare, period-bearing
+annotation text still yields the name, and a dirty baseline plus a new annotated failure stays KILLED rather than
+MASKED. That test caught a bug in itself first: the canned libtest output was written with `\`-continuations and
+no `\n`, so Rust joined it into one line and the assertion saw zero names. A test that passes for the wrong reason
+is the 11.16 failure mode inside the gate.
+
+11.17's own warning then fired on me. Adding the doc comment and test shifted `mutate.rs` by ~168 lines, which made
+the live `mutate.rs:2473` in `AGENTS.md` and `mutate.rs:1420` in STATE point at a closing brace and a blank line.
+Both are now symbol citations (`full_sweeps_enabled()`, `Runner::args`). The `1410` reference inside 11.17's
+write-up of *this* bug is left as a line number on purpose: it is describing the stale range that existed then,
+which is history, not a pointer to follow. Worth knowing where the corpus ends, since it is narrower than "the
+repo": `repo::root()` is the tools crate's parent, the library checkout, so the three workspace-root prose files
+are never scanned - wolf's `bare-citation-sam.sh` finds them via `git -C "$PROJECT_DIR/.." ls-files`, the Rust
+screen does not.
+
+**Process: the board's one-file rule was producing the failure the board exists to prevent.** `mutate.rs`, its
+gate test, and three prose files are one change; the rule let me hold one of them, so I *did* edit the test file
+before I could claim it. The user removed the constraint ("let's take it away... one worker may hold the ball, the
+right to edit a set of files"), then raised the commit ceiling from 3 to a default of 10 with a knob to 100. Now:
+one lane holds the ball and may extend it to a set (`SET_MAX`), any other lane is denied while it is held, and
+`land` still demands a `--sweep` reason past `LAND_MAX_FILES`. Serialisation moved from per-file to per-lane, which
+is strictly stronger against the collision that actually happened. `scripts/locks-sam-test-sam.sh` is new and
+durable, 33 assertions, self-contained in a temp repo; it found that the bare-invocation help was `sed -n '22,34p'`
+a hardcoded range into the file I was editing, so my own header growth had silently turned `--help` into prose.
+Now marker-based. It also found the sweep-wedge risk: naively the ball rule lets a late claimer block a lease
+holder's next file, so the holder checks exact paths instead. `board_num` clamps and rejects junk because both
+bounds feed `[ -gt ]`, where a parse error exits non-zero and reads as "not over the limit", disabling the guard.
+See library `fibmalloc-phase4-ordering-sam.md` lesson 31.

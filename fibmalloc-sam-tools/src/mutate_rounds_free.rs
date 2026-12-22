@@ -154,17 +154,26 @@
 //! `release_refuses_an_interior_offset_within_a_classed_run` as the killing test instead of reporting an
 //! aborted process. Dropping `i < 0 ||` therefore turns -1 into `usize::MAX` and aborts in both profiles.
 //!
-//! Two rows differ in *evidence*, not verdict, and the difference is inside the harness's own reporting. For
+//! Two rows differ in *evidence*, not verdict, and the cause is now pinned inside the harness itself. For
 //! `owner guard always refuses` and `persistent early return`, the dev row claims one more failing test than it
 //! lists names for (30 claimed / 29 listed, 9 claimed / 8 listed) while the release row's claim matches its list
-//! exactly (29/29, 8/8). The listed names are the same set in both profiles, so which tests catch the mutant is
-//! not profile-dependent. The count and the names come from two different readers (`test result:` summaries are
-//! summed by `test_result_re`, names come from `^test NAME ... FAILED` lines via `failed_line_re`), so any
-//! explanation has to be about one reader seeing a failure the other did not. A process that dies by signal is
-//! the obvious candidate and RESIZE 11.11 saw the mirror image of it, but I did not verify that here: the raw
-//! per-mutant output is not kept, and pinning it needs a name filter the harness does not expose as an env var.
-//! So it is recorded as an open detail in the harness's own reporting, not as a finding about the allocator. It
-//! changes no verdict, in either direction.
+//! exactly (29/29, 8/8). Neither reader was wrong about its own input: the count comes from summing `test result:`
+//! summaries, the names come from per-test lines, and the per-test reader was anchored on
+//! `^test NAME ... FAILED`. libtest puts an annotation between the name and the dots for a `#[should_panic]` test,
+//! so it prints `test NAME - should panic ... FAILED` and the anchor skipped it. Reproduced by hand, by applying
+//! the mutant's exact one-byte change to a scratch copy of `arena.rs` and running the same dev battery: the
+//! summary said `30 failed`, the old pattern found 29, and the line it dropped was
+//! `release_refuses_a_cache_bin_outside_the_array - should panic ... FAILED`. That test carries
+//! `#[cfg_attr(debug_assertions, should_panic)]`, so it passes under release and the annotated FAILED line never
+//! appears there, which is exactly why dev disagreed with itself and release agreed. Fixed in `failed_line_re`
+//! by tolerating the annotation slot, with a gate test; the recorded verdicts were never at risk, because both
+//! sweeps ran against a clean baseline (`baseline: SURVIVED (tests ran, 58 ok)`, zero pre-existing failures) and
+//! masking is inert on an empty baseline, so no row could have been graded MASKED at all. What the
+//! bug did was hide a killing test from the detail string, and in any future run with a pre-existing failure it
+//! would have under-credited a verdict: `Masked` is printed and tallied, so the row is visible, but `is_kill`
+//! does not count it, so a mutant caught only by an annotated test would read BASELINE where the honest answer
+//! is KILLED. Harness bug, not a finding about the allocator: the mutant was
+//! killed either way, and the list of tests that caught it is the same in both profiles.
 //!
 //! The four `[equiv]` labels also hold under release: all four survive there too, so none of them was a
 //! dev-only survival. They are equivalences by construction (the source arguments are in the notes above each
