@@ -1368,6 +1368,25 @@ dev battery shape (`mitts test -p fibmalloc-core --lib -- release_ pop_`) captur
 restored from a saved baseline and md5-confirmed at `20312f1539cb925456081d5e426caa45`, matching the certified
 copy, and a clean baseline run confirmed the tree was whole again.
 
+**Then I moved the evidence, because I had made it disposable.** The capture first went to two scratch logs. 11.17
+records this exact failure: 11.11's release re-run used `FIBMALLOC_MUTATE_CMD` pointed at a wrapper whose only copy
+was `$SCRATCH/cargo-release-sam.sh`, "and scratch is disposable, so the recorded RESIZE release numbers were not
+reproducible from the tree." I wrote that sentence and then produced numbers that could only be re-checked from
+scratch. Both logs are now tracked, at
+`fibmalloc-sam-tools/tests/data/mutate-ownerguard-dev-sam.log` and
+`fibmalloc-sam-tools/tests/data/mutate-persistent-dev-sam.log`, with the absolute build root replaced by the literal
+`REPO`. That substitution is my convention, not an existing one; the four logs already in `tests/data/` carry no
+`/home/fedora` path because none of them is a verbatim capture (`quote-full-sam.log` is a hand-authored oracle with a
+provenance header, `bare-shell-sam.log` records `check-bare-citations` verdicts against repo-relative paths).
+The substitution changes only the prefix: applying `s|…/rs-fibmalloc-wrkspc/rs-fibmalloc|REPO|g` to the scratch
+originals (md5 `d2a748ab…`, `89f81fb3…`) reproduces the tracked bytes with a zero-line diff, and the tracked copies
+hash differently (`1664107f…`, `4e626f24…`) for that reason alone.
+`captured_dev_logs_now_name_every_test_they_count_sam`
+reads those files and asserts the invariant the report violated: 30 and 9 names, the annotated test present, and
+`classify_output`'s own detail string agreeing with its list. It also asserts the *old* pattern finds fewer names in
+those bytes, which is what keeps the test honest: if a future libtest stops emitting the annotation slot, the logs
+stop reproducing the bug and the test says so instead of passing on text that exercises nothing.
+
 **The cause.** libtest puts an annotation between the name and the dots for a `#[should_panic]` test. It prints
 `test NAME - should panic ... FAILED`. `failed_line_re` was anchored on `^test (\S+) \.\.\. FAILED`, so it skipped
 those lines. The count and the names come from two different readers, `test_result_re` summing the summary lines
@@ -1440,3 +1459,29 @@ rather than announce it. The suite found two things about my own fixture first: 
 unreachable unless HEAD already names the path, so the fixture needs a real content change, and deliberate dirt has
 to be restored before the lease block since a lease is granted only on a clean tree. Both failures were mine, not
 the code's, which is the normal outcome when a test is written before the behaviour is read.
+
+**Two more, invented the same way, in the paragraph about not trusting recalled specifics.** I wrote that
+`AGENTS.md` cited `mutate.rs:1420`. It does not, and never did: `git log -S'1420' -- AGENTS.md` is empty. The real
+citation was ``mutate.rs:1421`-`:1422``, and `0117b9e` converted it to a symbol, so no `mutate.rs` line number
+survives in that file. I mangled digits I had read minutes earlier, which is the `1636` error again (that one lives
+in `docs-sam/team-file-status-sam.md`, not in STATE, so even my pointer to it was loose). Then I added that
+`AGENTS.md` keeps exactly one line citation, for the `;` rule. `rg` finds a dozen-plus across `arena.rs`, `va.rs`,
+`region.rs`, `run-gates-sam.sh` and others, and the `;` bullet cites no file and no line at all. Four wrong
+statements in two paragraphs: `1420` invented, "exactly one line citation" invented, a pointer to the `1636` error
+that named the wrong file, and a first draft of the paragraph above that credited 11.11 with the lesson while the
+sentence is 11.17's - accurate only after both halves were put back together, since 11.11 ran the sweep through the
+wrapper and 11.17 recorded why that made the numbers unreproducible. Each was caught the same way and cost one
+command: run it instead of describing it. The AGENTS bullet this section produced deliberately avoids a count, and
+this paragraph says "a dozen-plus" rather than a number, because writing the bullet added a citation and turned my
+own "fifteen" into a stale claim one edit later. A count in prose about not trusting counts was the last trap here.
+
+**A landed contradiction, found while editing the round note.** `mutate_rounds_free.rs` said the reproduction applied
+the one-byte change "to a scratch copy of `arena.rs`", which contradicts this section and is the false one. The
+battery is a `cargo test` invocation and its own log reports its build root as
+`…/rs-fibmalloc-wrkspc/rs-fibmalloc/target/debug`, so the mutant had to be in the tracked source tree for the binary
+to contain it. The scratch directory holds `arena-baseline-sam.rs` at exactly md5 `20312f1539cb925456081d5e426caa45`,
+the name and content the account above implies; I hashed it rather than recalling it. So the note had the
+mechanism wrong in the reassuring direction: I edited the real file, took the library board for it, and restored it,
+rather than damaging nothing at all. `mutate_rounds_free.rs` carries both its tracked-log pointer and this
+contradiction's removal in one commit (e0e40cb), and it is worth stating plainly because a wrong claim about *where a
+mutation happened* is the kind of detail that makes a later reader distrust the numbers.

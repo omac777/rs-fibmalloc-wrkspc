@@ -38,6 +38,15 @@ unverified statements - including claims about my own tools that were wrong in t
   landed as a claim. That is the useful part - the error was caught by reading the code, and only the message is
   stuck with it.
 
+- **A recalled number is not evidence either, and digits are the easiest thing to invent.** Writing up the fix above
+  I claimed `AGENTS.md` cited `mutate.rs` at line 1420, and that the file kept exactly one line citation. Neither was
+  true: `git log -S'1420' -- AGENTS.md` is empty, and the file carries a dozen-plus citations across `arena.rs`,
+  `va.rs`, `run-gates-sam.sh` and others. The real reference was the range 1421-1422, and `0117b9e` removed it, so I
+  had mangled a number I read minutes earlier and then generalised from it. Adjectives get checked because they read
+  as opinions; a four-digit number reads as a fact, which is why it survives longer. This bullet deliberately does
+  not state how many line citations `AGENTS.md` holds, because writing one here changed that count. Quote a symbol,
+  or run the `rg`.
+
 ## 2. Do not write shell or Python harnesses
 
 Rust only. The rule is not asceticism: `fibmalloc-sam-tools/Cargo.toml` already carries `regex`, `nom`,
