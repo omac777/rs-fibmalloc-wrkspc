@@ -1228,3 +1228,42 @@ reorder and `mutate_alloc_sam.rs`, neither touched this round, both non-fatal pe
 row 4 used: a mutation sweep plus named unit tests, with the arm's guard exits each witnessed, and no level-1
 matrix. That is honest about what row 2 does and does not have: the level-0 slice, the release_/pop_ unit
 battery (47 `release_`, 58 `pop_`-substring), and a sweep whose only survivors are provable equivalences.
+
+### 11.16 01:22Z - the first full pipeline run caught a clippy error I had missed, and why
+
+11.5 records that `run-gates-sam.sh` (the four-profile pipeline) had never been run on this code by me. After
+row 2 landed I ran it, and it failed: `clippy=101 clippy_cold=101`. The stage is `mitts clippy --workspace
+--all-targets -D warnings`, run from `rs-fibmalloc`, so its scope is the `fibmalloc-core` **test target**. The
+error was in the gap tests I added at `e2eaf84`: the `assert!(d.capacity as usize > ...)` in
+`release_drops_an_over_cap_direct_instead_of_caching_it`, where `capacity` is already `usize`, so
+`unnecessary_cast` is a hard error under `-D warnings`. Three sibling asserts I added also exceeded
+`max_width=100` and left `cargo fmt -p fibmalloc-core` reporting drift.
+
+**My verification had been the wrong scope, not a false claim in the repo.** 11.15 says the library suite is
+421 passed and the tools suite is clean, and both are true; 11.15 never says clippy is clean. The overstatement
+was in my chat summary: I ran `cargo clippy -p fibmalloc-sam-tools --tests`, got a clean finish, and reported
+"clippy clean". But the gate that matters is workspace `--all-targets`, and the one crate whose test target the
+gate actually lints for `-D warnings` (`fibmalloc-core`) is the one I had not linted. A green on a subset of
+targets is a green on that subset. This is the same failure class 11.10 named for the RESIZE oracle, reached
+from the other side: the check I trusted was narrower than the property it stood in for. Fix at library
+`87b327c` (drop the cast, run the project's own `cargo fmt -p fibmalloc-core`, which reads
+`rs-fibmalloc/rustfmt.toml` with `use_small_heuristics = "Max"`); re-landed on the library board with the
+**full path** string, which is the other defect this session found.
+
+**Board hygiene: adopt and land with the identical path string, or the row leaks.** I had adopted
+`arena_test.rs` (basename) at 22:09 but landed `fibmalloc-core/src/arena_test.rs` (full path) at 23:46; the
+land's `do_release` does an exact `awk` match on the table, so it removed 0 rows and left a stale claim that
+`list` showed as `claims=1` an hour later. The land itself was correct (the commit is real and pushed), only
+the ledger row was orphaned. Cleared it with an explicit `release arena_test.rs` (removed=1), then acquired and
+landed the fix by full path, confirming `list` reports `no claims held` afterward. The rule the board assumes
+but does not enforce: the path you pass to `acquire` and to `land` must be byte-identical.
+
+**Re-run after the fix: the whole pipeline is green, first time it has ever fully passed.** Fatal fields all
+zero, no `assertions=FAILED` suffix: `test=0 clippy=0 clippy_cold=0 release=0 linker=0 doc=0 features=0
+footprint=0 banner=0 citations=0 (5111 checked) bare=0 (9244 in 57 files) orphan=0 pins=0 coordination=0
+gate_tests=0 (300 passed) gate_clippy=0`. Two fields stay non-zero by design and are not failures: `fmt` is the
+library fmt now clean at 0, and `gate_fmt=1` is the pre-existing tools-crate `lib.rs` reorder plus
+`mutate_alloc_sam.rs` drift (11.9 records both as deliberately left, non-fatal). `stale_lanes=2` is
+informational, not the coordination `VIOLATION` (that needs `collisions>0`, which is 0): it is two old detached
+sweep worktrees (`mutate-head-sam` 113 behind, `mutate-verify-sam` 114 behind) left from earlier rounds, not
+live claims. Library pushed `87b327c`, workspace gitlink bumped `03f0c74`, both synced, both boards drained.

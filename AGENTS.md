@@ -385,3 +385,27 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   the second filter is rejected outright as an unexpected argument, which I hit with a hand-typed command.
   A round with two test families needs both filters or one family silently has no oracle, and its mutants
   survive for the wrong reason - which no per-mutant line in the report distinguishes from a true GAP.
+
+
+## 12. Lessons from the FREE round (2026-12-22, row 2 breadth)
+
+- **Verify a gate at the same scope the gate runs.** I ran `cargo clippy -p fibmalloc-sam-tools --tests`, got
+  a clean finish, and reported "clippy clean". The pipeline then failed at `clippy=101` because the actual
+  gate is `mitts clippy --workspace --all-targets -- -D warnings` run from `rs-fibmalloc`, whose members are
+  `fibmalloc-core` and (via the workspace-root manifest) `fibmalloc-sam-tools`, and the real error sat in the
+  library's **test target**, the one place a tools-crate-only run cannot see. A subset green is a subset
+  claim. Run the gate at its own scope, or state the narrower scope in the report and do not extend it to
+  "clean".
+- **Adopt and land with the identical path string; the board will not catch a mismatch.** `do_release` does
+  an exact `awk` match on the table, so adopting `arena_test.rs` (basename) and later landing
+  `fibmalloc-core/src/arena_test.rs` (full path) leaves a stale row: `list` still reports `claims=1` even
+  though the commit is real and pushed. The land itself succeeds and the history shows the correct SHA, so
+  the leak only surfaces an hour later when the next `acquire` is refused. Clear it explicitly with
+  `release <the exact basename you adopted>`. Best practice: use the same full path for every board verb on
+  one file, or pick the basename once and stick with it, do not mix.
+- **Cold clippy on a warm cache proves nothing; look for units_checked.** The lesson text is in the script's
+  own comment (line 21 area) but I relearned it: the first clippy re-run after the fix finished in 0.12s with
+  no `Checking` line at all, which reads like a pass and is a cache hit. The cold re-run in a fresh target dir
+  took 12.29s and printed `Checking fibmalloc-core`; that one is evidence. A green fast path on a warm dir
+  can be a green *nothing ran* path, and the only cheap disambiguation is a `Checking` line or the wall-clock
+  it took to not-print one.
