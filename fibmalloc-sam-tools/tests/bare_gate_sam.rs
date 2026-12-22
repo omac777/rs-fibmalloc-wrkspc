@@ -1766,6 +1766,9 @@ const POST_CAPTURE_FILES: &[&str] = &[
     "fibmalloc-core/tests/uc02_realloc_test.rs",
     "fibmalloc-core/tests/uc_slice_test.rs",
     "scripts/crust-probe-2c-sam.rs",
+    // The board suite, added when the one-file rule became the one-ball rule. Listed here rather than exempted:
+    // the sweep really does scan it, and the point of this list is that a newly swept file has to be declared.
+    "scripts/locks-sam-test-sam.sh",
 ];
 
 /// The sweep set the port must produce, as a *set* rather than a number: every captured file still in the tree,

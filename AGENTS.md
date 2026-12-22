@@ -25,6 +25,14 @@ unverified statements - including claims about my own tools that were wrong in t
   true in the opposite direction. A note that says "dev-only" invites a reader to trust the wrong thing in
   the wrong place, and a note that says "robust" without naming the guard is the same error dressed up.
 
+- **Adjectives in a claim about behaviour are unaudited until the behaviour is read.** I wrote that a MASKED row
+  "proves nothing, invisibly" into a commit message and three prose files before opening the reporting code, which
+  prints `MASKED name : detail`, tallies it, and flags the row `BASELINE`. The part that survives checking is
+  narrower and less dramatic: `is_kill` matches only the four `Killed` variants, so the row is *visible* and merely
+  not *counted as a kill*. "Invisibly", "silently", "proves nothing" are verdicts about the report, and the report
+  is a function you can read in ten seconds. Same session, same shape: `rg --no-matches` and `Report::gaps_block`
+  were both invented names I typed before checking they existed.
+
 ## 2. Do not write shell or Python harnesses
 
 Rust only. The rule is not asceticism: `fibmalloc-sam-tools/Cargo.toml` already carries `regex`, `nom`,
@@ -118,15 +126,32 @@ bash rs-fibmalloc/scripts/locks-sam.sh acquire <path> "<note>" --adopt   # --ado
 ```
 
 `list` is the board. Running the script bare prints usage text, which reads like an empty board and is not.
-One active file per worker is the intended constraint, not an obstacle. Then append your state to the
-`working on` / `completed` / `touched` rows in `docs-sam/team-file-status-sam.md`, and say so to the other
-workers. Never run `cargo fmt` across the package when another lane has uncommitted files - format your
-own paths.
+
+**The ball, not the file.** One lane holds the ball at a time, and that lane holds the right to edit a *set* of
+files (up to `SET_MAX`, default 10); every other lane is denied until it is handed back. The earlier rule was one
+active file per worker, and it backfired exactly once: a fix whose engine change, gate test, and prose all move
+together could not be held as a unit, so the next file got edited while unclaimable, which is the unannounced edit
+the register exists to prevent. Serialisation is now per-lane rather than per-file, which is stronger against the
+collision that actually happened, not weaker. `land` releases one file and keeps the ball; `release` with no path
+gives the whole set back. A commit past `LAND_MAX_FILES` (default 10, overridable to 100) still needs a `--sweep
+"<reason>"` that goes into history. `scripts/locks-sam-test-sam.sh` exercises all of it, 33 assertions, in its own
+temp repo, so it is safe to run while a real claim is held.
+
+Then append your state to the `working on` / `completed` / `touched` rows in
+`docs-sam/team-file-status-sam.md`, and say so to the other workers. Never run `cargo fmt` across the package when
+another lane has uncommitted files - format your own paths.
 - **A denied `acquire` does not stop a `;`-chained command, and the board cannot protect a file you edit after
   it refuses you.** `locks: DENIED` goes to stderr and the shell moves on, so `acquire X; echo >> X` edits a
   file you were just told you do not hold. Chain with `&&`, or check the exit status, before any write. Cost me
   a stray line in `mutate_rounds_free.rs`; caught it the same command, restored it against a saved copy, and
   confirmed the md5 matched the certified bytes, so no commit was affected.
+- **Never write `rg -r` meaning recursive.** `-r` is *replace*: it takes the next argument as a replacement string
+  and rewrites the match text it prints. I did it twice in one session. The second one passed `n` as the
+  replacement, so every hit for `locks-sam.sh` printed as `ln.sh`, and I went looking for a script that did not
+  exist and nearly cited it into a document. Recursive is the default, so ask for nothing: `rg -n` for lines,
+  `rg -l` for file names, `rg -q` to test silently. A grep whose output looks authoritative and is actually a
+  substitution is worse than no grep, because it invites you to stop checking. Note that this entry first shipped
+  with `rg --no-matches`, a flag I invented; `rg --help` says it does not exist. Same failure, one layer down.
 
 ## 5. Runtime budget: you are co-tenant with the koji web server on this RISC-V box
 
@@ -315,7 +340,7 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   those numbers came from a dirty tree, exactly like the `104` quote pin. The corrected pair (461 / 455, from the
   13:45Z logs) is self-consistent by the same arithmetic. Prefer a delta that *explains itself* over a delta you
   can narrate, and say which of the two you did.
-- **A sweep that exits 0 in 0.00s did not run.** `full_sweeps_enabled()` (`mutate.rs:2473`-`:2474`) returns false
+- **A sweep that exits 0 in 0.00s did not run.** `full_sweeps_enabled()` returns false
   when `FIBMALLOC_MUTATE_FULL` is unset, so the round self-skips and prints a line that reads like a pass. I
   nearly recorded a RESIZE re-sweep off such a run. Trust a sweep only when it reports a wall-clock cost and a
   baseline count it actually built per mutant, not a bare `0 ok`-shaped green.
