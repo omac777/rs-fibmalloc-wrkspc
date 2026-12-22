@@ -1140,6 +1140,62 @@ fn baseline_mask_moves_only_pre_existing_failures_out_of_the_kill_sam() {
 }
 
 #[test]
+fn annotated_failure_lines_are_not_invisible_to_the_name_list_sam() {
+    // A `#[should_panic]` test that fails prints `test NAME - should panic ... FAILED`, with the annotation in a
+    // slot between the name and the dots. The count of failures comes from the `test result:` summary while the
+    // names come from the per-test lines, so skipping the annotated shape made one row claim `30 test(s) failed`
+    // and then list 29 names. Captured shape reproduced from a hand-applied `owner guard always refuses`.
+    const ANNOTATED: &str = "running 12 tests\n\
+        test plain_one ... FAILED\n\
+        test annotated_one - should panic ... FAILED\n\
+        test annotated_ok - should panic ... ok\n\
+        test skipped_one - should panic ... ignored\n\
+        test result: FAILED. 8 passed; 2 failed; 1 ignored; measured\n";
+    let names = failing_tests(ANNOTATED);
+    assert_eq!(
+        names,
+        vec!["plain_one".to_string(), "annotated_one".to_string()],
+        "the annotated FAILED line must be listed, and neither an annotated pass nor an ignore"
+    );
+
+    // The slot is delimited by the newline rather than by a dot, because a reason carrying a period must not
+    // reintroduce the blind spot. Verified shape: libtest prints the ignore reason AFTER the status
+    // (`test NAME ... ignored, reason. with a period`), so it never lands on a FAILED line; `should panic` is the
+    // annotation that occupies the slot before the dots. The tolerant arm is still written to survive a period
+    // there, so if libtest ever moves that text the name does not silently disappear again.
+    assert_eq!(
+        failing_tests("test dotted_one - should panic. yes ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"),
+        vec!["dotted_one".to_string()],
+        "annotation text containing a period still yields the bare name"
+    );
+
+    // The name must come back bare. `mask_against_baseline` matches names against the baseline by equality, so
+    // returning `annotated_one - should panic` would never line up with the same test on either side.
+    assert!(
+        failing_tests(ANNOTATED)
+            .iter()
+            .all(|n| !n.contains("should panic") && !n.contains("...")),
+        "the annotation is not part of the test path"
+    );
+
+    // A dirty baseline is where an invisible annotated failure could change a verdict rather than just a detail
+    // string: the annotated mutant failure is absent from `fresh`, the plain one is covered, and an empty `fresh`
+    // means MASKED, which `is_kill` does not count. With the annotated line visible the same input stays a kill.
+    let dirty = Baseline {
+        failing: vec!["plain_one".to_string()],
+        ..Baseline::default()
+    };
+    let (status, fresh, masked) = mask_against_baseline(&dirty, Status::KilledRuntime, ANNOTATED);
+    assert_eq!(
+        status,
+        Status::KilledRuntime,
+        "a new annotated failure is a kill, not a masked pre-existing one"
+    );
+    assert_eq!(fresh, vec!["annotated_one".to_string()]);
+    assert_eq!(masked, vec!["plain_one".to_string()]);
+}
+
+#[test]
 fn sweep_with_baseline_reports_pre_existing_failures_instead_of_killing_on_them_sam() {
     // End to end through the loop: call 1 is the baseline, so the canned sequence shifts by one. With every
     // mutant run failing only `alpha`, a no-baseline sweep would report a fully killed round while the round

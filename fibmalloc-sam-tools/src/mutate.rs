@@ -1647,14 +1647,43 @@ fn compile_re() -> &'static Regex {
     })
 }
 
+/// libtest's failure line, tolerant of the annotation slot.
+///
+/// The shape is `test NAME ... STATUS`, but for a test carrying `#[should_panic]` libtest inserts an annotation
+/// between the name and the dots: `test NAME - should panic ... FAILED`. A pattern anchored on `NAME ...` skips
+/// those. Two consequences, of different weight. The visible one is a row whose count and name list disagree:
+/// `failing_tests` supplies the names while the count comes from summing `test result:` lines, so the same mutant
+/// reads `30 test(s) failed` followed by 29 names. Measured on `arena.rs` with `owner guard always refuses`
+/// reproduced by hand: the summary says `30 failed`, the old pattern found 29, and the one it dropped is
+/// `release_refuses_a_cache_bin_outside_the_array`, whose attribute is `#[cfg_attr(debug_assertions,
+/// should_panic)]`, so it fails in dev only. That is exactly where the two recorded rows disagreed and the release
+/// rows agreed with themselves.
+///
+/// The second consequence needs a dirty baseline to bite, because `mask_against_baseline` returns early when
+/// `failing` is empty. If the tree already fails a plain test and a mutant additionally fails only an annotated
+/// one, the annotated failure is absent from `fresh`, `fresh` comes back empty once the plain name is covered, and
+/// the row is graded MASKED, which `is_kill` does not count. An annotated test is invisible on both sides, since
+/// `read_baseline` uses this same function, so it can neither be credited to a mutant nor recorded as pre-existing.
+/// Neither sweep that produced the recorded numbers was hit by it: both baselines ran clean (`baseline: SURVIVED
+/// (tests ran, 58 ok)`) and neither log contains a MASKED row, so the damage was confined to two detail strings.
+///
+/// The slot is matched up to a newline, not a dot, so annotation text containing a period cannot reintroduce the
+/// blind spot. Measured rather than assumed: the corpus logs show ` - should panic` as the only annotation before
+/// the dots, and a scratch probe showed `#[ignore]` does not use that slot at all. It prints
+/// `test NAME ... ignored, reason. with a period`, with the reason after the status, and an ignored test cannot
+/// fail, so no FAILED line carries it (forcing them with `--include-ignored` runs them as plain tests). The captured
+/// name stays bare because `mask_against_baseline` compares names against the baseline list by equality.
 fn failed_line_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)^test (\S+) \.\.\. FAILED").expect("failed test regex is valid")
+        Regex::new(r"(?m)^test (\S+)(?: - [^\n]+?)? \.\.\. FAILED").expect("failed test regex is valid")
     })
 }
 
 /// The test names a run reported as failing, so a report can say *which* assertion bit.
+///
+/// Names only, without the annotation, so a name collected here compares equal to the same name collected from
+/// the baseline run and `Baseline::covers` matches on string equality.
 pub fn failing_tests(out: &str) -> Vec<String> {
     failed_line_re()
         .captures_iter(out)
