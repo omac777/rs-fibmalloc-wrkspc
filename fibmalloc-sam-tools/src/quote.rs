@@ -1091,9 +1091,26 @@ impl ClaimState {
 /// really is on the cited line and the claim drops out of the obligation set on its own, with no constant to
 /// edit and no exemption to declare.
 ///
-/// The test is literal and deliberately weaker on the safe side: the site line has to contain the citation as
-/// written and the identifier as a whole word (`grep -Fqw`, [`word_matches`]). Anything looser would let a
-/// paraphrase count as a retired claim, which is how a screen going blind reads as prose having moved.
+/// Two things a naive version of that gets wrong, both found by measurement rather than by reading, and both
+/// reachable by ordinary doc repair:
+///
+/// * **A moved sentence reads as a retired claim.** Liveness keyed on the captured line number means inserting
+///   one line anywhere above a claim detaches it from its site, and the gate reports it as prose that moved.
+///   Measured: adding a single comment line near the top of one document retired 5 unrelated claims and the
+///   parity test still passed. So a claim whose recorded site no longer supports it is *re-anchored* to a line
+///   in the same document that does, and the returned claim carries that line, which is the line the screen
+///   will report. Re-anchoring can only ever move a claim back into the obligation set, so it cannot be used to
+///   hide a finding: it turns the silent-green case above into a demand that the new site be reported.
+/// * **One quotation vouching for two claims.** A line may assert the same identifier twice (`` `unlink_run`
+///   and `unlink_run` ``), and the screen reports it twice, so the capture holds two claims with one key.
+///   A boolean per line lets either of them be satisfied by the same span and cannot notice the difference.
+///   Liveness therefore counts assertions and spends them: a group of claims can be satisfied only up to the
+///   number of assertions the document makes for that citation and identifier, and the surplus retires.
+///
+/// The test stays literal and deliberately weak on the safe side: the citation has to appear as written, and the
+/// identifier as a whole word inside a span the accept path would read ([`asserts_claim_count`]). Anything looser
+/// would let a paraphrase count as a retired claim, which is how a screen going blind reads as prose having
+/// moved.
 pub fn claim_states(
     root: &Path,
     claims: &[CapturedVerdict],
@@ -1101,11 +1118,15 @@ pub fn claim_states(
     let mut live = Vec::new();
     let mut retired = Vec::new();
     let mut cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    // Remaining assertions per (doc, cite, ident), in line order. Built on first use, spent on each claim that
+    // consumes it. `usize::MAX` is never used as a capacity, so a zero here means spent rather than absent.
+    let mut spare: HashMap<(String, String, String), Vec<usize>> = HashMap::new();
     for c in claims {
         let lines = cache
             .entry(c.doc.clone())
             .or_insert_with(|| crate::citation::read_lines(&root.join(&c.doc)).ok());
-        let state = match lines.as_ref().and_then(|l| l.get(c.line as usize - 1)) {
+        let site = lines.as_ref().and_then(|l| l.get(c.line as usize - 1));
+        let state = match site {
             None => ClaimState::SiteGone,
             Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
             Some(site) if !line_is_screened(site, &c.cite) => ClaimState::NotScreened,
@@ -1120,13 +1141,78 @@ pub fn claim_states(
             Some(site) if !asserts_claim(site, &c.cite, &c.ident) => ClaimState::SymbolGone,
             Some(_) => ClaimState::Written,
         };
-        if state.is_live() {
-            live.push(c.clone());
-        } else {
-            retired.push((c.clone(), state));
+        if !state.is_live() {
+            // Re-anchoring is tried only for a site that fails, and a claim whose span the screen has stopped
+            // reading as a name is never re-anchored: no line in any document asserts it, so searching would
+            // cost a scan to reach the same answer and would blur the reason it retired.
+            if matches!(state, ClaimState::NotAName) {
+                retired.push((c.clone(), state));
+                continue;
+            }
+            match spend(&mut spare, lines.as_deref(), c) {
+                Some(line) => live.push(at_line(c, line)),
+                None => retired.push((c.clone(), state)),
+            }
+            continue;
+        }
+        // A live site still has to be able to pay for the claim, because the capture may hold two claims with
+        // this key and the document may only make one assertion of it. The line spend returns is used rather than
+        // the recorded one, since a claim that has already had its own line spent by an earlier twin is satisfied
+        // at whichever assertion it actually landed on, and the key parity matches has to name that line.
+        match spend(&mut spare, lines.as_deref(), c) {
+            Some(line) => live.push(at_line(c, line)),
+            None => retired.push((c.clone(), ClaimState::SymbolGone)),
         }
     }
     (live, retired)
+}
+
+/// This claim with its site line replaced by the line that now satisfies it.
+fn at_line(c: &CapturedVerdict, line: u32) -> CapturedVerdict {
+    let mut moved = c.clone();
+    moved.line = line;
+    moved
+}
+
+/// Spend one assertion of this claim from the document, preferring the line the capture recorded.
+///
+/// Returns the line the claim was satisfied at, one-based, or `None` when the document has no unspent assertion
+/// for it. Preferring the recorded line keeps a claim in place whenever it really is still where it was logged,
+/// so re-anchoring only ever fires for prose that actually moved.
+fn spend(
+    spare: &mut HashMap<(String, String, String), Vec<usize>>,
+    lines: Option<&[String]>,
+    c: &CapturedVerdict,
+) -> Option<u32> {
+    let key = (c.doc.clone(), c.cite.clone(), c.ident.clone());
+    if !spare.contains_key(&key) {
+        let counts = match lines {
+            None => Vec::new(),
+            Some(lines) => lines
+                .iter()
+                .map(|l| {
+                    // The citation has to be on the line for that line to be *this* claim's site. Without this
+                    // test a line screened for some other coordinate, which happens to quote the same word, would
+                    // pay for a claim it never made.
+                    if !l.contains(&c.cite) || !line_is_screened(l, &c.cite) {
+                        0
+                    } else {
+                        asserts_claim_count(l, &c.cite, &c.ident)
+                    }
+                })
+                .collect(),
+        };
+        spare.insert(key.clone(), counts);
+    }
+    let counts = spare.get_mut(&key).expect("just populated");
+    let recorded = (c.line as usize)
+        .checked_sub(1)
+        .filter(|i| *i < counts.len());
+    let at = recorded
+        .filter(|i| counts[*i] > 0)
+        .or_else(|| counts.iter().position(|n| *n > 0))?;
+    counts[at] -= 1;
+    Some(at as u32 + 1)
 }
 
 /// Whether the quote branch would reach a span on this line at all.
@@ -1182,17 +1268,38 @@ pub fn line_is_screened(line: &str, cite: &str) -> bool {
 /// The target language is read from the cited name rather than the resolved file, unlike the screen, because a
 /// capture records only what the author wrote.
 pub fn asserts_claim(line: &str, cite: &str, ident: &str) -> bool {
+    asserts_claim_count(line, cite, ident) > 0
+}
+
+/// How many separate claims a line makes for one identifier against one citation.
+///
+/// A count rather than a yes/no, because the screen's obligation is per *claim*, not per line: the prose
+/// `` `unlink_run` and `unlink_run` do not agree (`arena.rs:1840`) `` makes the same claim twice and the screen
+/// reports it twice, once from each span. A liveness model that could only answer "does this line assert it" has
+/// no way to notice that two captured claims were satisfied by one line, so it lets one surviving quotation
+/// vouch for a claim the prose dropped.
+///
+/// An upper bound for C++, not an equality: [`screen_cxx_span`] breaks after its first mismatching token, so one
+/// span yields at most one verdict however many identifiers it carries, which is why this counts spans. It cannot
+/// see which token broke, because a capture records no target file, so a span holding two mismatching names is
+/// counted once per name it mentions. That over-counts in the direction that keeps a claim owed, which is the
+/// safe side: it cannot retire a finding the screen still reports.
+pub fn asserts_claim_count(line: &str, cite: &str, ident: &str) -> usize {
     if is_cxx(cited_file(cite)) {
-        backtick_spans(line).into_iter().any(|span| {
-            span != cite
-                && cxx_tokens(span)
-                    .into_iter()
-                    .any(|t| t.id == ident && cxx_accepts_token(span, &t))
-        })
+        backtick_spans(line)
+            .into_iter()
+            .filter(|span| {
+                *span != cite
+                    && cxx_tokens(span)
+                        .into_iter()
+                        .any(|t| t.id == ident && cxx_accepts_token(span, &t))
+            })
+            .count()
     } else {
         backtick_spans(line)
             .into_iter()
-            .any(|span| span != cite && plain_identifier(span) == Some(ident))
+            .filter(|span| *span != cite && plain_identifier(span) == Some(ident))
+            .count()
     }
 }
 

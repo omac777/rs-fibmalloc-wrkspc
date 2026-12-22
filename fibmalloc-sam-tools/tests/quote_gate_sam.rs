@@ -3408,3 +3408,97 @@ fn a_claim_on_a_line_the_screen_never_reaches_is_not_owed_sam() {
     );
     fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+#[test]
+fn a_claim_that_moved_within_its_document_is_still_owed_sam() {
+    // Liveness used to key on the line number in the capture. That is not a property of the claim, it is a
+    // property of where the file happened to be when the log was taken, and every doc repair risks shifting it:
+    // adding one sentence above a citation moves every claim below it off its recorded site. Measured on the
+    // real tree, inserting a single comment line near the top of `fibmalloc-arena-config-sam.md` retired 5
+    // unrelated captured claims and the parity gate still passed, because a claim the tree never stopped
+    // asserting had been reclassified as prose that moved. Silent green is the one failure mode this gate exists
+    // to prevent, and the fix cannot be a wider tolerance: a repair must remain able to retire claims honestly.
+    //
+    // So a claim whose recorded site fails is re-anchored to any line in the same document that asserts it, and
+    // it comes back carrying that line, which is the line the screen will report against. Re-anchoring can only
+    // move a claim INTO the obligation set, never out of it.
+    let dir = scratch("re-anchor");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "filler line one\n\
+         filler line two now carries the claim: see `x.rs:1` for `ALPHA`\n\
+         the line the capture remembers, reworded and no longer quoting it\n",
+    );
+    let v = |line: u32, cite: &str, ident: &str| quote::CapturedVerdict {
+        doc: "docs-sam/d.md".into(),
+        line,
+        cite: cite.into(),
+        ident: ident.into(),
+        span: None,
+        note: "in_file".into(),
+        raw: format!(
+            "QUOTE_MISMATCH docs-sam/d.md:{line} -> {cite} [{ident}] not on or near that line (in_file)"
+        ),
+    };
+    // The claim was logged at line 3; the prose has since been rewritten and line 3 no longer quotes it. It is
+    // asserted at line 2. Old behaviour: retired as SymbolGone. New behaviour: live, at the line that asserts it.
+    let (live, retired) = quote::claim_states(&dir, &[v(3, "x.rs:1", "ALPHA")]);
+    assert!(
+        retired.is_empty(),
+        "a claim the document still asserts somewhere is not a retired claim: {retired:?}"
+    );
+    assert_eq!(
+        live.iter().map(|c| c.line).collect::<Vec<_>>(),
+        vec![2],
+        "and it is re-anchored to the line that actually makes it, because that is the line the screen reports"
+    );
+    // And a claim that is genuinely gone from the whole document still retires, with the reason it moved to:
+    // line 3 is a real line that cites nothing, so it is the citation that left, not the site.
+    let (live, retired) = quote::claim_states(&dir, &[v(3, "x.rs:1", "GONE")]);
+    assert!(live.is_empty());
+    assert_eq!(retired[0].1, quote::ClaimState::CitationGone);
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn one_assertion_cannot_pay_for_two_captured_claims_sam() {
+    // The capture holds two claims that share a key when a line quotes the same name twice against one
+    // citation: the screen visits each backtick span separately, so `` `unlink_run` and `unlink_run` `` at
+    // `` `arena.rs:1840` `` is two findings, and the real tree has seven such pairs. Liveness has to spend
+    // assertions rather than test them, or one surviving quotation vouches for a claim the prose dropped.
+    let dir = scratch("capacity");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "see `x.rs:1` for `ALPHA` and `ALPHA`\n\
+         see `x.rs:1` for `ALPHA` once\n",
+    );
+    let v = |line: u32| quote::CapturedVerdict {
+        doc: "docs-sam/d.md".into(),
+        line,
+        cite: "x.rs:1".into(),
+        ident: "ALPHA".into(),
+        span: None,
+        note: "in_file".into(),
+        raw: format!(
+            "QUOTE_MISMATCH docs-sam/d.md:{line} -> x.rs:1 [ALPHA] not on or near that line (in_file)"
+        ),
+    };
+    // Two claims, two assertions available (line 1 makes the pair, line 2 one more).
+    let (live, retired) = quote::claim_states(&dir, &[v(1), v(1)]);
+    assert_eq!(live.len(), 2, "the line really does assert it twice");
+    assert!(retired.is_empty());
+    // Three claims against the same key with only three assertions in the file: still fine, but the surplus
+    // has to be paid for out of real assertions, not out of the same span twice.
+    let (live, _) = quote::claim_states(&dir, &[v(1), v(1), v(1)]);
+    assert_eq!(
+        live.iter().map(|c| c.line).collect::<Vec<_>>(),
+        vec![1, 1, 2],
+        "the third claim is satisfied at the other line rather than by re-spending the first"
+    );
+    // A fourth claim has nothing left to attach to and retires as prose that moved, which is what it means.
+    let (live, retired) = quote::claim_states(&dir, &[v(1), v(1), v(1), v(1)]);
+    assert_eq!(live.len(), 3);
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].1, quote::ClaimState::SymbolGone);
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
