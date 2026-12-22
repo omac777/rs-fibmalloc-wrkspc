@@ -47,6 +47,14 @@ unverified statements - including claims about my own tools that were wrong in t
   bullet spells neither a count nor the `file`-colon-`line` form of the number it is about, because writing that
   citation here would make the claim about citations false, and a count would go stale on the next edit. Quote a
   symbol, or run the `rg`.
+- **Checking a figure does not stop you inventing an error in it.** The stale-lane note said the worktree gap grew by
+  about 32 commits in eleven hours. I resolved every drift number in that bullet to a commit index, found the two
+  intervals were 32 and 14, concluded the note's rate was wrong by half, and deleted the sentence. The sentence was
+  correct: it described one interval, and 32 was that interval. I had compared it against a later one the note never
+  claimed. This is harder to catch than inventing a number, because the command really was run and the data really was
+  true, so the check feels like it happened when only half of it did. Digits verified, inference fabricated. State what
+  a figure measures before judging whether it is stale, and when a note gives a number *and* an interval, re-derive
+  the interval from the number rather than from your memory of what the note should have said.
 
 ## 2. Do not write shell or Python harnesses
 
