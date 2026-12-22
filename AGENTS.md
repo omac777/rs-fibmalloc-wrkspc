@@ -338,6 +338,23 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   both pass and only a lost finding fails. A count floor (124 > 104) does not catch a screen gone blind on one
   citation; a per-claim rule does. Proven by deleting a single `munmap` ident from the screen and watching the
   gate name it.
+- **"Still asserted" has to mean "still quoted", judged by the screen's own accept path.** `claim_states` called a
+  captured claim live from `site.contains(cite) && word_matches(site, ident)`. That agreed with the screen only
+  while the screen had found a finding, because a `QuoteMismatch` is produced from a span that already passed the
+  span gates; on an `AbsentFromTarget` claim, which never saw a span gate, the two strings stay on the line as
+  prose long after the quoted form is gone. Measured against the remedies the screen prints for itself: moving the
+  citation retires a claim, dropping the backticks does not, adding a companion citation does not. Two of three
+  documented repairs would have left parity demanding a verdict no screen run can produce, so a doc-repair batch
+  fails the gate *for repairing*. `quote::asserts_claim` is now the single model. The parity test is what proved
+  the first two attempts at it wrong: requiring a span to contain its own citation retired 6 live claims, and
+  taking only the first accepted C++ token retired `__default_redzone`, whose verdict the screen still prints
+  because `screen_cxx_span` breaks after the first token that *mismatches*, not the first it accepts. Both errors
+  pointed the same way. A stricter liveness rule does not fail closed: it deletes obligations and reports green.
+- **Two checks on the same text should not share a grammar.** `unexplained_verdicts` keeps the weaker substring
+  test on purpose, even though `asserts_claim` now exists next to it. It is the only check that does not consult
+  the screen's accept path, so it can still see a screen that misparses a span. Reusing the stronger helper there
+  would have made the checker inherit the bugs of the thing it exists to catch, and it would have looked like
+  good de-duplication while doing it.
 - **A capture with no revision stamp is not evidence.** Every oracle needs the commit it came from in the file.
   `fibmalloc-sam-tools/tests/data/quote-full-sam.log` carries its provenance and the disagreement, measured, in a
   header comment. Anything that lives only under ignored `target/` is a one-machine claim: a fresh clone skips
