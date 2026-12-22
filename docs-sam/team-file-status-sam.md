@@ -117,7 +117,21 @@ errors in one session, all from writing down what I remembered instead of what I
   `uc01_sizes_test.rs`, `uc02_realloc_test.rs`, `uc_slice_test.rs` are all in `git ls-files` at library
   `912f6f3`. The hazard they carried was real (no history, so a cross-session overwrite is unrecoverable);
   it no longer applies.
-- Two stale lanes: `mutate-head-sam` (now **106** behind master) and `mutate-verify-sam` (**107**). They were
-  recorded as 74 and 75 behind at 01:44Z, so the gap grew by ~32 commits in eleven hours while neither lane
-  synced. Both are documented live harness worktrees, deliberately kept; their owners should `sync` or say
-  they are done with them.
+- Two stale lanes: `mutate-head-sam` and `mutate-verify-sam`. Drift measured now, by `git rev-list --count`: **120**
+  and **121** (independently re-confirmed by the gate runner's coordination stage, which prints STALE-by-120 and
+  STALE-by-121). Neither is ahead of master and neither has a stash. `2dc024b` is commit #231 and `6398c5d` #230, which
+  turns every historical drift figure in this note into something checkable rather than remembered: 74/75 implies
+  master was at #305 (`dc34129`), 106/107 at #337 (`912f6f3`, 21 Dec 12:20Z), 120/121 at #351 (`4617fa4`, 22 Dec
+  06:36Z). So the first interval was 32 commits and the second 14, and the older sentence here ("~32 commits in eleven
+  hours") was correct as written for the interval it described.
+  That is not what I assumed. My first draft of this bullet deleted it as "roughly wrong by half", having compared
+  305-to-337 against 337-to-351 and concluded the note had a bad rate. The note never claimed a rate; it described one
+  interval, and I replaced a true statement with a false correction about it. Same failure as the `1420` and
+  "lane dropped its claim" entries, one step further out: not inventing a number, but inventing an *error* in a
+  number that was already right, because checking the figure and then misinterpreting it feels like having checked.
+  Both worktrees are documented as deliberately kept; their owners should `sync` or say they are done.
+  Nothing unique lives in either
+  tree except four pre-split files in `mutate-verify-sam` (three match historical blobs, the fourth is an older
+  version of a tracked generator whose destination path the crate split moved). That is why leaving them costs
+  nothing, and it is also the reason not to delete them on my own initiative: the file that records them says they
+  are kept on purpose.
