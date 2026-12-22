@@ -50,15 +50,15 @@ pub mod citation;
 pub mod disasm;
 pub mod mutate;
 pub mod mutate_rounds;
-/// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so the parity gate
-/// stays a check on the port. See the module docs.
-pub mod mutate_rounds_resize;
 /// The hand-authored ALLOC round over `Arena::allocate`, kept out of the generated catalogue for the same
 /// reason as `mutate_rounds_resize`. See the module docs.
 pub mod mutate_rounds_alloc;
 /// The hand-authored FREE round over `ArenaState::release`, `pop` and `ts_pop`, kept out of the generated
 /// catalogue for the same reason as the other two. See the module docs.
 pub mod mutate_rounds_free;
+/// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so the parity gate
+/// stays a check on the port. See the module docs.
+pub mod mutate_rounds_resize;
 pub mod quote;
 pub mod repo;
 pub mod runner;

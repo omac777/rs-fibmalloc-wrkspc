@@ -13,8 +13,8 @@ use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_alloc as alloc;
 
 use mutate::{
-    apply_mutant, dry_run, full_sweeps_enabled, options_from_env, repo_root, round_selected, sweep,
-    Mutant, Report, Status,
+    Mutant, Report, Status, apply_mutant, dry_run, full_sweeps_enabled, options_from_env,
+    repo_root, round_selected, sweep,
 };
 
 /// The always-run tier: the scope resolves against the current `arena.rs`, every anchor applies, and the round
