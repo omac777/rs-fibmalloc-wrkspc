@@ -1140,6 +1140,64 @@ fn baseline_mask_moves_only_pre_existing_failures_out_of_the_kill_sam() {
 }
 
 #[test]
+fn captured_dev_logs_now_name_every_test_they_count_sam() {
+    // The canned strings above prove the regex; these prove the bug was real. Both logs are verbatim dev-profile
+    // output from hand-applied mutants, tracked so the numbers in STATE 11.18 and the round notes stay checkable
+    // after scratch is wiped. Before the fix each row claimed one more failure than it named, because
+    // `failed_line_re` was anchored on `^test NAME ... FAILED` and libtest inserts ` - should panic` for an
+    // annotated test. `classify_output` is the function that builds the row, and it takes its count from the
+    // summary line and its names from this list, so the assertion is exactly the invariant the report violated.
+    let cases = [("mutate-ownerguard-dev-sam.log", 30usize), ("mutate-persistent-dev-sam.log", 9)];
+    let dropped = "arena::arena_test::release_refuses_a_cache_bin_outside_the_array";
+    let old_anchor = regex::Regex::new(r"(?m)^test (\S+) \.\.\. FAILED").unwrap();
+
+    for (name, counted) in cases {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("data")
+            .join(name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("missing captured log {}: {e}", path.display()));
+
+        let names = failing_tests(&text);
+        assert_eq!(
+            names.len(),
+            counted,
+            "{name}: the name list must hold exactly the failures the summary reports"
+        );
+        assert!(
+            names.iter().any(|n| n == dropped),
+            "{name}: {dropped} fails here and must not be invisible to the list"
+        );
+
+        // Non-vacuity, and the regression guard in one: the old anchor must genuinely see fewer names in these
+        // bytes. If a future libtest drops the annotation slot the logs stop exercising the bug, and this test
+        // should say so rather than pass on text that no longer reproduces anything.
+        let old = old_anchor.captures_iter(&text).count();
+        assert!(
+            old < counted,
+            "{name}: captured bytes no longer reproduce the gap (old {old}, listed {counted}), so this test is \
+             checking nothing - re-capture against a should_panic failure"
+        );
+
+        // The row itself has to agree with its own list, which is what 11.17 recorded it failing to do.
+        let (status, detail) = classify_output(&text, Classify::Runtime, Labels::default());
+        assert_eq!(status, Status::KilledRuntime, "{name}: a failing battery is a kill");
+        let claimed: usize = detail
+            .split_whitespace()
+            .next()
+            .and_then(|w| w.parse().ok())
+            .expect("detail opens with the failure count");
+        assert_eq!(
+            claimed,
+            names.len(),
+            "{name}: detail claims {claimed} but names {}: {detail}",
+            names.len()
+        );
+    }
+}
+
+#[test]
 fn annotated_failure_lines_are_not_invisible_to_the_name_list_sam() {
     // A `#[should_panic]` test that fails prints `test NAME - should panic ... FAILED`, with the annotation in a
     // slot between the name and the dots. The count of failures comes from the `test result:` summary while the

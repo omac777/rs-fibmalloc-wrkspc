@@ -1,0 +1,253 @@
+⚡ Mitts Build test [dev] · mitts 0.5.23 ──────────────────────────────────────────
+[mitts::stats] compiled=2 cached=1 tainted=0 total=3 fast_lock=0
+
+     Running REPO/target/debug/deps/fibmalloc-core-fibmalloc_core_unit_test
+
+running 58 tests
+test arena::arena_test::hint_pop_hits_a_fresh_grant_without_an_explicit_stamp ... ok
+test arena::arena_test::hint_pop_routes_a_whole_grant_through_the_address_test ... ok
+test arena::arena_test::hot_pop_accepts_only_the_outstanding_slot ... FAILED
+test arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear ... FAILED
+test arena::arena_test::pop_and_ts_pop_disagree_on_null_in_the_upstream_direction ... ok
+test arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache ... FAILED
+test arena::arena_test::pop_known_reuses_the_known_region_and_refuses_a_second_free ... ok
+test arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it ... FAILED
+test arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours ... FAILED
+test arena::arena_test::publish_run_is_idempotent_and_release_run_retracts_it ... ok
+test arena::arena_test::quarantine_run_does_not_release_a_run_it_already_holds - should panic ... ok
+test arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup ... FAILED
+test arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key ... FAILED
+test arena::arena_test::release_clears_the_temporal_memo_only_for_the_pointer_it_records ... FAILED
+test arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant ... FAILED
+test arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it ... FAILED
+test arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it ... FAILED
+test arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it ... FAILED
+test arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class ... FAILED
+test arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway ... FAILED
+test arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot ... FAILED
+test arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free ... FAILED
+test arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it ... FAILED
+test arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window ... FAILED
+test arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to ... FAILED
+test arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots ... FAILED
+test arena::arena_test::release_refuses_a_cache_bin_outside_the_array - should panic ... FAILED
+test arena::arena_test::release_refuses_a_pointer_in_no_reservation ... ok
+test arena::arena_test::release_refuses_a_region_owned_by_another_arena ... FAILED
+test arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit ... FAILED
+test arena::arena_test::release_refuses_an_interior_offset_within_a_classed_run ... ok
+test arena::arena_test::release_refuses_an_interior_pointer_into_a_direct ... FAILED
+test arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry ... FAILED
+test arena::arena_test::release_refuses_a_region_with_no_owner ... ok
+test arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one ... FAILED
+test arena::arena_test::release_retiring_a_whole_grant_quarantines_it ... FAILED
+test arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it ... FAILED
+test arena::arena_test::release_run_clears_every_hint_that_names_this_run_and_no_other ... ok
+test arena::arena_test::release_run_discards_the_window_only_past_a_strict_count_limit ... ok
+test arena::arena_test::release_run_drops_hot_and_vacant_only_when_they_name_this_run ... ok
+test arena::arena_test::release_run_hands_the_span_back_and_voids_the_run ... ok
+test arena::arena_test::release_run_keeps_an_unfrozen_untracked_window_on_the_untracked_path - should panic ... ok
+test arena::arena_test::release_run_keys_the_inventory_argument_on_tracked_not_on_frozen - should panic ... ok
+test arena::arena_test::release_run_of_an_unclassified_run_clears_only_the_first_hint ... ok
+test arena::arena_test::release_run_on_an_untracked_frozen_window_skips_the_sync_and_the_credit ... ok
+test arena::arena_test::release_run_refuses_a_page_outside_the_window - should panic ... ok
+test arena::arena_test::release_run_refuses_a_page_that_holds_no_run - should panic ... ok
+test arena::arena_test::release_run_refuses_an_unknown_node_id_without_folding_it_into_range ... ok
+test arena::arena_test::release_run_sizes_the_span_from_the_topology_node_and_not_from_the_run ... ok
+test arena::arena_test::release_run_unlinks_a_listed_run_and_leaves_an_unlisted_one_alone ... ok
+test tree::tree_test::release_coalesces_a_sibling_pair_up_to_the_parent ... ok
+test tree::tree_test::release_coalesces_only_when_the_buddy_is_free ... ok
+test arena::arena_test::release_spare_drops_the_retained_mapping ... ok
+test arena::arena_test::reserve_run_after_release_and_reserve_returns_the_page_to_the_tree ... ok
+test arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it ... FAILED
+test arena::arena_test::ts_pop_retires_an_owned_grant_and_rejects_a_foreign_pointer ... FAILED
+test arena::arena_test::vacate_slot_skips_the_release_for_a_retired_run ... ok
+test va::tests::a_single_granule_release_round_trips_through_the_window_stack ... ok
+
+failures:
+
+---- arena::arena_test::hot_pop_accepts_only_the_outstanding_slot stdout ----
+
+thread 'arena::arena_test::hot_pop_accepts_only_the_outstanding_slot' (615332) panicked at fibmalloc-core/src/arena_test.rs:9665:9:
+the re-granted slot releases
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear stdout ----
+
+thread 'arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear' (615333) panicked at fibmalloc-core/src/arena_test.rs:9698:9:
+now release owns it
+
+---- arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache stdout ----
+
+thread 'arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache' (615335) panicked at fibmalloc-core/src/arena_test.rs:9851:9:
+the direct grant is released
+
+---- arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it stdout ----
+
+thread 'arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it' (615337) panicked at fibmalloc-core/src/arena_test.rs:11028:9:
+`pop` accepts its own grant
+
+---- arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours stdout ----
+
+thread 'arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours' (615338) panicked at fibmalloc-core/src/arena_test.rs:9571:5:
+`:1095` accepts a pointer it owns
+
+---- arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup stdout ----
+
+thread 'arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup' (615341) panicked at fibmalloc-core/src/arena_test.rs:9217:5:
+the explicit range is accepted
+
+---- arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key stdout ----
+
+thread 'arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key' (615342) panicked at fibmalloc-core/src/arena_test.rs:10960:9:
+accepted
+
+---- arena::arena_test::release_clears_the_temporal_memo_only_for_the_pointer_it_records stdout ----
+
+thread 'arena::arena_test::release_clears_the_temporal_memo_only_for_the_pointer_it_records' (615343) panicked at fibmalloc-core/src/arena_test.rs:9181:9:
+accepted
+
+---- arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant stdout ----
+
+thread 'arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant' (615344) panicked at fibmalloc-core/src/arena_test.rs:10997:9:
+a frozen retiring whole grant is accepted
+
+---- arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it stdout ----
+
+thread 'arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it' (615345) panicked at fibmalloc-core/src/arena_test.rs:8784:9:
+a frozen direct is still accepted
+
+---- arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it stdout ----
+
+thread 'arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it' (615346) panicked at fibmalloc-core/src/arena_test.rs:10889:9:
+a retiring frozen direct is still accepted
+
+---- arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it stdout ----
+
+thread 'arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it' (615347) panicked at fibmalloc-core/src/arena_test.rs:10926:9:
+the free is accepted
+
+---- arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class stdout ----
+
+thread 'arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class' (615348) panicked at fibmalloc-core/src/arena_test.rs:9024:9:
+accepted
+
+---- arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway stdout ----
+
+thread 'arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway' (615349) panicked at fibmalloc-core/src/arena_test.rs:9231:9:
+a one-byte claim is still a free of the grant
+
+---- arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot stdout ----
+
+thread 'arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot' (615350) panicked at fibmalloc-core/src/arena_test.rs:8834:9:
+the arena frees its own grant
+
+---- arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free stdout ----
+
+thread 'arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free' (615351) panicked at fibmalloc-core/src/arena_test.rs:8693:9:
+the owner's free is accepted
+
+---- arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it stdout ----
+
+thread 'arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it' (615352) panicked at fibmalloc-core/src/arena_test.rs:8905:9:
+accepted
+
+---- arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window stdout ----
+
+thread 'arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window' (615353) panicked at fibmalloc-core/src/arena_test.rs:9143:9:
+accepted
+
+---- arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to stdout ----
+
+thread 'arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to' (615354) panicked at fibmalloc-core/src/arena_test.rs:8873:9:
+accepted
+
+---- arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots stdout ----
+
+thread 'arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots' (615355) panicked at fibmalloc-core/src/arena_test.rs:9060:9:
+first free accepted
+
+---- arena::arena_test::release_refuses_a_cache_bin_outside_the_array stdout ----
+note: test did not panic as expected at fibmalloc-core/src/arena_test.rs:8798:4
+---- arena::arena_test::release_refuses_a_region_owned_by_another_arena stdout ----
+
+thread 'arena::arena_test::release_refuses_a_region_owned_by_another_arena' (615358) panicked at fibmalloc-core/src/arena_test.rs:8676:9:
+the owner accepts the same free
+
+---- arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit stdout ----
+
+thread 'arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit' (615363) panicked at fibmalloc-core/src/arena_test.rs:8932:9:
+accepted
+
+---- arena::arena_test::release_refuses_an_interior_pointer_into_a_direct stdout ----
+
+thread 'arena::arena_test::release_refuses_an_interior_pointer_into_a_direct' (615361) panicked at fibmalloc-core/src/arena_test.rs:8729:9:
+the real base is accepted
+
+---- arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry stdout ----
+
+thread 'arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry' (615362) panicked at fibmalloc-core/src/arena_test.rs:8990:9:
+accepted
+
+---- arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one stdout ----
+
+thread 'arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one' (615364) panicked at fibmalloc-core/src/arena_test.rs:8742:9:
+a retiring free is accepted
+
+---- arena::arena_test::release_retiring_a_whole_grant_quarantines_it stdout ----
+
+thread 'arena::arena_test::release_retiring_a_whole_grant_quarantines_it' (615365) panicked at fibmalloc-core/src/arena_test.rs:8952:9:
+retiring free accepted
+
+---- arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it stdout ----
+
+thread 'arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it' (615366) panicked at fibmalloc-core/src/arena_test.rs:9094:13:
+slot 0 accepted for retirement
+
+---- arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it stdout ----
+
+thread 'arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it' (615382) panicked at fibmalloc-core/src/arena_test.rs:11057:9:
+`ts_pop` accepts its own grant
+
+---- arena::arena_test::ts_pop_retires_an_owned_grant_and_rejects_a_foreign_pointer stdout ----
+
+thread 'arena::arena_test::ts_pop_retires_an_owned_grant_and_rejects_a_foreign_pointer' (615383) panicked at fibmalloc-core/src/arena_test.rs:9587:5:
+`:1122` accepts a chunk it owns
+
+
+failures:
+    arena::arena_test::hot_pop_accepts_only_the_outstanding_slot
+    arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear
+    arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache
+    arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it
+    arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours
+    arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup
+    arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key
+    arena::arena_test::release_clears_the_temporal_memo_only_for_the_pointer_it_records
+    arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant
+    arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it
+    arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it
+    arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it
+    arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class
+    arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway
+    arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot
+    arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free
+    arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it
+    arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window
+    arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to
+    arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots
+    arena::arena_test::release_refuses_a_cache_bin_outside_the_array
+    arena::arena_test::release_refuses_a_region_owned_by_another_arena
+    arena::arena_test::release_refuses_an_interior_pointer_into_a_direct
+    arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry
+    arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit
+    arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one
+    arena::arena_test::release_retiring_a_whole_grant_quarantines_it
+    arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it
+    arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it
+    arena::arena_test::ts_pop_retires_an_owned_grant_and_rejects_a_foreign_pointer
+
+test result: FAILED. 28 passed; 30 failed; 0 ignored; 0 measured; 363 filtered out; finished in 0.03s
+
+└─ ❌ dev profile failed in 6.60s (Test harness failed: Compiled fibmalloc-core@0.1.0::test:fibmalloc_core_unit_test)
+
+exit=101
