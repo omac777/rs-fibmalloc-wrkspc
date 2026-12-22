@@ -1,6 +1,6 @@
 # Quote-drift ratchet ceiling. ONE NUMBER, and lowering it is the only edit it wants.
 #
-#   measured 76    on library (uncommitted, this repair) / workspace f453378, 2026-12-22
+#   measured 76    on library 5420077 / workspace f453378, 2026-12-22
 #   lowered from  77 (library cc8983e / workspace d53f28f). Raising the crate MSRV to match the installed
 #                  nightly (rust-version 1.95 -> 1.102, both manifests) made one citation stale: arena.rs:4130
 #                  quoted `const` against Cargo.toml:8, a manifest line that never held that word. The repair
