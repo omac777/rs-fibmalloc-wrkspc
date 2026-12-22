@@ -1066,6 +1066,14 @@ pub enum ClaimState {
     /// screen's rule got narrower, and saying so keeps a rule change reviewable instead of showing up as
     /// unexplained vanishing claims. See [`plain_identifier`].
     NotAName,
+    /// The line is one the quote branch declines before it looks at any span, whatever the claim inside it.
+    ///
+    /// The screen gates the whole line first: an ignore marker, a table row, no numbered citation, more than one
+    /// numbered citation, or a citation whose spec is a range all end the quote branch before it reaches a
+    /// backtick. Those are properties of the line rather than of the span, so a liveness model that checked only
+    /// the span could hold a claim live on a line the screen refuses to screen, and the only prose that settles
+    /// it is prose that no longer makes the claim at all. See [`line_is_screened`].
+    NotScreened,
 }
 
 impl ClaimState {
@@ -1100,6 +1108,7 @@ pub fn claim_states(
         let state = match lines.as_ref().and_then(|l| l.get(c.line as usize - 1)) {
             None => ClaimState::SiteGone,
             Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
+            Some(site) if !line_is_screened(site, &c.cite) => ClaimState::NotScreened,
             // The screen would decline this span today whatever the prose says, because the span names nothing
             // that either language could declare. Retiring it here rather than leaving it live is what keeps the
             // accept path and the obligation set in step: a rule narrowed in the screen has to narrow the
@@ -1118,6 +1127,34 @@ pub fn claim_states(
         }
     }
     (live, retired)
+}
+
+/// Whether the quote branch would reach a span on this line at all.
+///
+/// Mirrors the screen's own line-level gates in the order it applies them (see the `'quote` block): `screen_applies`
+/// for the table-row and backtick tests, `numbered_count` for the one-citation test, and `spec_is_range` for the
+/// range test. It is text-only by necessity and by design: a capture records the citing line and nothing else, so
+/// anything that needs the target file would be a second opinion rather than a mirror.
+///
+/// The single-citation gate is the one that changes what is repairable. A line with two numbered coordinates is
+/// declined because the screen cannot tell which one a quotation belongs to, which means the honest fix for a
+/// claim anchored by a bare continuation coordinate (`` `new_small` `` lands at `` `arena.rs:3470` `` and
+/// `` `:3561` ``) is to write the second coordinate out in full. That makes the line declined rather than
+/// satisfied, so liveness has to know the gate or the repair reads as a lost finding.
+pub fn line_is_screened(line: &str, cite: &str) -> bool {
+    if line.contains("citation-check:ignore") {
+        return false;
+    }
+    if !screen_applies(line) {
+        return false;
+    }
+    if numbered_count(&cites(line)) != 1 {
+        return false;
+    }
+    match cited_spec(cite) {
+        None => false,
+        Some(spec) => !spec_is_range(spec),
+    }
 }
 
 /// Whether a doc line still *quotes* a claim the way the screen would recognise it.

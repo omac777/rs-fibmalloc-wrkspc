@@ -3348,3 +3348,63 @@ fn the_ratchet_catches_a_drift_it_must_catch_sam() {
     );
     fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+#[test]
+fn a_claim_on_a_line_the_screen_never_reaches_is_not_owed_sam() {
+    // `claim_states` has to know the screen's *line-level* gates, not only its span-level ones. The quote branch
+    // breaks before it looks at any span when the line is a table row, carries the ignore marker, cites nothing
+    // numbered, or cites more than one numbered coordinate, or when the citation is a range. None of those are
+    // properties of the span, so a liveness model that ignores them can call a claim live on a line the screen
+    // declines on principle, and no doc edit short of deleting the citation can settle it.
+    //
+    // Measured: all 103 captured live claims pass every one of these gates, so this is a constraint the corpus
+    // already satisfies, added so that the repair for a continuation coordinate is available.
+    let dir = scratch("line-gates");
+    write(
+        &dir.join("docs-sam/d.md"),
+        "`alpha` at `t.rs:5`\n\
+         `beta` at `t.rs:5` and `t.rs:9`\n\
+         `gamma` at `t.rs:5-9`\n\
+         | `delta` at `t.rs:5` |\n\
+         `epsilon` at `t.rs:5` citation-check:ignore\n\
+         `zeta` at `t.rs`\n",
+    );
+    let v = |line: u32, cite: &str, ident: &str| quote::CapturedVerdict {
+        doc: "docs-sam/d.md".into(),
+        line,
+        cite: cite.into(),
+        ident: ident.into(),
+        span: None,
+        note: "absent_from_file".into(),
+        raw: String::new(),
+    };
+    let claims = vec![
+        v(1, "t.rs:5", "alpha"),
+        v(2, "t.rs:5", "beta"),
+        v(3, "t.rs:5-9", "gamma"),
+        v(4, "t.rs:5", "delta"),
+        v(5, "t.rs:5", "epsilon"),
+        v(6, "t.rs", "zeta"),
+    ];
+    let (live, retired) = quote::claim_states(&dir, &claims);
+    assert_eq!(
+        live.iter().map(|c| c.ident.clone()).collect::<Vec<_>>(),
+        vec!["alpha"],
+        "only the first line is a claim the screen would actually examine"
+    );
+    assert_eq!(
+        retired
+            .iter()
+            .map(|(c, s)| (c.ident.clone(), *s))
+            .collect::<Vec<_>>(),
+        vec![
+            ("beta".to_string(), quote::ClaimState::NotScreened),
+            ("gamma".to_string(), quote::ClaimState::NotScreened),
+            ("delta".to_string(), quote::ClaimState::NotScreened),
+            ("epsilon".to_string(), quote::ClaimState::NotScreened),
+            ("zeta".to_string(), quote::ClaimState::NotScreened),
+        ],
+        "each is the screen declining the line, not the prose having moved"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
