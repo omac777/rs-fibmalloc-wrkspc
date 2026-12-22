@@ -568,3 +568,30 @@ six files, because the old value was the *stated reason* for code that exists. L
 - **`citation-check` reads `.rs`/`.md`/`.py`/`.toml`; the quote screen does not screen `.py` as a source.**
   The two gates have different corpora. Script comments are checked by the citation gate for coordinates and
   were invisible to the quote screen, so a `.py` fix cannot regress the ratchet but *can* regress drift.
+
+## 14. A prebuilt screen binary is a snapshot; rebuild it before trusting a count (2026-12-22)
+
+This is the stale-artifact trap from section 10 and 12, hit again on the quote screen itself, and the reason is
+sharper than the test-count case: a gate binary compiled *before* a screen-logic commit silently uses the old
+logic while the source on disk reads as new.
+
+- **The `fib-quote-sam --full` total depends on `quote.rs`, not just the docs.** A `QUOTE_MISMATCH` count is a
+  function of (documents, tree, screen logic). Editing the screen changes the count with no doc edit at all. When
+  `bac534b` ("a digit-led span is not a symbol name", committed 03:13 local / 08:13 UTC) landed, it retired six
+  digit-led commit-reference verdicts in the arena lane doc (`rs-fibmalloc/docs-sam/fibmalloc-arena-lane-sam.md`:
+  seven-digit git-SHA spans like `7559390` and `2957579`; the old screen read six of them as symbol names). The
+  tree's honest total went 82 -> 76 *because of that screen change*, not any doc edit.
+- **The release binary predated that commit.** Earlier in the session `ls` showed `target/release/fib-quote-sam`
+  built about an hour before `bac534b` landed, and running it reported 82: six findings that no longer exist in
+  source. That exact build mtime is no longer re-measurable (I rebuilt it at 14:58 local), so the pre-rebuild
+  observation is quoted, not reproducible. The tell was that the same tree gave 76 from a fresh debug build and
+  82 from the stale release binary. A stale binary manufactured six non-existent findings.
+- **Fix before anything else: `cargo build --release -p fibmalloc-sam-tools --bin fib-quote-sam`, then re-run.**
+  The rebuilt release binary and the current debug binary agreed on 76, which is what the ceiling artefact pins.
+  Confirm by mtime (`ls -l target/release/fib-quote-sam`) against the screen-logic commit date, not by which
+  number "feels" right.
+- **This is a standing hazard across any toolchain or `mitts`/jcode upgrade.** A rebuild can leave a `target/`
+  binary from before a screen-logic change if nothing recompiled it. Re-read the count from a binary you just
+  built whenever the number will drive an edit. The captured oracle `quote-full-sam.log` carries the same hazard
+  in the other direction: it is a frozen capture, so diff a live run against it (`fib-quote-sam --diff
+  <capture>`) instead of assuming it equals the present.
