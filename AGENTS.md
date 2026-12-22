@@ -26,12 +26,18 @@ unverified statements - including claims about my own tools that were wrong in t
   the wrong place, and a note that says "robust" without naming the guard is the same error dressed up.
 
 - **Adjectives in a claim about behaviour are unaudited until the behaviour is read.** I wrote that a MASKED row
-  "proves nothing, invisibly" into a commit message and three prose files before opening the reporting code, which
-  prints `MASKED name : detail`, tallies it, and flags the row `BASELINE`. The part that survives checking is
-  narrower and less dramatic: `is_kill` matches only the four `Killed` variants, so the row is *visible* and merely
-  not *counted as a kill*. "Invisibly", "silently", "proves nothing" are verdicts about the report, and the report
-  is a function you can read in ten seconds. Same session, same shape: `rg --no-matches` and `Report::gaps_block`
-  were both invented names I typed before checking they existed.
+  "would have graded MASKED and proved nothing, with no signal in the report" into commit df762b9's message, and
+  "invisibly" into STATE and the status row, the last of these written before I had opened the reporting code -
+  which prints
+  `MASKED name : detail`, tallies it, and flags the row `BASELINE`. The part that survives checking is narrower and
+  less dramatic: `is_kill` matches only the four `Killed` variants, so the row is *visible* and merely not
+  *counted as a kill*. "Invisibly", "silently", "no signal" are verdicts about the report, and the report is a
+  function you can read in ten seconds. Same session, same shape: `rg --no-matches` and `Report::gaps_block` were
+  both invented names I typed before checking they existed. The one that actually shipped unqualified is the commit
+  message; by the time STATE and the status row landed they carried the correction, and the round note never
+  carried the error. Reading back to find out which of my own claims had really landed, I mis-stated it twice more -
+  "proves nothing, invisibly" (a splice of two different phrasings) and "three prose files" (two, and both flagged).
+  The lesson is the checking, not the count.
 
 ## 2. Do not write shell or Python harnesses
 
