@@ -529,3 +529,42 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   took 12.29s and printed `Checking fibmalloc-core`; that one is evidence. A green fast path on a warm dir
   can be a green *nothing ran* path, and the only cheap disambiguation is a `Checking` line or the wall-clock
   it took to not-print one.
+
+## 13. A manifest pin is load-bearing prose, not metadata (2026-12-22, MSRV 1.95 -> 1.102)
+
+Raising `rust-version` to match the installed nightly looks like a one-line edit to a build file. Here it was
+six files, because the old value was the *stated reason* for code that exists. Lessons, all measured:
+
+- **Grep the old value as a *claim*, not just as a setting.** `rg '1\.95'` found the two manifests and four
+  places where prose *explains a decision by citing the pin*: `bin`'s doc comment, section 16.1 of the arena
+  lane doc, a comment in `mutate-bin-sam.py`, and the build doc. Editing only the manifests would have left
+  all four asserting something the toolchain no longer does. When a number justifies code, changing the number
+  falsifies the justification. Fix the reasoning or delete the claim; do not leave it in the present tense.
+- **Re-measure the constraint instead of assuming it lifted.** The `bit_width` intrinsic had been rejected by
+  `incompatible_msrv` at 1.95. Rather than assume 1.102 changed that, I put the intrinsic back in `bin`'s body
+  and ran the real gate: workspace clippy `--all-targets --all-features -D warnings`, exit 0, with a
+  `Checking fibmalloc-core` line to prove it was not a cache hit (section 12 above applies to this probe too -
+  my *first* run of it finished in 1.2s with no `Checking` line, which is nothing ran, not a pass). So
+  deviation 3's *reason* moved from compulsion to fidelity, while the *body* stayed put: rewriting it would
+  shift every line below it, and `arena.rs` is pointed at by 538 numbered coordinates (175 written inside the
+  file itself, 363 from 26 other files), so a body-only tidy buys nothing and costs a renumber.
+- **Not every blocker lifts with the pin; check each one.** The `ilog2` rejection rests on
+  `Option::unwrap_or`/`map_or` not being const-callable, which still fails at 1.102 (E0658, measured). And
+  `run_at` is still not const, for three reasons I could name from the failure text: pointer-to-integer casts,
+  `AtomicU16::load`, and `usize::from(u16)`. A bump removes *some* constraints; asserting "the MSRV reason is
+  gone now" wholesale is the same lazy-conjunction error as section 11's demotion reason.
+- **A raised pin silently excludes older toolchains.** `cargo +stable` (1.100.1) now refuses the workspace
+  outright. Nothing here runs `+stable` (checked: live `.sh` runners have no toolchain override, and the
+  historical `cargo +nightly` lines in the review docs resolve to the nightly the pin names), but it belongs
+  in the build doc because it is a fact about how this tree is allowed to be built.
+- **Content drift against HEAD is a commit-ordering problem, not a gate bug.**
+  `gate_drift_against_head_sam` flagged all three new `Cargo.toml:8` citations while the edit was uncommitted:
+  HEAD still holds `1.95`, so the cited line no longer says what the prose anchors on. Committing the library
+  resolves it, because the gate's baseline is HEAD. What did *not* self-resolve was a real one-line gain in
+  `mutate-bin-sam.py`: my rewrite of its comment overflowed the original 3 lines by one, shifting `:188` and
+  `:195`, which `fibmalloc-sam-tools/src/mutate.rs:1742` cites. Condense prose to the line budget the corpus
+  already cites against, then re-check the specific cited lines are byte-identical to HEAD, not merely that the
+  file compiles.
+- **`citation-check` reads `.rs`/`.md`/`.py`/`.toml`; the quote screen does not screen `.py` as a source.**
+  The two gates have different corpora. Script comments are checked by the citation gate for coordinates and
+  were invisible to the quote screen, so a `.py` fix cannot regress the ratchet but *can* regress drift.
