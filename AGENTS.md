@@ -339,12 +339,17 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   several hundred anchor misses already on the board a new one is invisible by eye too: removing two stale
   references from the FREE and ALLOC round docs moved `anchor_miss` by exactly 2 and left every other counter
   untouched, which is the only reason the effect was visible at all. So a wrong-but-in-range line number is not
-  caught, and `files=86` includes the tools sources. Rule for this crate: cite a symbol, not a line, because a
-  symbol cannot silently drift. The corpus is narrower than the repo, though, and that matters for status prose:
-  `scan_files` walks `SCAN_DIRS` (`docs-sam`, `fibmalloc-core/src`, `probes-sam`, `scripts`), plus `ROOT_SCAN_FILES`
-  which is `README.md` only, plus `fibmalloc-sam-tools/src`. `AGENTS.md` and `STATE-RUST-PORT-sam.md` sit at the
-  root and are in neither list, so a bad citation in them is not reported at all. Measured: rewording two
-  references in `AGENTS.md`, one of them an explicit `mutate.rs:1410`-`:1411`, left every counter identical.
+  caught, and `files=86` includes the tools sources. The corpus is narrower than the repo, which matters for
+  status prose. Reconstructed to match `files=86` exactly: `repo::root()` resolves to the **library** checkout
+  (`REPO_DIR = "rs-fibmalloc"`), never the workspace, so `SCAN_DIRS` (`docs-sam`, `fibmalloc-core/src`,
+  `probes-sam`, `scripts`) are library-relative. The 92 files with a `SCAN_EXTS` extension are those four
+  directories, plus `rs-fibmalloc/README.md` from `ROOT_SCAN_FILES` (pushed directly rather than through
+  `collect`, because `collect` runs at `min_depth(1)` and a plain file would add nothing), plus
+  `fibmalloc-sam-tools/src`; minus the six `wip` / `arena-recovered-sam` probes `is_quarantined` drops = 86.
+  `fibmalloc-sam-tools/tests/` is outside the scan, only its `src` is taken. Consequence: the workspace root's
+  `AGENTS.md`, `README.md` and `STATE-RUST-PORT-sam.md` are not scanned at all, because every root they could be
+  relative to is the library. Verified rather than assumed: appending a stale `mutate.rs` line range to a line in
+  the workspace status board left every counter identical. Rule for prose anywhere: cite a symbol, not a line.
   Do not infer a gate's coverage from which files you think it scans, and do not write an explanation of a
   silent-pass into the state doc until the delta has been measured. My first draft of this claimed `mutate.rs`
   was invisible to the screen; it was not.
