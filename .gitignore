@@ -2,6 +2,14 @@
 # lands even though the allocator library lives in `rs-fibmalloc/`.
 /target/
 
+# LLVM source-based coverage profiles, written because `.cargo/config.toml` carries `-C instrument-coverage` and
+# `LLVM_PROFILE_FILE` for the whole workspace. Mirrors the same block in `rs-fibmalloc/.gitignore`: builds driven
+# from this root put profiles in `fcov-sam/` here, and neither the directory nor a stray file must reach
+# `git status --porcelain`, which the coordination and gate checks read.
+/fcov-sam/
+*.profraw
+*.profdata
+
 # Editor and tooling state.
 **/*.rs.bk
 .wild/

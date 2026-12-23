@@ -9,6 +9,26 @@ CC = { value = "clang", force = true }
 CXX = { value = "clang++", force = true }
 CLANGCC = "clang"
 CLANGCXX = "clang++"
+# Coverage instrumentation, held here rather than passed on a command line, for the same reason as in
+# `rs-fibmalloc/.cargo/config.toml`: setting `RUSTFLAGS` *replaces* the `rustflags` array below instead of merging
+# with it, so an injected flag silently deletes the wild linker and the whole RVA22 feature list. Measured with
+# `cargo build -p fibmalloc-abi -vv`: `RUSTFLAGS="-C instrument-coverage"` gave 6 copies of `instrument-coverage`
+# and zero of `fuse-ld=wild`, zero of `target-feature=+zba`; the same build with no override gave 12 of each. Both
+# config files must carry identical flag arrays (see the NOTE below), so this one changes with the library's.
+# Profiles keep their own settings: instrumentation is orthogonal to optimisation, and cargo cannot attach
+# `rustflags` to a single profile anyway.
+#
+# Profile files land in `fcov-sam/` so they are gitignored instead of scattering across package directories: the
+# gates read untracked files (`git status --porcelain`), and a stray `*.profraw` next to a crate reads as dirt
+# from another lane. `%p`/`%m` keep one file per process and per module, because the ABI interposition test
+# preloads a cdylib into a child and a shared filename makes parent and child overwrite each other. `relative`
+# anchors it at this directory. Not `force`d, so a caller that wants profiles elsewhere can still say so.
+LLVM_PROFILE_FILE = { value = "fcov-sam/fibmalloc-sam-%p-%m.profraw", relative = true }
+# One test thread, the board convention, applied to whichever runner is used: `cargo test` needs
+# `-- --test-threads=1` and `mitts coverage` needs it after `--` as well, and a bare
+# `mitts coverage --test-threads=1` fails outright. In the environment it cannot be forgotten. Not `force`d, so a
+# lane can raise it deliberately.
+RUST_TEST_THREADS = "1"
 
 [target.riscv64gc-unknown-linux-gnu]
 # clang is the linker *driver*. wild is a linker, not a driver, so it cannot be named here directly:
@@ -45,4 +65,5 @@ rustflags = [
     "-C", "link-arg=-B/home/fedora/.cargo/bin",
     "-C", "link-arg=-fuse-ld=wild",
     "-C", "target-feature=+zba,+zbb,+zbc,+zbs,+zicbom,+zicboz,+zicbop,+zihintpause",
+    "-C", "instrument-coverage",
 ]
