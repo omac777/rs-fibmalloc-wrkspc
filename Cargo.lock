@@ -23,6 +23,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fibmalloc"
+version = "0.1.0"
+dependencies = [
+ "fibmalloc-core",
+]
+
+[[package]]
+name = "fibmalloc-abi"
+version = "0.1.0"
+dependencies = [
+ "fibmalloc",
+]
+
+[[package]]
 name = "fibmalloc-core"
 version = "0.1.0"
 dependencies = [

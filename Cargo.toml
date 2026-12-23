@@ -10,7 +10,16 @@
 # one command line drives the library tests and the gates.
 [workspace]
 resolver = "3"
-members = ["fibmalloc-sam-tools", "rs-fibmalloc/fibmalloc-core"]
+# All three library crates are listed, not just the core. `fibmalloc-core` is a member even though it is also
+# the root package of its own nested workspace, and that is what makes `-p fibmalloc-core` work from here; the
+# same reasoning covers the facade and the ABI, so one command line drives the library tests, the user-facing
+# allocator surface, and the gates.
+members = [
+    "fibmalloc-sam-tools",
+    "rs-fibmalloc/fibmalloc-core",
+    "rs-fibmalloc/fibmalloc",
+    "rs-fibmalloc/fibmalloc-abi",
+]
 
 # Mirrors `rs-fibmalloc/Cargo.toml` and must be kept in step with it. A member's `version.workspace = true`
 # resolves against whichever workspace root is driving the build, so building from here makes this table the
