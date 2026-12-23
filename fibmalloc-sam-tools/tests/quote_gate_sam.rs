@@ -325,6 +325,191 @@ fn backtick_span_unterminated_tail_is_still_examined_sam() {
 }
 
 #[test]
+fn fibquote_tag_takes_its_extent_from_content_not_delimiters_sam() {
+    // The convention exists because backtick pairing defines a claim by the positions of two marks. A tag names
+    // one token and its own length is the extent, so no closing mark is needed and no stray mark can widen it.
+    assert_eq!(
+        quote::tagged_spans("fibquote: prepare_window"),
+        vec!["prepare_window"]
+    );
+    // A citation after the value is not part of the value.
+    assert_eq!(
+        quote::tagged_spans("fibquote: evict arena.rs:2430"),
+        vec!["evict"]
+    );
+    // Edge punctuation is trimmed, so quoting the value for readability claims the same name.
+    assert_eq!(quote::tagged_spans("fibquote: `evict`"), vec!["evict"]);
+    assert_eq!(quote::tagged_spans("fibquote: evict, which"), vec!["evict"]);
+    // Nothing after the marker claims nothing.
+    assert_eq!(quote::tagged_spans("fibquote:   "), Vec::<&str>::new());
+    assert_eq!(quote::tagged_spans("fibquote: `"), Vec::<&str>::new());
+    assert_eq!(quote::tagged_spans("fibquote: --"), Vec::<&str>::new());
+}
+
+#[test]
+fn fibquote_tag_recognised_only_at_line_start_after_a_comment_leader_sam() {
+    // A tag is a line-level convention. The word mid-sentence must not turn prose into a claim, or mentioning the
+    // convention in documentation about it would assert whatever followed.
+    assert_eq!(
+        quote::tagged_spans("see fibquote: prepare_window for the rule"),
+        Vec::<&str>::new()
+    );
+    assert!(quote::is_tag_line("fibquote: evict"));
+    assert!(quote::is_tag_line("  /// fibquote: evict"));
+    assert!(quote::is_tag_line("// fibquote: evict"));
+    assert!(quote::is_tag_line("* fibquote: evict"));
+    assert!(!quote::is_tag_line("the fibquote: marker"));
+}
+
+#[test]
+fn claim_spans_merge_both_sources_without_double_counting_one_assertion_sam() {
+    // Backtick spans come first so existing behaviour is untouched, and a tag whose value is also backtick-quoted
+    // on the same line must yield one claim, not two, or one sentence would produce two verdicts.
+    let both = quote::claim_spans("fibquote: `evict` (`arena.rs:2430`)");
+    let evicts: Vec<&quote::TaggedSpan> = both.iter().filter(|s| s.text == "evict").collect();
+    assert_eq!(evicts.len(), 1, "one assertion of evict");
+    assert!(
+        evicts[0].content,
+        "the surviving claim is the content-extent one"
+    );
+    // A plain backtick line is unaffected by the new source.
+    let plain = quote::claim_spans("`arena.rs:2430` says `evict`");
+    assert_eq!(
+        plain.iter().map(|s| s.text).collect::<Vec<&str>>(),
+        vec!["arena.rs:2430", "evict"]
+    );
+    assert!(plain.iter().all(|s| !s.content));
+}
+
+#[test]
+fn a_fibquote_tag_screens_without_any_backticks_sam() {
+    // The point of the whole exercise: an assertion that needs no delimiter pair. No backtick appears on the
+    // citing line, so the backtick reader finds nothing, and the tag still produces a verdict.
+    let dir = scratch("tagplain");
+    write(
+        &dir.join("fibmalloc-core/src/arena.rs"),
+        "one\ntwo_has_the_name\nthree\n",
+    );
+    let doc = dir.join("docs-sam/t.md");
+    write(
+        &doc,
+        concat!(
+            "fibquote: two_has_the_name arena.rs:2\n",
+            "fibquote: definitely_not_present arena.rs:2\n",
+        ),
+    );
+    let rep = quote::screen(&Repo::open(&dir), &[doc]);
+    assert_eq!(rep.citations, 2, "bare citations are still found");
+    assert_eq!(rep.spans, 2, "both tags are screened");
+    assert_eq!(
+        rep.mismatch, 1,
+        "the absent name is reported, the present one is not"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn liveness_follows_the_tag_so_a_moved_claim_is_not_lost_sam() {
+    // Parity judges a captured claim live by running the screen's accept path. If that path still read only
+    // backticks, a claim rewritten into a tag would be reported as a lost finding, which is the failure mode this
+    // convention would otherwise introduce.
+    let tagged = "fibquote: evict arena.rs:2430";
+    assert!(
+        quote::line_is_screened(tagged, "arena.rs:2430"),
+        "a tag line is screened even with no backtick at all"
+    );
+    assert!(quote::asserts_claim(tagged, "arena.rs:2430", "evict"));
+    assert!(!quote::asserts_claim(
+        tagged,
+        "arena.rs:2430",
+        "not_claimed_here"
+    ));
+    // The contrast that matters: a tag claims exactly one token, so words that appear after it on the line are
+    // not claims. The backtick reader has no equivalent guarantee, because an unterminated final mark makes the
+    // span everything to end of line (pinned at span level by the unterminated-tail test above), so a claimed
+    // symbol can silently be a whole sentence.
+    assert!(quote::asserts_claim(
+        "fibquote: evict arena.rs:2430 with trailing prose",
+        "arena.rs:2430",
+        "evict"
+    ));
+    assert!(!quote::asserts_claim(
+        "fibquote: evict arena.rs:2430 with trailing prose",
+        "arena.rs:2430",
+        "trailing"
+    ));
+    assert!(!quote::asserts_claim(
+        "fibquote: evict arena.rs:2430 with trailing prose",
+        "arena.rs:2430",
+        "prose"
+    ));
+    // A tag goes through the same language-specific accept rule as any span, so it is not a way to make the
+    // screen claim things the old grammar declined: on the C++ branch a bare lowercase name is still not a
+    // declaration, and a `__`-led one is (cxx_accepts_token returns on the `__` prefix test).
+    assert!(!quote::asserts_claim(
+        "fibquote: evict arena.hpp:2430",
+        "arena.hpp:2430",
+        "evict"
+    ));
+    assert!(quote::asserts_claim(
+        "fibquote: __evict arena.hpp:2430",
+        "arena.hpp:2430",
+        "__evict"
+    ));
+}
+
+#[test]
+fn crlf_free_corpus_sam() {
+    // `parse_lines` numbers lines the way the screen does (split on `\n`, keeping a leading `\r`), while the
+    // parity model read documents through `citation::read_lines`, which strips a trailing `\r`. The two agree
+    // byte-for-byte only while the corpus is LF, so a shared parse is safe for both today on that fact alone.
+    // Scope is the screen's own `default_docs` rather than a directory list written here, so the guard covers
+    // exactly what is screened and cannot drift when the scan scope changes. If a CRLF document ever enters it,
+    // this fails instead of showing up as a claim that silently stops matching.
+    let r = Repo::discover().expect("repository not found");
+    let mut offenders = Vec::new();
+    for doc in quote::default_docs(&r) {
+        if fs::read(&doc).is_ok_and(|b| b.contains(&b'\r')) {
+            offenders.push(doc.display().to_string());
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "CRLF in the screened corpus, so the two line readers no longer agree: {offenders:?}"
+    );
+}
+
+#[test]
+fn parsed_line_agrees_with_the_free_functions_sam() {
+    // The single-grammar claim, tested rather than asserted in prose: every function that used to carry its own
+    // copy of the line-level rule must agree with what `ParsedLine` computed, on inputs that exercise each of the
+    // declines (exempt, table row, multiple coordinates, range).
+    let cases = [
+        ("`arena.rs:2` says `thing`", "arena.rs:2"),
+        ("`arena.rs:2` citation-check:ignore `thing`", "arena.rs:2"),
+        ("| `a` | `arena.rs:2` |", "arena.rs:2"),
+        ("`arena.rs:2` and `arena.rs:5` `thing`", "arena.rs:2"),
+        ("`arena.rs:2-6` `thing`", "arena.rs:2-6"),
+        ("fibquote: evict arena.rs:2430", "arena.rs:2430"),
+    ];
+    for (line, cite) in cases {
+        let pl = quote::ParsedLine::scan(line);
+        assert_eq!(
+            pl.is_screened(cite),
+            quote::line_is_screened(line, cite),
+            "screened disagree on {line:?}"
+        );
+        for ident in ["thing", "evict", "arena", "a"] {
+            assert_eq!(
+                pl.asserts_count(cite, ident),
+                quote::asserts_claim_count(line, cite, ident),
+                "claims of {ident:?} disagree on {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn plain_identifier_is_whole_span_sam() {
     // The Rust branch tests the whole span, so a single identifier embedded in prose fails the match and the
     // span is never counted. That asymmetry with the C++ branch is the shell's and is why the two counts are
@@ -1280,6 +1465,10 @@ fn fixture_parity_sam() {
 
 #[test]
 fn full_tree_parity_sam() {
+    drift_guard("full_tree_parity_sam", full_tree_parity_sam_body);
+}
+
+fn full_tree_parity_sam_body() {
     let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
     let docs = quote::default_docs(&r);
     assert!(
@@ -1424,6 +1613,13 @@ fn full_tree_parity_sam() {
 
 #[test]
 fn full_tree_output_matches_captured_shell_log_sam() {
+    drift_guard(
+        "full_tree_output_matches_captured_shell_log_sam",
+        full_tree_output_matches_captured_shell_log_sam_body,
+    );
+}
+
+fn full_tree_output_matches_captured_shell_log_sam_body() {
     // The text half of parity against the shell, over the checked-in oracle. Where the count gate asks "is every
     // captured claim still reported", this asks the stricter question "does each one read the same way", because
     // a message-shape change is what makes a log unreadable to the person grepping it and it leaves the verdict
@@ -1583,6 +1779,13 @@ fn show_placement_rule_rejects_a_reorder_and_accepts_the_shell_shape_sam() {
 
 #[test]
 fn full_tree_show_output_matches_captured_shell_log_sam() {
+    drift_guard(
+        "full_tree_show_output_matches_captured_shell_log_sam",
+        full_tree_show_output_matches_captured_shell_log_sam_body,
+    );
+}
+
+fn full_tree_show_output_matches_captured_shell_log_sam_body() {
     // What this gate protects is *placement*: the shell prints each cited-line row after the verdicts for the
     // same citation (`:404-408` sits after the screen's closing `fi` at `:403`), so a port that hoisted SHOW
     // above the verdicts would report identical counts and produce a differently ordered log. The unit tests
@@ -1711,6 +1914,15 @@ fn in_root_cited_file(cite: &str, root: &Path) -> Option<(PathBuf, usize)> {
 /// and a bounded `try_wait` so a hang reports instead of wedging the gate. `what` names the subject in the
 /// failure text, because "exceeded its budget" with no name is a misleading message about a Rust binary.
 fn run_capture(mut cmd: std::process::Command, budget: u64, what: &str) -> ShellRun {
+    // Every screen invocation in this suite goes through here, so this is where the dev-mode switch is cleared
+    // rather than at the seven call sites. Those tests assert the exit status and stderr a lane gets with no
+    // policy applied, and `cli_fatal_flag_exits_1_with_the_shell_failure_line_sam` plus
+    // `cli_out_of_range_exits_1_with_the_shell_failure_line_sam` assert status 1 directly; inheriting a lane's
+    // `FIBMALLOC_CITATION_DEV` would make those assertions measure the lane's shell instead of the binary, and it
+    // would do so only for whichever tests happen to spawn a process, which is worse than uniformly wrong. The
+    // advisory behaviour at process level is asserted on purpose, but by a test that sets the variable itself
+    // rather than by inheriting it: see `cli_advisory_mode_exits_0_but_reports_sam`.
+    cmd.env_remove("FIBMALLOC_CITATION_DEV");
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("fib-quotesam-cap-{}-{n}", std::process::id()));
@@ -3287,6 +3499,13 @@ fn drift_ratchet_reader_is_the_ceiling_and_nothing_else_sam() {
 
 #[test]
 fn quote_drift_does_not_exceed_the_ceiling_sam() {
+    drift_guard(
+        "quote_drift_does_not_exceed_the_ceiling_sam",
+        quote_drift_does_not_exceed_the_ceiling_sam_body,
+    );
+}
+
+fn quote_drift_does_not_exceed_the_ceiling_sam_body() {
     // The ratchet. `full_tree_parity_sam` deliberately tolerates prose growth, because writing documentation is
     // not a screen regression and the capture predates most of this tree. That tolerance is exactly what let the
     // verdict count walk from 104 to 122 with every gate green the whole way: nothing was looking upward.
@@ -3501,4 +3720,233 @@ fn one_assertion_cannot_pay_for_two_captured_claims_sam() {
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].1, quote::ClaimState::SymbolGone);
     fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+/// True when the corpus-dependent drift assertions are advisory for this run. A lane sets
+/// `FIBMALLOC_CITATION_DEV=1` while it is writing code, tests, or a build, because those assertions compare prose
+/// against the tree: they go red when a doc moves or a line number shifts, which says nothing about whether the
+/// Rust is correct. A lane that has to repair documentation before it can see whether its code passes has turned a
+/// traceability aid into a build blocker, which is the complaint this answers.
+///
+/// Advisory is not silent. `drift_guard` runs the assertion and prints the failure text it would have asserted on,
+/// so the drift stays visible in the log and a lane can see what it is deferring. The switch is deliberately
+/// narrow: it exempts the whole-tree drift comparisons and the ceiling ratchet, and none of the tests that hold
+/// the screen to its own documented behaviour (the fixture, the vacuity guard, `triage_row_count_equals_verdict_count_sam`),
+/// all of which stay fatal with the flag set. `citation_dev_switch_is_honoured_sam` proves the flag is read.
+fn citation_dev() -> bool {
+    // The library's own predicate, not a reimplementation. A local copy here would let the meta-test below pass
+    // while the shipped rule disagreed with it, which is the one thing this test exists to prevent.
+    fibmalloc_sam_tools::citation_advisory()
+}
+
+/// Delegates to [`fibmalloc_sam_tools::citation_guard`], which is the single implementation of this rule. It is
+/// kept as a local name so the four wrapped tests read as a guard rather than as an import path, and so the suite
+/// keeps one obvious place to state which assertions are corpus-currency.
+fn drift_guard(what: &str, f: impl FnOnce() + std::panic::UnwindSafe) {
+    fibmalloc_sam_tools::citation_guard(what, f)
+}
+
+#[test]
+#[ignore = "drives citation_dev_switch_is_honoured_sam; asserts nothing on its own"]
+fn dev_mode_probe_sam() {
+    // Deliberately false, and wrapped in the same guard the drift tests use. It exists so the switch can be
+    // proven from outside this process: the parent cannot set the variable for itself without also silencing the
+    // other tests libtest runs concurrently in the same binary, which would turn one convenience flag into a way
+    // to make the suite report green while checking nothing.
+    drift_guard("probe", || assert_eq!(1, 2, "the probe always disagrees"));
+}
+
+#[test]
+fn citation_dev_switch_is_honoured_sam() {
+    let exe = std::env::current_exe().expect("test binary");
+    // `--nocapture`, because libtest captures a passing test's stdout and prints it only for failures. Without it
+    // the advisory line exists and is simply not visible to this assertion, which would read as the guard staying
+    // quiet rather than as the reporter doing its job.
+    let probe = ["--exact", "--ignored", "--nocapture", "dev_mode_probe_sam"];
+
+    // This test runs its two probes in child processes with the flag explicitly set and explicitly removed, so it
+    // measures the switch either way. Note what that means for the run as a whole: when this process already has
+    // the flag set, every drift assertion in the suite is advisory *including* this one's own guard, so a job that
+    // exports the flag permanently gets enforcement from no drift test. That is why the flag is documented as a
+    // lane-scoped dev setting, and the shell layer reports its state on the summary line rather than silently
+    // trusting the environment.
+    if citation_dev() {
+        println!(
+            "NOTE: FIBMALLOC_CITATION_DEV is set for this run, so drift assertions are advisory here."
+        );
+    }
+
+    // Without the flag the same probe has to fail. If it passed, the guard would be doing nothing and the
+    // advisory branch below would be a pass achieved by removing the check.
+    let fatal = std::process::Command::new(&exe)
+        .args(probe)
+        .env_remove("FIBMALLOC_CITATION_DEV")
+        .output()
+        .expect("spawn probe");
+    // Both streams: libtest writes the panic text of a failing test to stderr and only replays a captured
+    // stdout under `failures:` on stdout, so searching one stream alone asserts about output the tool never
+    // produced there.
+    let fatal_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&fatal.stdout),
+        String::from_utf8_lossy(&fatal.stderr)
+    );
+    assert!(
+        !fatal.status.success(),
+        "the probe passed with the flag unset, so drift_guard is not enforcing anything: {fatal_out}"
+    );
+    assert!(
+        fatal_out.contains("the probe always disagrees"),
+        "the fatal path must report the assertion text: {fatal_out}"
+    );
+
+    // With the flag it has to pass, and say what it declined to enforce.
+    let advisory = std::process::Command::new(&exe)
+        .args(probe)
+        .env("FIBMALLOC_CITATION_DEV", "1")
+        .output()
+        .expect("spawn probe");
+    assert!(
+        advisory.status.success(),
+        "the flag did not make the assertion advisory: {}",
+        String::from_utf8_lossy(&advisory.stdout)
+    );
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&advisory.stdout),
+        String::from_utf8_lossy(&advisory.stderr)
+    );
+    assert!(
+        out.contains("ADVISORY [probe]"),
+        "advisory must report what it declined, not just pass: {out}"
+    );
+    assert!(
+        out.contains("1 passed; 0 failed"),
+        "the probe run should show the test as passed: {out}"
+    );
+
+    // An empty value means off. The documented reason is that `VAR=` typed at a prompt reads as "unset" to the
+    // person who typed it, so honouring it as "on" would switch a run to advisory by accident. Without this arm
+    // the difference between `is_some` and `is_ok_and(non-empty)` is unpinned, and a later simplification to
+    // `var_os(...).is_some()` would pass every other assertion in this test.
+    let empty = std::process::Command::new(&exe)
+        .args(probe)
+        .env("FIBMALLOC_CITATION_DEV", "")
+        .output()
+        .expect("spawn probe");
+    let empty_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&empty.stdout),
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    assert!(
+        !empty.status.success(),
+        "an empty FIBMALLOC_CITATION_DEV must NOT enable advisory mode: {empty_out}"
+    );
+    assert!(
+        !empty_out.contains("ADVISORY [probe]"),
+        "an empty value must not print an advisory line: {empty_out}"
+    );
+    // And a value that is not `1` still turns the mode on, because the flag is a switch, not a parsed level.
+    let word = std::process::Command::new(&exe)
+        .args(probe)
+        .env("FIBMALLOC_CITATION_DEV", "yes")
+        .output()
+        .expect("spawn probe");
+    assert!(
+        word.status.success(),
+        "any non-empty value enables the mode; it is a switch, not a level"
+    );
+}
+
+#[test]
+fn cli_advisory_mode_exits_0_but_reports_sam() {
+    // The process-level counterpart to `drift_guard`: with the switch set, a tree carrying a real out-of-range
+    // citation must exit 0 while still naming the finding, because the point of the mode is that a lane sees the
+    // drift without a documentation repair standing between it and a build result. The fatal half is already
+    // pinned by `cli_out_of_range_exits_1_with_the_shell_failure_line_sam` on the same shape of fixture, so the
+    // two tests together show the switch changes only the verdict channel and not the reporting.
+    //
+    // This has to spawn the binary directly rather than through `run_capture`, because that helper strips
+    // `FIBMALLOC_CITATION_DEV` on purpose so the parity tests measure the binary and not the lane's shell. The
+    // fixtures are two tiny files, so none of the bounded-wait machinery that stripping lives with is needed.
+    let spawn = |dir: &std::path::Path, advisory: bool| {
+        let mut cmd = std::process::Command::new(quote_bin());
+        cmd.current_dir(dir)
+            .env("FIBMALLOC_REPO", dir)
+            .env("UPSTREAM", dir.join("upstream"))
+            .env_remove("FIBMALLOC_CITATION_DEV")
+            .arg("--full");
+        if advisory {
+            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        }
+        let out = cmd.output().expect("spawn fib-quote-sam");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let fixture = |tag: &str, body: &str| {
+        let dir = scratch(tag);
+        write(
+            &dir.join("fibmalloc-core/src/tiny.rs"),
+            "line one\nline two\n",
+        );
+        write(&dir.join("docs-sam/t.md"), body);
+        fs::create_dir_all(dir.join("upstream")).expect("upstream dir");
+        write(&dir.join("upstream/placeholder.hpp"), "nothing here\n");
+        dir
+    };
+
+    // A violation that the screen can actually see: one bad coordinate AND one span, so the run is not vacuous.
+    let bad = fixture(
+        "advisory-cli",
+        "the `freeze` at `tiny.rs:999` is the thing\n",
+    );
+    // Control first. If this fixture already exited 0 without the switch, the advisory arm below would be a pass
+    // earned by nothing, which is exactly how a mutation survives its own test.
+    let (plain, p_out, p_err) = spawn(&bad, false);
+    assert_eq!(
+        plain, 1,
+        "the fixture must be fatal without the switch: {p_err}"
+    );
+    assert!(
+        p_out.contains("out_of_range=1"),
+        "and it must be fatal for the reason we think: {p_out}"
+    );
+
+    let (rc, out, err) = spawn(&bad, true);
+    assert_eq!(
+        rc, 0,
+        "advisory mode must not fail the caller; stderr was {err}"
+    );
+    assert!(
+        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_DEV"),
+        "the reason for the changed exit must be stated, not implied: {err}"
+    );
+    // The finding is still printed. A mode that suppressed output along with the verdict would be a way to make
+    // the report empty, which is the checked-nothing failure this harness keeps having to relearn.
+    assert!(
+        out.contains("out_of_range=1") && out.contains("quote_mismatch=1"),
+        "the summary must still count both findings: {out}"
+    );
+    assert!(
+        out.contains("tiny.rs:999"),
+        "the offending coordinate must still be named: {out}"
+    );
+
+    // And the limit of the mode: a screen that found nothing to compare is a defect in the CHECKER, so it still
+    // exits 2 with the switch set. Without this arm, "advisory" could be read as "exit 0 always", which would let
+    // a broken scan pass as clean documentation. Same fixture, no backticked span, so `is_vacuous` fires.
+    let empty = fixture("advisory-cli-vacuous", "see `tiny.rs:999` for the thing\n");
+    let (vrc, v_out, v_err) = spawn(&empty, true);
+    assert_eq!(
+        vrc, 2,
+        "a vacuous run stays rc 2 in advisory mode; out was {v_out} / err {v_err}"
+    );
+    assert!(
+        v_err.contains("no backticked span"),
+        "and it says why: {v_err}"
+    );
 }

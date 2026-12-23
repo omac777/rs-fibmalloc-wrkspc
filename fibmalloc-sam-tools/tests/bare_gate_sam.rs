@@ -1612,6 +1612,12 @@ struct ProcRun {
 /// them apart here lets a gate assert which stream a line belongs on.
 fn run_bare(r: &Repo, args: &[&str], budget: u64) -> ProcRun {
     let mut cmd = std::process::Command::new(bare_bin());
+    // The dev-mode switch is cleared here for the same reason the quote suite clears it in `run_capture`: these
+    // invocations assert the exit status a caller gets with no policy applied, and
+    // `cli_out_of_range_is_fatal_and_self_consistent_sam` asserts status 1 outright. Inheriting a lane's
+    // environment would make that assertion depend on the shell the gate happened to run from. The advisory arm
+    // of this binary is still tested, but by a test that sets the variable deliberately.
+    cmd.env_remove("FIBMALLOC_CITATION_DEV");
     // FIBMALLOC_REPO must be explicit: cargo hands every spawned test a CARGO_MANIFEST_DIR, and the binary's
     // discovery prefers the sibling checkout that implies over the cwd. Pinning it keeps a scratch-cwd run
     // pointing at the real tree, which is what the citation floors were measured against.
@@ -2091,4 +2097,61 @@ fn cli_help_and_unknown_option_exit_codes_sam() {
     );
     let bad = run_bare(&r, &["--not-an-option"], 15);
     assert_eq!(bad.status, 2, "an unknown option is a usage error: exit 2");
+}
+
+/// The advisory arm of the exit policy, proved deliberately rather than by inheritance.
+///
+/// `run_bare` strips `FIBMALLOC_CITATION_DEV` so every other CLI assertion in this file measures the binary and
+/// not the environment a lane happened to export. That is the right default, but it means the branch the runner
+/// depends on would be untested without a test that sets the variable on purpose, which is what this is. It reuses
+/// the same synthetic out-of-range citation as the fatal test so the only difference between the two runs is the
+/// switch, and so a reader can see the pair as one before/after rather than two unrelated fixtures.
+#[test]
+fn cli_advisory_mode_exits_0_but_reports_sam() {
+    let r = repo();
+    let dir = std::env::temp_dir().join(format!("fib-baresam-advisory-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("scratch");
+    let probe = dir.join("probe-sam.md");
+    fs::write(&probe, "see `lib.rs:999999`.\n").expect("write probe");
+
+    let spawn = |advisory: bool| -> (i32, String, String) {
+        let mut cmd = std::process::Command::new(bare_bin());
+        cmd.current_dir(r.root())
+            .env("FIBMALLOC_REPO", r.root())
+            .env_remove("FIBMALLOC_CITATION_DEV")
+            .arg(probe.to_str().expect("utf8"));
+        if advisory {
+            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        }
+        let out = cmd.output().expect("spawn fib-bare-sam");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    let (plain, p_out, _) = spawn(false);
+    assert_eq!(
+        plain, 1,
+        "the fixture must be fatal without the switch: {p_out}"
+    );
+
+    let (rc, out, err) = spawn(true);
+    assert_eq!(rc, 0, "advisory mode must not fail the caller: {err}");
+    assert!(
+        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_DEV"),
+        "the changed exit has to state its reason: {err}"
+    );
+    // Reporting survives the verdict change: the RANGE_FAIL row is still printed, which is the whole value of the
+    // mode. A switch that also muted findings would turn a checker off while looking like a green gate.
+    assert!(
+        out.contains("RANGE_FAIL") && out.contains("lib.rs:999999"),
+        "the finding must still be printed: {out}"
+    );
+    // The scratch is removed only once both runs are done, which the first draft of this test got wrong by
+    // deleting inside the closure: the second spawn then reported "no such file" and exited 2, which is the
+    // correct behaviour for a missing named document and is why the failure was loud rather than a false pass.
+    let _ = fs::remove_dir_all(&dir);
 }

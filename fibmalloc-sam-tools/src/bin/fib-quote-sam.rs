@@ -36,6 +36,7 @@
 //! other flags and any `DOC` argument, and exits before the normal corpus is considered.
 
 use fibmalloc_sam_tools::citation::Repo;
+use fibmalloc_sam_tools::citation_advisory;
 use fibmalloc_sam_tools::quote;
 
 use std::fs;
@@ -308,6 +309,12 @@ fn main() -> ExitCode {
     // Findings first, in the shell's order, and with the shell's exact wording: the caller merges the streams and
     // greps this text. Both lines can appear, as they can in the shell when out_of_range and FATAL_QUOTES are both
     // live, so neither arm returns early.
+    //
+    // In dev mode every finding below is still printed exactly as written, and only the FAILURE return is withheld,
+    // because the point of the mode is that a lane can read the drift from its own log without a documentation
+    // repair standing between it and a build result. The vacuous check at the bottom is NOT covered by the mode:
+    // an empty corpus is a statement about the checker, and silencing it would let a broken screen report green.
+    let advisory = citation_advisory();
     let mut violation = false;
     if rep.out_of_range > 0 {
         violation = true;
@@ -326,7 +333,14 @@ fn main() -> ExitCode {
         );
     }
     if violation {
-        return ExitCode::FAILURE;
+        if advisory {
+            eprintln!(
+                "check-citations: ADVISORY, FIBMALLOC_CITATION_DEV is set, so the findings above are reported \
+                 without failing the caller"
+            );
+        } else {
+            return ExitCode::FAILURE;
+        }
     }
     // Only a run with nothing to report gets to be judged vacuous, and then exit 2 outranks a clean 0. Checked
     // after the findings, never before: see the module header.

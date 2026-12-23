@@ -63,3 +63,47 @@ pub mod quote;
 pub mod repo;
 pub mod runner;
 pub mod topology;
+
+/// Whether citation findings should be reported without failing the caller.
+///
+/// This exists because a citation is a comment about code, and a gate that turns "the prose moved" into a build
+/// failure makes documentation the blocker for compiling and testing. With the variable set to a non-empty value
+/// the citation screens still print every finding and still exit 2 when the corpus yielded nothing to check (a
+/// vacuous run is a statement about the checker, not about the tree, so it stays loud), but they stop exiting 1
+/// on findings. The runner needs no new branch for the mode, and the mode is visible from the exit code.
+///
+/// Deliberately a non-empty test rather than `var_os().is_some()`: a bare `VAR=` typed in a shell means "unset" to
+/// the person who typed it, and reading that as "on" would switch a run to advisory by accident.
+pub fn citation_advisory() -> bool {
+    std::env::var("FIBMALLOC_CITATION_DEV").is_ok_and(|v| !v.is_empty())
+}
+
+/// Run a corpus-currency assertion, downgrading a failure to a printed line when [`citation_advisory`] is set.
+///
+/// This lives in the library rather than in one test file because two suites need it: the quote suite (parity,
+/// output equivalence, the drift ceiling) and the citation suite (coordinates pointing past their targets). The
+/// alternative was a copy in each, and this crate already documents why that is the wrong shape, namely that the
+/// same rule written four times is four ways to get it wrong. One implementation means one definition of what
+/// "advisory" exempts, and `citation_dev_switch_is_honoured_sam` in the quote suite proves the behaviour for both.
+///
+/// The body is the assertion itself, not a re-derivation of it, so the number an ADVISORY line reports is the
+/// number the fatal path would have enforced. Nothing here restores or mutates global state, which is what makes
+/// catching a panic from the body safe; the wrapped tests read the corpus and build local maps.
+pub fn citation_guard(what: &str, body: impl FnOnce() + std::panic::UnwindSafe) {
+    if !citation_advisory() {
+        body();
+        return;
+    }
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
+    std::panic::set_hook(prev);
+    if let Err(e) = outcome {
+        let text = e
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
+            .unwrap_or_else(|| "(no message)".to_string());
+        println!("ADVISORY [{what}]: {text} [FIBMALLOC_CITATION_DEV is set]");
+    }
+}

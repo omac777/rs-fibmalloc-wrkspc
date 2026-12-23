@@ -453,7 +453,17 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     if any_bad {
-        return ExitCode::FAILURE;
+        // Same policy as the quote screen: in dev mode the findings have already been printed above, and only the
+        // FAILURE is withheld. The exit-2 arms before this point are deliberately untouched, because a scanner that
+        // parsed nothing or dropped a coordinate is a defect in the checker, which the mode must not silence.
+        if fibmalloc_sam_tools::citation_advisory() {
+            eprintln!(
+                "check-bare-citations: ADVISORY, FIBMALLOC_CITATION_DEV is set, so the range findings above are \
+                 reported without failing the caller"
+            );
+        } else {
+            return ExitCode::FAILURE;
+        }
     }
     ExitCode::SUCCESS
 }

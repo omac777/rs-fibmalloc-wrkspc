@@ -47,7 +47,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::citation::Repo;
 use crate::runner::newline_count;
@@ -313,9 +313,11 @@ pub fn is_table_row(line: &str) -> bool {
     line.trim_start().starts_with('|')
 }
 
-/// Whether the quote screen may consider this line at all: it must hold a backtick and must not be a table row.
+/// Whether the quote screen may consider this line at all: it must hold a claim span and must not be a table
+/// row. A claim span is either a backtick span or a `fibquote:` tag line, so a tag line qualifies on its own even
+/// though the marker text carries no backtick (the citation on it normally does, but the marker does not).
 pub fn screen_applies(line: &str) -> bool {
-    !is_table_row(line) && line.contains('`')
+    !is_table_row(line) && (line.contains('`') || has_tag(line, TAG_PREFIX))
 }
 
 /// The backticked spans of a line, in order.
@@ -343,6 +345,365 @@ pub fn backtick_spans(line: &str) -> Vec<&str> {
         rest = next;
     }
     out
+}
+
+/// The marker that opens a tag span. Chosen to be unreadable as a citation: it has letters before a colon and no
+/// digit after one, so [`cites`] cannot mistake it for a coordinate, and it is not a shell word anyone would type
+/// in prose by accident.
+pub const TAG_PREFIX: &str = "fibquote:";
+
+/// True when `line` begins with the marker, allowing leading whitespace and a comment leader.
+fn has_tag(line: &str, prefix: &str) -> bool {
+    tag_offset(line, prefix).is_some()
+}
+
+/// Byte offset just past the marker, if this line is a tag line.
+///
+/// A comment leader (`///`, `//!`, `//`, `/*`, `*`, `>`, `#`) is skipped in whole units so the tag reads naturally
+/// inside a source comment as well as a Markdown paragraph. The leader is only ever stripped from the front, so a
+/// line that merely mentions the word mid-sentence is not a tag line.
+fn tag_offset(line: &str, prefix: &str) -> Option<usize> {
+    let mut s = line.trim_start();
+    for leader in ["///", "//!", "//", "/*", "*", ">", "#"] {
+        if let Some(t) = s.strip_prefix(leader) {
+            s = t.trim_start();
+            break;
+        }
+    }
+    s.strip_prefix(prefix)
+        .map(|_| line.len() - s.len() + prefix.len())
+}
+
+/// Whether this line is a `fibquote:` tag line.
+pub fn is_tag_line(line: &str) -> bool {
+    has_tag(line, TAG_PREFIX)
+}
+
+/// One claim read off a line, with the text the screen judges and the coordinate it was written against.
+///
+/// Two fields carry the design:
+///
+/// - `content` says how the extent was chosen. A backtick span is false: the bytes between two marks are the claim,
+///   and the shell's fallback makes an unterminated final mark capture the rest of the line. A tag span is true:
+///   the extent is the token's own length, chosen by what is claimed rather than by delimiter positions.
+/// - `cite` is the coordinate the author bound the claim to. A tag names one, so the screen does not have to guess
+///   which citation a quotation belongs to, which is the ambiguity the single-coordinate gate exists to avoid. A
+///   backtick span leaves it `None` and keeps the existing pairing rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaggedSpan<'a> {
+    /// The text to compare against the cited line.
+    pub text: &'a str,
+    /// True when this span came from a `fibquote:` tag rather than from backtick pairing.
+    pub content: bool,
+    /// The coordinate this claim binds to, when the author wrote one.
+    pub cite: Option<&'a str>,
+}
+
+/// The `fibquote:` tag claim on a line: one value, plus the coordinate it names if the line carries one.
+///
+/// One tag line carries one value, taken as content rather than as a gap between delimiters: the first
+/// whitespace-delimited token after the marker, with non-name punctuation trimmed from its edges. That is why a tag
+/// needs no closing mark, and why backticks remain optional rather than load-bearing (`fibquote: `evict`` and
+/// `fibquote: evict` claim the same thing).
+///
+/// The coordinate is whatever citation appears after the value, read by the same [`cites`] scanner, so
+/// `fibquote: prepare_window arena.rs:1213` states both halves of the claim on one line and the screen never has to
+/// pair spans against citations by counting occurrences. A tag with no coordinate falls back to the line's existing
+/// single-coordinate rule, so writing a tag is never a way to escape that gate.
+pub fn tagged_claim(line: &str) -> Option<(&str, Option<&str>)> {
+    let after = tag_offset(line, TAG_PREFIX)?;
+    let body = &line[after..];
+    let rest = body.trim_start();
+    let rest_at = after + (body.len() - rest.len());
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let tok = rest[..end].trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+    if tok.is_empty() {
+        return None;
+    }
+    // Ask the citation scanner about what follows the value, using the same [`cites`] call the line-level scan
+    // makes, so a coordinate a tag names is one the screen already knows how to read. Positions are carried
+    // through as byte offsets into `line` rather than re-derived, because the borrowed cite has to point at the
+    // document text and not at the temporary slice it was found in.
+    let tail_at = rest_at + end;
+    let cite = cites(&line[tail_at..]).into_iter().next().and_then(|c| {
+        let at = line[tail_at..].find(&c)?;
+        Some(&line[tail_at + at..tail_at + at + c.len()])
+    });
+    Some((tok, cite))
+}
+
+/// The tag value on a line, ignoring its coordinate. Present for callers that only want the claimed text.
+pub fn tagged_spans(line: &str) -> Vec<&str> {
+    tagged_claim(line).map(|(t, _)| vec![t]).unwrap_or_default()
+}
+
+/// Every claim a line makes: backtick spans first, then the tag span, each in the order they appear.
+///
+/// A tag span suppresses a backtick span of the same text on the same line, because a tag line may still quote its
+/// value for readability and counting both would make one assertion produce two verdicts.
+///
+/// This is one entry point for the screen and for the parity liveness model on purpose. The two must agree span for
+/// span, because if the screen read tag spans while liveness still read only backticks, a tag-only assertion would
+/// come back as a lost finding. [`backtick_spans`] stays separate rather than folded in, since it models the
+/// shell's delimiter pairing exactly and its unterminated-span behaviour is tested in its own right.
+pub fn claim_spans(line: &str) -> Vec<TaggedSpan<'_>> {
+    let tag = tagged_claim(line);
+    let mut out: Vec<TaggedSpan<'_>> = backtick_spans(line)
+        .into_iter()
+        .filter(|text| tag.map(|(t, _)| t) != Some(*text))
+        .map(|text| TaggedSpan {
+            text,
+            content: false,
+            cite: None,
+        })
+        .collect();
+    if let Some((text, cite)) = tag {
+        out.push(TaggedSpan {
+            text,
+            content: true,
+            cite,
+        });
+    }
+    out
+}
+
+/// One line of a document, read and parsed once and then consulted many times.
+///
+/// This exists because the same corpus was being re-derived on every question about it. The screen walked each
+/// line and called [`cites`] plus [`screen_applies`]; the parity model then walked *every* line of the document
+/// again for each distinct (cite, ident) claim key, and each of those walks called [`cites`] and [`claim_spans`]
+/// over text that had already been parsed moments earlier. Holding the per-line results means one read per
+/// document per revision instead of one per claim.
+#[derive(Clone, Debug)]
+pub struct ParsedLine {
+    /// The line text, without its newline.
+    pub text: String,
+    /// Citation spellings found on it, in the order the scanner finds them.
+    pub cites: Vec<String>,
+    /// How many of those carry a line coordinate.
+    pub numbered: usize,
+    /// Claims the line makes, from both span sources.
+    pub spans: Vec<TaggedSpanOwned>,
+    /// True for a `citation-check:ignore` line, which the screen skips entirely.
+    pub exempt: bool,
+    /// The line-level half of [`screen_applies`]: not a table row, and carries a span.
+    pub applies: bool,
+}
+
+/// [`TaggedSpan`] with owned text, so a parsed line can outlive the buffer it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaggedSpanOwned {
+    pub text: String,
+    pub content: bool,
+    pub cite: Option<String>,
+}
+
+/// What identifies a revision of a file without reading it.
+///
+/// Size plus modification time, and on unix the inode as well. The inode matters for correctness of reuse rather
+/// than as trivia: the gate's own tests create a scratch path, delete it, and create it again, and a fresh file
+/// at a recycled path can easily have the same byte length as the one that was removed. Same length and same
+/// nanosecond mtime would be needed to fool this, and an in-place rewrite changes the mtime while a recreated file
+/// changes the inode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    mtime: std::time::SystemTime,
+    ino: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Stamp> {
+        let md = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            md.ino()
+        };
+        #[cfg(not(unix))]
+        let ino = 0u64;
+        Some(Stamp {
+            len: md.len(),
+            mtime: md.modified().ok()?,
+            ino,
+        })
+    }
+}
+
+/// A document held in its parsed form, valid for one revision of the file.
+#[derive(Clone, Debug)]
+pub struct DocParse {
+    stamp: Stamp,
+    lines: Vec<ParsedLine>,
+}
+
+/// Parses every line of a document. Kept private so the only way in is through the cache below, which is what
+/// makes "read it once" a property of the code rather than of the caller's discipline.
+///
+/// Lines are numbered by [`numbered_lines`], which splits on `\n` and keeps a preceding `\r`. The parity model read
+/// documents through `citation::read_lines`, which strips a trailing `\r`, so the two agree byte-for-byte only
+/// while the corpus is LF. `crlf_free_corpus_sam` asserts exactly that over the screen's own `default_docs` list,
+/// which is the scope that matters here: it is the set of files whose lines become claims. A CRLF document joining
+/// that scope fails that test rather than surfacing as a claim that silently stops matching.
+fn parse_lines(text: &str) -> Vec<ParsedLine> {
+    numbered_lines(text)
+        .into_iter()
+        .map(|(_, line)| ParsedLine::scan(line))
+        .collect()
+}
+
+/// The parsed-corpus cache, keyed by canonical path.
+///
+/// Shared process-wide because the gate suite asks the same questions about the same tree from a dozen tests, and
+/// each of them used to start from a cold read. An entry is dropped by comparing the file's stamp, so a rewrite is
+/// the only thing that forces a re-parse.
+fn corpus() -> &'static std::sync::Mutex<HashMap<PathBuf, Arc<DocParse>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<DocParse>>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Drop every held parse. Called by a gate that has to prove its verdict came from the bytes on disk rather than
+/// from a held answer, and by any caller that wants the cold path without changing the environment.
+pub fn invalidate_corpus_cache() {
+    corpus().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// How many entries are held, for the tests that have to prove reuse and invalidation rather than assert them.
+pub fn corpus_cache_len() -> usize {
+    corpus()
+        .lock()
+        .map(|c| c.len())
+        .unwrap_or_else(|e| e.into_inner().len())
+}
+
+/// The document at `path`, parsed once and reused until the file changes.
+///
+/// Handed back behind an `Arc` on purpose. A caller that asks the same question about one document a thousand times
+/// (which is what the parity model does, once per claim key) must not pay a deep clone of every line, span, and
+/// citation string per ask; a clone of the returned value is a refcount bump.
+///
+/// `None` when the file cannot be read or cannot be stamped, which the callers already treat as "skip this doc".
+///
+/// Reuse is decided by [`Stamp`], so a rewrite forces a re-parse. A caller that wants to rule the cache out
+/// entirely (a gate that has to prove a verdict came from the bytes and not from a held answer) can set
+/// `FIBMALLOC_NO_PARSE_CACHE`, which makes every ask take the cold path.
+pub fn parse_doc(path: &Path) -> Option<Arc<DocParse>> {
+    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let stamp = Stamp::of(&key)?;
+    let nocache = std::env::var_os("FIBMALLOC_NO_PARSE_CACHE").is_some();
+    if !nocache {
+        // A poisoned lock is recovered rather than treated as "no parse available". Returning None here would
+        // make the screen skip the document, and a screen that screened nothing reports counts that read as a
+        // clean tree, so the failure mode of an unrelated panic elsewhere in the process would be a silent pass.
+        let cache = corpus().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache.get(&key).filter(|hit| hit.stamp == stamp) {
+            return Some(Arc::clone(hit));
+        }
+    }
+    let text = std::fs::read_to_string(&key).ok()?;
+    let doc = Arc::new(DocParse {
+        stamp,
+        lines: parse_lines(&text),
+    });
+    if !nocache {
+        corpus()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, Arc::clone(&doc));
+    }
+    Some(doc)
+}
+
+/// The document at a repository-relative path. The parity model keys its work by relative path, so this is the
+/// form most callers inside this crate want.
+pub fn parse_doc_at(root: &Path, rel: &str) -> Option<Arc<DocParse>> {
+    parse_doc(&root.join(rel))
+}
+
+impl DocParse {
+    /// The parsed line, one-based.
+    pub fn line(&self, n: u32) -> Option<&ParsedLine> {
+        self.lines.get(n as usize - 1)
+    }
+
+    /// Every parsed line, in order.
+    pub fn all(&self) -> &[ParsedLine] {
+        &self.lines
+    }
+
+    /// The raw text of every line, for callers that only ever needed the bytes.
+    pub fn raw_lines(&self) -> Vec<String> {
+        self.lines.iter().map(|l| l.text.clone()).collect()
+    }
+}
+
+impl ParsedLine {
+    /// Parse one line. This is the only implementation of the line-level grammar, and [`line_is_screened`] and
+    /// [`asserts_claim_count`] both route through it, so the screen and the parity model cannot disagree about what
+    /// a line claims by having two copies of the rule that drift apart.
+    pub fn scan(line: &str) -> ParsedLine {
+        let found = cites(line);
+        let numbered = numbered_count(&found);
+        let spans = claim_spans(line)
+            .into_iter()
+            .map(|s| TaggedSpanOwned {
+                text: s.text.to_string(),
+                content: s.content,
+                cite: s.cite.map(str::to_string),
+            })
+            .collect();
+        ParsedLine {
+            text: line.to_string(),
+            cites: found,
+            numbered,
+            spans,
+            exempt: line.contains("citation-check:ignore"),
+            applies: screen_applies(line),
+        }
+    }
+
+    /// Whether the quote branch would reach a span on this line for this citation.
+    ///
+    /// The cite argument is what cannot be precomputed: a line has one citation list but the range test belongs to
+    /// whichever coordinate is being asked about. Everything else is already resolved in the parse.
+    pub fn is_screened(&self, cite: &str) -> bool {
+        if self.exempt || !self.applies || self.numbered != 1 {
+            return false;
+        }
+        match cited_spec(cite) {
+            None => false,
+            Some(spec) => !spec_is_range(spec),
+        }
+    }
+
+    /// The coordinate a tag binds its claim to, when this is a tag line.
+    pub fn tag_cite(&self) -> Option<&str> {
+        self.spans
+            .iter()
+            .find(|s| s.content)
+            .and_then(|s| s.cite.as_deref())
+    }
+
+    /// How many claims this line makes for one identifier against one citation, from the stored spans.
+    pub fn asserts_count(&self, cite: &str, ident: &str) -> usize {
+        let cxx = is_cxx(cited_file(cite));
+        self.spans
+            .iter()
+            .filter(|s| {
+                if s.text == cite {
+                    return false;
+                }
+                if cxx {
+                    cxx_tokens(&s.text)
+                        .into_iter()
+                        .any(|t| t.id == ident && cxx_accepts_token(&s.text, &t))
+                } else {
+                    plain_identifier(&s.text) == Some(ident)
+                }
+            })
+            .count()
+    }
 }
 
 /// The extension of a cited name: the shell's `case "$file" in *.hpp|*.h|...)` tests a dotted suffix, so a
@@ -1117,19 +1478,28 @@ pub fn claim_states(
 ) -> (Vec<CapturedVerdict>, Vec<(CapturedVerdict, ClaimState)>) {
     let mut live = Vec::new();
     let mut retired = Vec::new();
-    let mut cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    // One parse per document, shared across every claim that names it. This used to be
+    // `HashMap<String, Option<Vec<String>>>`, which read each document once per call but then re-parsed every line
+    // of it for every claim key inside `line_is_screened` and `asserts_claim`. Holding the parse is what makes the
+    // corpus cost one read per revision instead of one per claim.
+    let mut cache: HashMap<String, Option<Arc<DocParse>>> = HashMap::new();
     // Remaining assertions per (doc, cite, ident), in line order. Built on first use, spent on each claim that
     // consumes it. `usize::MAX` is never used as a capacity, so a zero here means spent rather than absent.
     let mut spare: HashMap<(String, String, String), Vec<usize>> = HashMap::new();
     for c in claims {
-        let lines = cache
+        let parsed = cache
             .entry(c.doc.clone())
-            .or_insert_with(|| crate::citation::read_lines(&root.join(&c.doc)).ok());
-        let site = lines.as_ref().and_then(|l| l.get(c.line as usize - 1));
+            .or_insert_with(|| parse_doc_at(root, &c.doc))
+            .as_ref();
+        let site = parsed.as_ref().and_then(|p| p.line(c.line));
         let state = match site {
             None => ClaimState::SiteGone,
-            Some(site) if !site.contains(&c.cite) => ClaimState::CitationGone,
-            Some(site) if !line_is_screened(site, &c.cite) => ClaimState::NotScreened,
+            // The citation test stays a substring test on the line text, exactly as it was: a captured coordinate
+            // can appear inside a longer spec on the line (`arena.rs:14` within `` `arena.rs:14-20` ``), and the
+            // extracted citation list would not contain it. Narrowing this to the parse's own cites would retire
+            // live claims, which is the direction that hides a finding.
+            Some(site) if !site.text.contains(&c.cite) => ClaimState::CitationGone,
+            Some(site) if !site.is_screened(&c.cite) => ClaimState::NotScreened,
             // The screen would decline this span today whatever the prose says, because the span names nothing
             // that either language could declare. Retiring it here rather than leaving it live is what keeps the
             // accept path and the obligation set in step: a rule narrowed in the screen has to narrow the
@@ -1138,7 +1508,7 @@ pub fn claim_states(
             // because that rule runs the accept path too, so a digit-led span would fail it and be reported as
             // prose that moved when in fact the rule narrowed.
             Some(_) if !name_shaped(&c.ident) => ClaimState::NotAName,
-            Some(site) if !asserts_claim(site, &c.cite, &c.ident) => ClaimState::SymbolGone,
+            Some(site) if site.asserts_count(&c.cite, &c.ident) == 0 => ClaimState::SymbolGone,
             Some(_) => ClaimState::Written,
         };
         if !state.is_live() {
@@ -1149,7 +1519,7 @@ pub fn claim_states(
                 retired.push((c.clone(), state));
                 continue;
             }
-            match spend(&mut spare, lines.as_deref(), c) {
+            match spend(&mut spare, parsed, c) {
                 Some(line) => live.push(at_line(c, line)),
                 None => retired.push((c.clone(), state)),
             }
@@ -1159,7 +1529,7 @@ pub fn claim_states(
         // this key and the document may only make one assertion of it. The line spend returns is used rather than
         // the recorded one, since a claim that has already had its own line spent by an earlier twin is satisfied
         // at whichever assertion it actually landed on, and the key parity matches has to name that line.
-        match spend(&mut spare, lines.as_deref(), c) {
+        match spend(&mut spare, parsed, c) {
             Some(line) => live.push(at_line(c, line)),
             None => retired.push((c.clone(), ClaimState::SymbolGone)),
         }
@@ -1181,23 +1551,24 @@ fn at_line(c: &CapturedVerdict, line: u32) -> CapturedVerdict {
 /// so re-anchoring only ever fires for prose that actually moved.
 fn spend(
     spare: &mut HashMap<(String, String, String), Vec<usize>>,
-    lines: Option<&[String]>,
+    parsed: Option<&Arc<DocParse>>,
     c: &CapturedVerdict,
 ) -> Option<u32> {
     let key = (c.doc.clone(), c.cite.clone(), c.ident.clone());
     if !spare.contains_key(&key) {
-        let counts = match lines {
+        let counts: Vec<usize> = match parsed {
             None => Vec::new(),
-            Some(lines) => lines
+            Some(doc) => doc
+                .all()
                 .iter()
                 .map(|l| {
                     // The citation has to be on the line for that line to be *this* claim's site. Without this
                     // test a line screened for some other coordinate, which happens to quote the same word, would
                     // pay for a claim it never made.
-                    if !l.contains(&c.cite) || !line_is_screened(l, &c.cite) {
+                    if !l.text.contains(&c.cite) || !l.is_screened(&c.cite) {
                         0
                     } else {
-                        asserts_claim_count(l, &c.cite, &c.ident)
+                        l.asserts_count(&c.cite, &c.ident)
                     }
                 })
                 .collect(),
@@ -1228,19 +1599,7 @@ fn spend(
 /// `` `:3561` ``) is to write the second coordinate out in full. That makes the line declined rather than
 /// satisfied, so liveness has to know the gate or the repair reads as a lost finding.
 pub fn line_is_screened(line: &str, cite: &str) -> bool {
-    if line.contains("citation-check:ignore") {
-        return false;
-    }
-    if !screen_applies(line) {
-        return false;
-    }
-    if numbered_count(&cites(line)) != 1 {
-        return false;
-    }
-    match cited_spec(cite) {
-        None => false,
-        Some(spec) => !spec_is_range(spec),
-    }
+    ParsedLine::scan(line).is_screened(cite)
 }
 
 /// Whether a doc line still *quotes* a claim the way the screen would recognise it.
@@ -1285,22 +1644,7 @@ pub fn asserts_claim(line: &str, cite: &str, ident: &str) -> bool {
 /// counted once per name it mentions. That over-counts in the direction that keeps a claim owed, which is the
 /// safe side: it cannot retire a finding the screen still reports.
 pub fn asserts_claim_count(line: &str, cite: &str, ident: &str) -> usize {
-    if is_cxx(cited_file(cite)) {
-        backtick_spans(line)
-            .into_iter()
-            .filter(|span| {
-                *span != cite
-                    && cxx_tokens(span)
-                        .into_iter()
-                        .any(|t| t.id == ident && cxx_accepts_token(span, &t))
-            })
-            .count()
-    } else {
-        backtick_spans(line)
-            .into_iter()
-            .filter(|span| *span != cite && plain_identifier(span) == Some(ident))
-            .count()
-    }
+    ParsedLine::scan(line).asserts_count(cite, ident)
 }
 
 /// Verdicts that the tree does not explain, as rendered lines.
@@ -1871,7 +2215,10 @@ fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<Path
     let mut cache: HashMap<PathBuf, Option<Target>> = HashMap::new();
     let mut bounds: HashMap<PathBuf, u32> = HashMap::new();
     for doc in docs {
-        let Ok(text) = std::fs::read_to_string(doc) else {
+        // One read and one parse per document per revision. The lines below used to call `cites`,
+        // `screen_applies`, and `claim_spans` themselves, and the parity model re-derived the same three for
+        // every claim key over the same file, so the corpus was parsed many times per gate run rather than once.
+        let Some(parsed) = parse_doc(doc) else {
             // The shell prints `skip (no such file): $doc` and continues (`:231`), using the path exactly as it
             // was given rather than a root-relative form, so the message is readable however the doc was named.
             rep.events.push(Event::Skipped {
@@ -1880,19 +2227,20 @@ fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<Path
             continue;
         };
         let rel = shell_relative(doc, repo.root());
-        for (lineno, line) in numbered_lines(&text) {
-            if line.contains("citation-check:ignore") {
+        for (idx, pl) in parsed.all().iter().enumerate() {
+            let lineno = idx as u32 + 1;
+            if pl.exempt {
                 rep.ignored += 1;
                 continue;
             }
-            let applies = screen_applies(line);
-            let found = cites(line);
-            let nnum = numbered_count(&found);
+            let applies = pl.applies;
+            let found = &pl.cites;
+            let nnum = pl.numbered;
             rep.citations += found.len();
             // One pass per citation, in the shell's order, printing whatever it prints. Citations are few per
             // line so the interleaving of verdict kinds falls out of the same loop structure rather than being
             // reassembled afterwards, which is what lets the rendered output be diffed byte for byte.
-            for cite in &found {
+            for cite in found.iter() {
                 let file = cited_file(cite);
                 let cands = targets.get(file);
                 if cands.is_empty() {
@@ -1959,14 +2307,24 @@ fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<Path
                     let Some(target) = load_target(path, &mut cache) else {
                         break 'quote;
                     };
-                    for span in backtick_spans(line) {
+                    for span in pl.spans.iter() {
                         // The citation itself is not a quotation of it.
-                        if span == cite.as_str() {
+                        if span.text == cite.as_str() {
                             continue;
                         }
+                        // A tag states which coordinate it claims, so only that one weighs it. This is the part
+                        // the pairing rule cannot do: it runs every span against every citation on the line and
+                        // declines the whole line when there is more than one coordinate, which is why prose
+                        // citing two files could never assert anything. A backtick span has no bound coordinate
+                        // and keeps the existing behaviour.
+                        if span.content && span.cite.as_deref().is_some_and(|c| c != cite.as_str())
+                        {
+                            continue;
+                        }
+                        let text = span.text.as_str();
                         if target.is_cxx {
                             screen_cxx_span(
-                                span,
+                                text,
                                 At {
                                     doc: &rel,
                                     line: lineno,
@@ -1979,7 +2337,7 @@ fn screen_with_at(repo: &Repo, docs: &[PathBuf], show: bool, cwd: impl Into<Path
                             );
                             continue;
                         }
-                        let Some(id) = plain_identifier(span) else {
+                        let Some(id) = plain_identifier(text) else {
                             continue;
                         };
                         rep.spans += 1;

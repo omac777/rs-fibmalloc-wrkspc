@@ -30,6 +30,11 @@ use fibmalloc_sam_tools::citation;
 use citation::{Citation, Coord, Repo, Role, Site, parse_clusters};
 use std::path::{Path, PathBuf};
 
+/// Delegates to the library's single implementation of the advisory rule; see `citation_guard`.
+fn advisory(what: &str, body: impl FnOnce() + std::panic::UnwindSafe) {
+    fibmalloc_sam_tools::citation_guard(what, body)
+}
+
 /// Build a throwaway repository skeleton with known line counts, so the detector can be proved to detect.
 ///
 /// This exists because widening resolution to remove false positives can equally remove true positives. An
@@ -334,6 +339,13 @@ fn target_dir_walks_to_the_marker_at_either_depth_sam() {
 /// citations teaches everyone to ignore it. The count is printed so a rising trend is still visible.
 #[test]
 fn gate_citations_in_range_sam() {
+    advisory(
+        "gate_citations_in_range_sam",
+        gate_citations_in_range_sam_body,
+    );
+}
+
+fn gate_citations_in_range_sam_body() {
     let repo = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
     let (tally, findings) = citation::audit(&repo);
     assert!(
