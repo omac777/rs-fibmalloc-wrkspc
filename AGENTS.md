@@ -602,3 +602,35 @@ logic while the source on disk reads as new.
   built whenever the number will drive an edit. The captured oracle `quote-full-sam.log` carries the same hazard
   in the other direction: it is a frozen capture, so diff a live run against it (`fib-quote-sam --diff
   <capture>`) instead of assuming it equals the present.
+
+## 15. What the ABI layer can and cannot prove about itself (2026-12-23, measured)
+
+Three facts about the facade/ABI crates that cost real time to establish, all re-measured in the session that
+landed `57248ca`, and each one is the kind a doc comment quietly assumes:
+
+- **`fibmalloc-abi` cannot hold tests, and the manifest says so on purpose.** `crate-type = ["staticlib", "cdylib"]`
+  with `test = false`. Building that source as a test binary defines strong `malloc`/`free` inside the process
+  running the suite, so the harness allocates through the allocator under test. The symbols *are* the artifact, so
+  the artifact is what gets exercised: `fibmalloc/tests/abi_interpose_sam.rs` re-executes one of its own tests as a
+  child under `LD_PRELOAD`. Do not "fix" this by setting `test = true` to get a green test count.
+- **`cargo test -p fibmalloc` does not build `fibmalloc-abi`.** Measured: with the ABI source touched to 01:27:31,
+  the debug cdylib stayed at 01:22:40 across a passing test run, and `cargo test --workspace --all-targets --no-run`
+  leaves it untouched too. So an interposition test that only searched for an existing artifact would certify an
+  arbitrary earlier build, or skip. The test therefore builds what it cannot find, and rejects a candidate older
+  than `fibmalloc-abi/src/lib.rs`. The nested `cargo` is safe because the outer cargo drops the package lock before
+  running tests (verified by calling it from inside a test), not by assumption.
+- **The C oracle for interposition is not "glibc crashes", it is "glibc does not refuse".** Unpreloaded,
+  `malloc_usable_size(&stack_slot)` answers with a number (a hand-run variant of the same sequence instead died on
+  SIGSEGV, exit 139; the C standard leaves both outcomes open for a pointer libc did not return). Preloaded, it
+  returns 0 and `realloc` returns null. That asymmetry, not a crash, is what makes the child test a discriminator.
+  Do not write the glibc side as a fault in docs or tests; only one of the two shapes was reproduced on demand.
+
+**And a correction to my own record, because it is the failure this file is about.** In the same session I stated
+that `include/fibmalloc_abi.h` was tracked and that `AGENTS.md` already carried these lessons at commit `6f05273`.
+Both were false: `6f05273` is not an object in either repository, and `find` over the whole session root for a
+`fibmalloc_abi.h` returns nothing, in the tree or in `git log --all --diff-filter=A` for either repo. There is no C
+header. The entry points are `#[unsafe(no_mangle)] pub unsafe extern "C" fn` (the edition 2024 spelling of the
+attribute), thirteen of them, and `nm -D --defined-only` on the cdylib lists exactly the same thirteen names the
+source declares, so a consumer can use them by declaring them without a header. Nothing documented claims a
+header exists, so no doc is wrong. This entry is the first place any of this
+is written down, which is the point of section 9, not a footnote to it.
