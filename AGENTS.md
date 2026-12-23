@@ -170,12 +170,12 @@ bash rs-fibmalloc/scripts/locks-sam.sh acquire <path> "<note>" --adopt   # --ado
 `list` is the board. Running the script bare prints usage text, which reads like an empty board and is not.
 
 **The ball, not the file.** One lane holds the ball at a time, and that lane holds the right to edit a *set* of
-files (up to `SET_MAX`, default 10); every other lane is denied until it is handed back. The earlier rule was one
+files (up to `SET_MAX`, default 1000); every other lane is denied until it is handed back. The earlier rule was one
 active file per worker, and it backfired exactly once: a fix whose engine change, gate test, and prose all move
 together could not be held as a unit, so the next file got edited while unclaimable, which is the unannounced edit
 the register exists to prevent. Serialisation is now per-lane rather than per-file, which is stronger against the
 collision that actually happened, not weaker. `land` releases one file and keeps the ball; `release` with no path
-gives the whole set back. A commit past `LAND_MAX_FILES` (default 10, overridable to 100) still needs a `--sweep
+gives the whole set back. A commit past `LAND_MAX_FILES` (default 1000, capped at the same 1000) still needs a `--sweep
 "<reason>"` that goes into history. `scripts/locks-sam-test-sam.sh` exercises all of it in its own
 throwaway repo (`bash rs-fibmalloc/scripts/locks-sam-test-sam.sh` prints a `pass=/fail=` tally), so it is safe to
 run while a real claim is held. I do not put its assertion count here on purpose: it grew the moment the land

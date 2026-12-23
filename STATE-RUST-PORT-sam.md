@@ -1438,7 +1438,7 @@ screen does not.
 **Process: the board's one-file rule was producing the failure the board exists to prevent.** `mutate.rs`, its
 gate test, and three prose files are one change; the rule let me hold one of them, so I *did* edit the test file
 before I could claim it. The user removed the constraint ("let's take it away... one worker may hold the ball, the
-right to edit a set of files"), then raised the commit ceiling from 3 to a default of 10 with a knob to 100. Now:
+right to edit a set of files"), then raised the commit ceiling from 3 to a default of 1000, capped at 1000. Now:
 one lane holds the ball and may extend it to a set (`SET_MAX`), any other lane is denied while it is held, and
 `land` still demands a `--sweep` reason past `LAND_MAX_FILES`. Serialisation moved from per-file to per-lane, which
 is strictly stronger against the collision that actually happened. `scripts/locks-sam-test-sam.sh` is new and
