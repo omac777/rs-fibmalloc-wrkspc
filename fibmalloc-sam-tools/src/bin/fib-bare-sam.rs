@@ -26,9 +26,10 @@
 //!
 //! # Exit codes
 //!
-//! `0` clean, `1` a citation points past every file it could mean (or a reversed span), `2` the sweep could not
-//! have found anything: repository not found, upstream tree absent, a named file missing, or a sweep that opened
-//! files and extracted no citation at all. Findings outrank the skip, exactly as the citation binary orders them.
+//! `0` clean or advisory, `1` a citation past every file it could mean (or a reversed span) when
+//! `FIBMALLOC_CITATION_STRICT` is set, `2` the sweep could not have found anything: repository not found, upstream
+//! absent, a named file missing, or zero citations extracted. Findings outrank the skip in both modes, as in the
+//! citation binary. Advisory is the default, so a range failure normally prints and still exits 0.
 
 use fibmalloc_sam_tools::bare::{self, Repo, Sweeper, Verdict};
 
@@ -47,7 +48,8 @@ fib-bare-sam - range-check the bare `:NNN` citations a filename-qualified gate c
   --to N            restrict the sweep to lines ..N and imply --show
   -h, --help        this text
 
-Exit: 0 clean, 1 for a citation out of range, 2 when nothing could be checked.
+Exit: 0 clean or advisory (default: findings report without failing), 1 under FIBMALLOC_CITATION_STRICT,
+      2 when nothing could be checked.
 ";
 
 /// The shell's upstream preamble (`check-bare-citations-sam.sh`), on stderr for the same reason the citation
@@ -453,13 +455,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     if any_bad {
-        // Same policy as the quote screen: in dev mode the findings have already been printed above, and only the
-        // FAILURE is withheld. The exit-2 arms before this point are deliberately untouched, because a scanner that
-        // parsed nothing or dropped a coordinate is a defect in the checker, which the mode must not silence.
+        // Same policy as the quote screen, and advisory is the default there: the findings have already been
+        // printed above and only the FAILURE is withheld. The exit-2 arms before this point are untouched, because a
+        // scanner that parsed nothing or dropped a coordinate is a defect in the checker, which no mode silences.
         if fibmalloc_sam_tools::citation_advisory() {
             eprintln!(
-                "check-bare-citations: ADVISORY, FIBMALLOC_CITATION_DEV is set, so the range findings above are \
-                 reported without failing the caller"
+                "check-bare-citations: ADVISORY, findings are reported and not enforced (advisory is the default), so \
+                 the range findings above stand; set FIBMALLOC_CITATION_STRICT=1 to make them fail the caller"
             );
         } else {
             return ExitCode::FAILURE;

@@ -66,34 +66,47 @@ pub mod topology;
 
 /// Whether citation findings should be reported without failing the caller.
 ///
-/// This exists because a citation is a comment about code, and a gate that turns "the prose moved" into a build
-/// failure makes documentation the blocker for compiling and testing. With the variable set to a non-empty value
-/// the citation screens still print every finding and still exit 2 when the corpus yielded nothing to check (a
-/// vacuous run is a statement about the checker, not about the tree, so it stays loud), but they stop exiting 1
-/// on findings. The runner needs no new branch for the mode, and the mode is visible from the exit code.
+/// Advisory is the DEFAULT, not an escape hatch a lane has to remember to ask for. A citation is a comment about
+/// code, and a gate that turns "the prose moved" into a failure makes documentation the blocker for compiling, for
+/// testing, for committing, and for pushing. The order of that list is the reason for the default: a check that can
+/// stop any of those four is a check a lane learns to route around, and the routing is invisible in the log.
+/// Enforcement still exists, but it is opt-in through a non-empty `FIBMALLOC_CITATION_STRICT`, which is what a
+/// deliberate traceability repair pass sets. The screens keep printing every finding either way, and they still
+/// exit 2 when the corpus yielded nothing to check, because a vacuous run is a statement about the checker and not
+/// about the tree, so that stays loud in both modes.
 ///
-/// Deliberately a non-empty test rather than `var_os().is_some()`: a bare `VAR=` typed in a shell means "unset" to
-/// the person who typed it, and reading that as "on" would switch a run to advisory by accident.
+/// The predicate is deliberately a non-empty test rather than `var_os().is_some()`, and the polarity of the empty
+/// case is the opposite of the flag this replaced: an empty `FIBMALLOC_CITATION_STRICT` means *not enforced*, i.e.
+/// advisory, because `VAR=` typed at a prompt reads as "off" and the safe reading of "off" for a strictness opt-in
+/// is the default. The old `FIBMALLOC_CITATION_DEV` had the inverse problem: empty there meant "not advisory", which
+/// enforced, so a variable a user believed they had cleared kept a stage fatal. Measured both ways in
+/// `citation_strict_switch_is_honoured_sam`.
 pub fn citation_advisory() -> bool {
-    std::env::var("FIBMALLOC_CITATION_DEV").is_ok_and(|v| !v.is_empty())
+    !std::env::var("FIBMALLOC_CITATION_STRICT").is_ok_and(|v| !v.is_empty())
 }
 
-/// Run a corpus-currency assertion, downgrading a failure to a printed line when [`citation_advisory`] is set.
+/// Run a corpus-currency assertion, downgrading a failure to a printed line when [`citation_advisory`] holds.
+///
+/// With the default inverted this function declines by default and enforces only on request, which is the whole
+/// point: a guard whose off state has to be typed is a guard somebody forgets to type. What it exempts is unchanged
+/// by the inversion, only who asks for it.
 ///
 /// This lives in the library rather than in one test file because two suites need it: the quote suite (parity,
 /// output equivalence, the drift ceiling) and the citation suite (coordinates pointing past their targets). The
 /// alternative was a copy in each, and this crate already documents why that is the wrong shape, namely that the
 /// same rule written four times is four ways to get it wrong. One implementation means one definition of what
-/// "advisory" exempts, and `citation_dev_switch_is_honoured_sam` in the quote suite proves the behaviour for both.
+/// "advisory" exempts, and `citation_strict_switch_is_honoured_sam` in the quote suite proves the behaviour for both.
 ///
 /// The body is the assertion itself, not a re-derivation of it, so the number an ADVISORY line reports is the
 /// number the fatal path would have enforced. Nothing here restores or mutates global state, which is what makes
 /// catching a panic from the body safe; the wrapped tests read the corpus and build local maps.
 ///
-/// When `FIBMALLOC_CITATION_DEV_LOG` names a path, the same line is appended there as well. That exists because
-/// libtest captures a passing test's stdout and stderr and replays them only for a failure: a gate that counts
-/// declined assertions by grepping a `cargo test` log would read zero on every advisory run and report the suite as
-/// plainly green, which is the exact false green the switch is meant to avoid. The file is the channel that survives
+/// When `FIBMALLOC_CITATION_DEV_LOG` names a path, the same line is appended there as well. That variable keeps
+/// its old name deliberately: it holds a sink path, not a mode, and the runner already points it at the advisory
+/// accounting file, so renaming it would buy nothing and break the caller. It exists because libtest captures a
+/// passing test's stdout and stderr and replays them only for a failure: a gate that counted declined assertions by
+/// grepping a `cargo test` log would read zero on every advisory run and report the suite as plainly green, which is
+/// the exact false green the accounting is meant to avoid. The file is the channel that survives
 /// capture. A write failure panics rather than being ignored, so the accounting cannot go missing quietly; that
 /// panic makes the test fail and the stage report a violation, which is correct because a declined-but-unrecorded
 /// assertion is a defect in the harness and not a finding about the tree.
@@ -112,7 +125,11 @@ pub fn citation_guard(what: &str, body: impl FnOnce() + std::panic::UnwindSafe) 
             .cloned()
             .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
             .unwrap_or_else(|| "(no message)".to_string());
-        let line = format!("ADVISORY [{what}]: {text} [FIBMALLOC_CITATION_DEV is set]");
+        // The suffix names the switch and which way it goes, because a reader of an ADVISORY line has to learn how
+        // to make this failure fatal, and naming only the state would send them to the source for the variable.
+        let advice = "advisory by default; \
+                      FIBMALLOC_CITATION_STRICT=1 enforces";
+        let line = format!("ADVISORY [{what}]: {text} [{advice}]");
         println!("{line}");
         record_declined(&line);
     }

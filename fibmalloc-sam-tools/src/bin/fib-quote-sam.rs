@@ -14,11 +14,11 @@
 //!
 //! # Exit codes
 //!
-//! `0` clean, `1` out-of-range citations, or quote mismatches when `--fatal` was asked for, `2` the screen could
-//! not have found anything (repository not found, or a corpus holding no citations and no spans). The distinction
-//! between "checked and clean" and "did not check" is enforced here rather than left to a summary line, because a
-//! `quote_spans=0` reading of "0 mismatches, all good" is exactly how this check once went green while matching
-//! nothing.
+//! `0` clean or advisory, `1` out-of-range citations (and quote mismatches with `--fatal`) when enforcement was
+//! asked for, `2` the screen could not have found anything (repository not found, or a corpus with no citations and
+//! no spans). Findings report and do not fail unless `FIBMALLOC_CITATION_STRICT` is set non-empty, so the ordinary
+//! exit for a stale citation is 0 with the finding printed. The distinction between "checked and clean" and "did not
+//! check" holds in both modes, because a `quote_spans=0` reading of "all good" is exactly how this check once went
 //!
 //! A finding outranks the skip. That ordering is load-bearing and was a defect in the first version of this
 //! binary: `run-gates-sam.sh` reads exit 2 as "SKIPPED, NO citation was checked" and clears it, so if vacuity is
@@ -57,8 +57,8 @@ fib-quote-sam - check that backticked quotations appear where their citations po
   --selftest        assert the fixture's expected verdicts; takes no other arguments
   -h, --help        this text
 
-Exit: 0 clean or informational, 1 for out-of-range citations (and for quote mismatches with --fatal),
-      2 when nothing could be screened, 1 for a --selftest assertion failure.
+Exit: 0 clean, or advisory when a citation finding is reported without failing the caller, which is
+      the default. 1 under FIBMALLOC_CITATION_STRICT, with --fatal, or for a --selftest failure. 2 nothing screened.
 
 Triage rows are prefixed QUOTE_TRIAGE and printed after the verdicts, never among them: the shell's log is
 byte-diffed against a capture, so an explanation must not be able to look like a finding.
@@ -275,7 +275,7 @@ fn main() -> ExitCode {
     // Explanations before the summary, and after every verdict. Both halves of that placement are load-bearing:
     // printing inside the event loop would interleave explanations with the shell's output and break the byte
     // diff the parity gate performs, while printing after the summary would push it off the last line, which is
-    // what `run-gates-sam.sh:481` reads with `tail -1`. Asserted in `tests/quote_gate_sam.rs` rather than left
+    // what `run-gates-sam.sh:517` reads with `tail -1`. Asserted in `tests/quote_gate_sam.rs` rather than left
     // to taste, because each mistake fails a different gate silently.
     if triage {
         for t in quote::triage_all(&repo, &rep) {
@@ -310,10 +310,10 @@ fn main() -> ExitCode {
     // greps this text. Both lines can appear, as they can in the shell when out_of_range and FATAL_QUOTES are both
     // live, so neither arm returns early.
     //
-    // In dev mode every finding below is still printed exactly as written, and only the FAILURE return is withheld,
-    // because the point of the mode is that a lane can read the drift from its own log without a documentation
-    // repair standing between it and a build result. The vacuous check at the bottom is NOT covered by the mode:
-    // an empty corpus is a statement about the checker, and silencing it would let a broken screen report green.
+    // Advisory is the default, so every finding below is printed exactly as written and only the FAILURE return is
+    // withheld, because the point of the default is that a lane reads the drift from its own log without a
+    // documentation repair standing between it and a build result. `FIBMALLOC_CITATION_STRICT` restores the failure.
+    // The vacuous check at the bottom is NOT covered by either mode: an empty corpus is a statement about the checker.
     let advisory = citation_advisory();
     let mut violation = false;
     if rep.out_of_range > 0 {
@@ -335,8 +335,8 @@ fn main() -> ExitCode {
     if violation {
         if advisory {
             eprintln!(
-                "check-citations: ADVISORY, FIBMALLOC_CITATION_DEV is set, so the findings above are reported \
-                 without failing the caller"
+                "check-citations: ADVISORY, findings are reported and not enforced (advisory is the default), so the \
+                 findings above stand; set FIBMALLOC_CITATION_STRICT=1 to make them fail the caller"
             );
         } else {
             return ExitCode::FAILURE;

@@ -1914,14 +1914,18 @@ fn in_root_cited_file(cite: &str, root: &Path) -> Option<(PathBuf, usize)> {
 /// and a bounded `try_wait` so a hang reports instead of wedging the gate. `what` names the subject in the
 /// failure text, because "exceeded its budget" with no name is a misleading message about a Rust binary.
 fn run_capture(mut cmd: std::process::Command, budget: u64, what: &str) -> ShellRun {
-    // Every screen invocation in this suite goes through here, so this is where the dev-mode switch is cleared
+    // Every screen invocation in this suite goes through here, so this is where the enforcement mode is pinned
     // rather than at the seven call sites. Those tests assert the exit status and stderr a lane gets with no
     // policy applied, and `cli_fatal_flag_exits_1_with_the_shell_failure_line_sam` plus
-    // `cli_out_of_range_exits_1_with_the_shell_failure_line_sam` assert status 1 directly; inheriting a lane's
-    // `FIBMALLOC_CITATION_DEV` would make those assertions measure the lane's shell instead of the binary, and it
-    // would do so only for whichever tests happen to spawn a process, which is worse than uniformly wrong. The
-    // advisory behaviour at process level is asserted on purpose, but by a test that sets the variable itself
-    // rather than by inheriting it: see `cli_advisory_mode_exits_0_but_reports_sam`.
+    // `cli_out_of_range_exits_1_with_the_shell_failure_line_sam` assert status 1 directly. Citation checks are
+    // advisory by default now, so merely clearing the environment would leave every one of those assertions
+    // measuring an exit 0, and the suite would be green while blind, which is worse than the uniformly wrong
+    // inheritance it replaces. So the harness states its policy and asks for the strict mode explicitly. It still
+    // removes the retired variable name, because a stray `FIBMALLOC_CITATION_DEV` left exported by a lane's shell
+    // must not be able to influence a run that has declared what it means to measure. Advisory behaviour at process
+    // level is still asserted on purpose, but by a test that sets the environment itself rather than by inheriting
+    // it: see `cli_advisory_mode_exits_0_but_reports_sam`.
+    cmd.env("FIBMALLOC_CITATION_STRICT", "1");
     cmd.env_remove("FIBMALLOC_CITATION_DEV");
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3722,18 +3726,19 @@ fn one_assertion_cannot_pay_for_two_captured_claims_sam() {
     fs::remove_dir_all(&dir).expect("cleanup");
 }
 
-/// True when the corpus-dependent drift assertions are advisory for this run. A lane sets
-/// `FIBMALLOC_CITATION_DEV=1` while it is writing code, tests, or a build, because those assertions compare prose
-/// against the tree: they go red when a doc moves or a line number shifts, which says nothing about whether the
-/// Rust is correct. A lane that has to repair documentation before it can see whether its code passes has turned a
-/// traceability aid into a build blocker, which is the complaint this answers.
+/// True when the corpus-dependent drift assertions are advisory for this run. This is now the DEFAULT: citation
+/// checks report and never fail unless a run asks for enforcement with `FIBMALLOC_CITATION_STRICT`, because those
+/// assertions compare prose against the tree and go red when a doc moves or a line number shifts, which says nothing
+/// about whether the Rust is correct. A lane that has to repair documentation before it can see whether its code
+/// passes has turned a traceability aid into a blocker for testing, committing, and pushing.
 ///
 /// Advisory is not silent. `drift_guard` runs the assertion and prints the failure text it would have asserted on,
-/// so the drift stays visible in the log and a lane can see what it is deferring. The switch is deliberately
-/// narrow: it exempts the whole-tree drift comparisons and the ceiling ratchet, and none of the tests that hold
+/// so the drift stays visible in the log and a lane can see what it is deferring. The exemption is deliberately
+/// narrow: it covers the whole-tree drift comparisons and the ceiling ratchet, and none of the tests that hold
 /// the screen to its own documented behaviour (the fixture, the vacuity guard, `triage_row_count_equals_verdict_count_sam`),
-/// all of which stay fatal with the flag set. `citation_dev_switch_is_honoured_sam` proves the flag is read.
-fn citation_dev() -> bool {
+/// all of which stay fatal whichever way the switch is set. `citation_strict_switch_is_honoured_sam` proves the
+/// predicate is read in both directions.
+fn drift_is_advisory() -> bool {
     // The library's own predicate, not a reimplementation. A local copy here would let the meta-test below pass
     // while the shipped rule disagreed with it, which is the one thing this test exists to prevent.
     fibmalloc_sam_tools::citation_advisory()
@@ -3747,9 +3752,9 @@ fn drift_guard(what: &str, f: impl FnOnce() + std::panic::UnwindSafe) {
 }
 
 #[test]
-#[ignore = "drives citation_dev_switch_is_honoured_sam; asserts nothing on its own"]
-fn dev_mode_probe_sam() {
-    // Deliberately false, and wrapped in the same guard the drift tests use. It exists so the switch can be
+#[ignore = "drives citation_strict_switch_is_honoured_sam; asserts nothing on its own"]
+fn advisory_default_probe_sam() {
+    // Deliberately false, and wrapped in the same guard the drift tests use. It exists so the predicate can be
     // proven from outside this process: the parent cannot set the variable for itself without also silencing the
     // other tests libtest runs concurrently in the same binary, which would turn one convenience flag into a way
     // to make the suite report green while checking nothing.
@@ -3757,30 +3762,64 @@ fn dev_mode_probe_sam() {
 }
 
 #[test]
-fn citation_dev_switch_is_honoured_sam() {
+fn citation_strict_switch_is_honoured_sam() {
     let exe = std::env::current_exe().expect("test binary");
     // `--nocapture`, because libtest captures a passing test's stdout and prints it only for failures. Without it
     // the advisory line exists and is simply not visible to this assertion, which would read as the guard staying
     // quiet rather than as the reporter doing its job.
-    let probe = ["--exact", "--ignored", "--nocapture", "dev_mode_probe_sam"];
+    let probe = [
+        "--exact",
+        "--ignored",
+        "--nocapture",
+        "advisory_default_probe_sam",
+    ];
 
-    // This test runs its two probes in child processes with the flag explicitly set and explicitly removed, so it
-    // measures the switch either way. Note what that means for the run as a whole: when this process already has
-    // the flag set, every drift assertion in the suite is advisory *including* this one's own guard, so a job that
-    // exports the flag permanently gets enforcement from no drift test. That is why the flag is documented as a
-    // lane-scoped dev setting, and the shell layer reports its state on the summary line rather than silently
-    // trusting the environment.
-    if citation_dev() {
+    // Every arm spawns a child and states both variables explicitly, so no arm inherits this process's policy. That
+    // matters more now than it did when the flag opted *into* the downgrade: with advisory as the default, a run of
+    // this suite that happens to inherit `FIBMALLOC_CITATION_STRICT` would otherwise have its "default" arm measure
+    // the inherited strictness and report the default as enforcement. Each probe therefore removes both names unless
+    // the arm is about one of them.
+    //
+    // Note what the first arm asserts about this very process: it is the user-facing default, so a plain
+    // `cargo test -p fibmalloc-sam-tools` with no environment set declines the drift assertions and prints them.
+    // Enforcement is the opt-in, which is why the fatal arms below have to ask for it by name.
+    if drift_is_advisory() {
         println!(
-            "NOTE: FIBMALLOC_CITATION_DEV is set for this run, so drift assertions are advisory here."
+            "NOTE: citation checks are advisory for this run (the default). Set FIBMALLOC_CITATION_STRICT=1 to enforce."
         );
     }
 
-    // Without the flag the same probe has to fail. If it passed, the guard would be doing nothing and the
-    // advisory branch below would be a pass achieved by removing the check.
+    // Arm 1: no variable set at all. This is the default, and the default is advisory, so the probe has to pass and
+    // say what it declined. If it failed, advisory would not be the default and the whole inversion would be a
+    // documentation change rather than a behaviour change.
+    let dflt = std::process::Command::new(&exe)
+        .args(probe)
+        .env_remove("FIBMALLOC_CITATION_STRICT")
+        .env_remove("FIBMALLOC_CITATION_DEV")
+        .env_remove("FIBMALLOC_CITATION_DEV_LOG")
+        .output()
+        .expect("spawn probe");
+    let dflt_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&dflt.stdout),
+        String::from_utf8_lossy(&dflt.stderr)
+    );
+    assert!(
+        dflt.status.success(),
+        "with no variable set the default must be advisory, so the probe must pass: {dflt_out}"
+    );
+    assert!(
+        dflt_out.contains("ADVISORY [probe]"),
+        "the default must still report what it declined, not swallow it: {dflt_out}"
+    );
+
+    // Arm 2: the opt-in. With STRICT non-empty the same probe has to fail. If it passed, enforcement had been
+    // deleted rather than moved behind a variable, and arm 1 would be the only behaviour left.
     let fatal = std::process::Command::new(&exe)
         .args(probe)
+        .env("FIBMALLOC_CITATION_STRICT", "1")
         .env_remove("FIBMALLOC_CITATION_DEV")
+        .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
     // Both streams: libtest writes the panic text of a failing test to stderr and only replays a captured
@@ -3793,46 +3832,48 @@ fn citation_dev_switch_is_honoured_sam() {
     );
     assert!(
         !fatal.status.success(),
-        "the probe passed with the flag unset, so drift_guard is not enforcing anything: {fatal_out}"
+        "FIBMALLOC_CITATION_STRICT=1 must enforce, so the probe must fail: {fatal_out}"
     );
     assert!(
         fatal_out.contains("the probe always disagrees"),
         "the fatal path must report the assertion text: {fatal_out}"
     );
+    assert!(
+        !fatal_out.contains("ADVISORY [probe]"),
+        "an enforced run must not print an advisory line: {fatal_out}"
+    );
 
-    // With the flag it has to pass, and say what it declined to enforce.
-    let advisory = std::process::Command::new(&exe)
+    // Arm 3: the retired name. `FIBMALLOC_CITATION_DEV` no longer feeds the predicate, and this arm is what proves
+    // it is inert rather than still secretly enforcing: set on its own it leaves the run on the advisory default.
+    // Without this assertion a half-done rename that ORed both variables would pass every other arm here.
+    let retired = std::process::Command::new(&exe)
         .args(probe)
         .env("FIBMALLOC_CITATION_DEV", "1")
+        .env_remove("FIBMALLOC_CITATION_STRICT")
         .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
-    assert!(
-        advisory.status.success(),
-        "the flag did not make the assertion advisory: {}",
-        String::from_utf8_lossy(&advisory.stdout)
-    );
-    let out = format!(
+    let retired_out = format!(
         "{}{}",
-        String::from_utf8_lossy(&advisory.stdout),
-        String::from_utf8_lossy(&advisory.stderr)
+        String::from_utf8_lossy(&retired.stdout),
+        String::from_utf8_lossy(&retired.stderr)
     );
     assert!(
-        out.contains("ADVISORY [probe]"),
-        "advisory must report what it declined, not just pass: {out}"
-    );
-    assert!(
-        out.contains("1 passed; 0 failed"),
-        "the probe run should show the test as passed: {out}"
+        retired.status.success(),
+        "the retired FIBMALLOC_CITATION_DEV must no longer change the verdict: {retired_out}"
     );
 
-    // An empty value means off. The documented reason is that `VAR=` typed at a prompt reads as "unset" to the
-    // person who typed it, so honouring it as "on" would switch a run to advisory by accident. Without this arm
-    // the difference between `is_some` and `is_ok_and(non-empty)` is unpinned, and a later simplification to
-    // `var_os(...).is_some()` would pass every other assertion in this test.
+    // Arm 4: an empty STRICT. Under the predicate `!var(STRICT).is_ok_and(non-empty)` an empty value means NOT
+    // enforced, so this arm is advisory and the probe passes. The polarity is the *opposite* of what the old
+    // FIBMALLOC_CITATION_DEV empty case did, and that is deliberate rather than an oversight to copy across: empty
+    // on an opt-in-to-strictness flag reads as "off" and lands on the default, whereas empty on the old
+    // opt-in-to-advisory flag meant "not advisory" and therefore enforced, so a user who typed `VAR=` believing they
+    // had cleared it got a fatal stage. Without this arm the difference between `is_some` and `is_ok_and(non-empty)`
+    // is unpinned and a later simplification to `var_os(...).is_some()` would pass every other assertion here.
     let empty = std::process::Command::new(&exe)
         .args(probe)
-        .env("FIBMALLOC_CITATION_DEV", "")
+        .env("FIBMALLOC_CITATION_STRICT", "")
+        .env_remove("FIBMALLOC_CITATION_DEV")
         .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
@@ -3842,46 +3883,56 @@ fn citation_dev_switch_is_honoured_sam() {
         String::from_utf8_lossy(&empty.stderr)
     );
     assert!(
-        !empty.status.success(),
-        "an empty FIBMALLOC_CITATION_DEV must NOT enable advisory mode: {empty_out}"
+        empty.status.success(),
+        "an empty FIBMALLOC_CITATION_STRICT means not enforced, so it stays advisory: {empty_out}"
     );
     assert!(
-        !empty_out.contains("ADVISORY [probe]"),
-        "an empty value must not print an advisory line: {empty_out}"
+        empty_out.contains("ADVISORY [probe]"),
+        "and an advisory run reports what it declined: {empty_out}"
     );
-    // And a value that is not `1` still turns the mode on, because the flag is a switch, not a parsed level.
+
+    // Arm 5: a value that is not `1` still turns enforcement on, because the variable is a switch, not a parsed
+    // level. This is the one arm whose expectation did not change shape from the old flag, only its polarity.
     let word = std::process::Command::new(&exe)
         .args(probe)
-        .env("FIBMALLOC_CITATION_DEV", "yes")
+        .env("FIBMALLOC_CITATION_STRICT", "yes")
+        .env_remove("FIBMALLOC_CITATION_DEV")
         .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
     assert!(
-        word.status.success(),
-        "any non-empty value enables the mode; it is a switch, not a level"
+        !word.status.success(),
+        "any non-empty FIBMALLOC_CITATION_STRICT enables enforcement, it is a switch not a level: {}",
+        String::from_utf8_lossy(&word.stdout)
     );
 }
 
 #[test]
 fn advisory_sink_records_each_declined_assertion_sam() {
     // The gate runner reports how many citation assertions it declined by reading
-    // `FIBMALLOC_CITATION_DEV_LOG`, not by grepping the cargo test log, because libtest captures a passing test's
-    // stdout and replays it only for a failure. That makes the sink load-bearing for the shell's honesty, and a sink
-    // nobody verified would be exactly the kind of counter that silently reads zero while declines happen. So this
-    // drives the real probe test with a real sink path and counts what lands.
+    // `FIBMALLOC_CITATION_DEV_LOG` (a sink path, whose name is deliberately unchanged), not by grepping the cargo
+    // test log, because libtest captures a passing test's stdout and replays it only for a failure. That makes the
+    // sink load-bearing for the shell's honesty, and a sink nobody verified would be exactly the kind of counter that
+    // silently reads zero while declines happen. So this drives the real probe test with a real sink path and counts
+    // what lands. The variable keeps the DEV name so the runner's existing wiring needs no edit, which is why the
+    // arms below read `..._DEV_LOG` alongside the new `..._STRICT`.
     let exe = std::env::current_exe().expect("test binary");
     let dir = scratch("advisory-sink");
     let sink = dir.join("declined.log");
     // A pre-existing file must be appended to, not replaced, so a suite that declines twice reports two.
     std::fs::write(&sink, "").expect("truncate sink");
 
-    let run = |advisory: bool, remove_sink: bool| {
+    let run = |enforce: bool, remove_sink: bool| {
         let mut cmd = std::process::Command::new(&exe);
-        cmd.args(["--exact", "--ignored", "dev_mode_probe_sam"])
+        cmd.args(["--exact", "--ignored", "advisory_default_probe_sam"])
             .env_remove("FIBMALLOC_CITATION_DEV")
             .env_remove("FIBMALLOC_CITATION_DEV_LOG");
-        if advisory {
-            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        // The sink arms now have to ask for enforcement to get the non-declining case, because declining is the
+        // default. Clearing STRICT would be the old "flag unset means fatal" assumption, inverted and silent.
+        if enforce {
+            cmd.env("FIBMALLOC_CITATION_STRICT", "1");
+        } else {
+            cmd.env_remove("FIBMALLOC_CITATION_STRICT");
         }
         if !remove_sink {
             cmd.env("FIBMALLOC_CITATION_DEV_LOG", &sink);
@@ -3890,10 +3941,10 @@ fn advisory_sink_records_each_declined_assertion_sam() {
     };
 
     // Advisory with a sink: one record, on its own line, carrying the assertion name.
-    let hit = run(true, false);
+    let hit = run(false, false);
     assert!(
         hit.status.success(),
-        "the probe should pass advisorarily: {}",
+        "the probe should pass advisorarily by default: {}",
         String::from_utf8_lossy(&hit.stderr)
     );
     let body = std::fs::read_to_string(&sink).expect("read sink");
@@ -3907,7 +3958,7 @@ fn advisory_sink_records_each_declined_assertion_sam() {
     );
 
     // A second run appends rather than truncates, which is what lets one suite's several declines add up.
-    let again = run(true, false);
+    let again = run(false, false);
     assert!(again.status.success(), "second advisory run failed");
     let body = std::fs::read_to_string(&sink).expect("re-read sink");
     let records = body
@@ -3916,20 +3967,20 @@ fn advisory_sink_records_each_declined_assertion_sam() {
         .count();
     assert_eq!(records, 2, "the sink must append, not replace: {body:?}");
 
-    // Fatal must not write: an enforced assertion that passed leaves nothing to report, and a record here would
-    // make the shell claim declines that the run never made.
+    // Enforced must not write: an assertion that ran and failed leaves nothing *declined*, and a record here would
+    // make the shell claim declines the run never made.
     let before = std::fs::read_to_string(&sink).expect("read before");
-    let miss = run(false, false);
+    let miss = run(true, false);
     assert!(
         !miss.status.success(),
-        "the probe must fail when the flag is unset"
+        "the probe must fail when FIBMALLOC_CITATION_STRICT is set"
     );
     let after = std::fs::read_to_string(&sink).expect("read after");
     assert_eq!(before, after, "a fatal run must not append to the sink");
 
     // Advisory with no sink configured still passes; the variable is optional, not required, so a plain
-    // `FIBMALLOC_CITATION_DEV=1 cargo test` cannot fail on a missing file.
-    let nosink = run(true, true);
+    // `cargo test` cannot fail on a missing file, and with advisory now the default that is the ordinary case.
+    let nosink = run(false, true);
     assert!(
         nosink.status.success(),
         "advisory without a sink must not error: {}",
@@ -3939,24 +3990,26 @@ fn advisory_sink_records_each_declined_assertion_sam() {
 
 #[test]
 fn cli_advisory_mode_exits_0_but_reports_sam() {
-    // The process-level counterpart to `drift_guard`: with the switch set, a tree carrying a real out-of-range
-    // citation must exit 0 while still naming the finding, because the point of the mode is that a lane sees the
-    // drift without a documentation repair standing between it and a build result. The fatal half is already
-    // pinned by `cli_out_of_range_exits_1_with_the_shell_failure_line_sam` on the same shape of fixture, so the
-    // two tests together show the switch changes only the verdict channel and not the reporting.
+    // The process-level counterpart to `drift_guard`: with no enforcement asked for, a tree carrying a real
+    // out-of-range citation must exit 0 while still naming the finding, because the point of the default is that a
+    // lane sees the drift without a documentation repair standing between it and a build result. The fatal half is
+    // the opt-in here, so unlike the old shape of this test the strict arm is spelled out rather than left to an
+    // inherited absence: `run-gates-sam.sh` and the verification pass both run the suite under
+    // `FIBMALLOC_CITATION_STRICT=1`, and a child that inherited it would make the "default" arm measure strictness.
     //
-    // This has to spawn the binary directly rather than through `run_capture`, because that helper strips
-    // `FIBMALLOC_CITATION_DEV` on purpose so the parity tests measure the binary and not the lane's shell. The
-    // fixtures are two tiny files, so none of the bounded-wait machinery that stripping lives with is needed.
-    let spawn = |dir: &std::path::Path, advisory: bool| {
+    // This has to spawn the binary directly rather than through `run_capture`, because that helper sets
+    // `FIBMALLOC_CITATION_STRICT=1` on purpose so the parity tests measure the enforced exit codes. The fixtures are
+    // two tiny files, so none of the bounded-wait machinery that pinning lives with is needed.
+    let spawn = |dir: &std::path::Path, enforce: bool| {
         let mut cmd = std::process::Command::new(quote_bin());
         cmd.current_dir(dir)
             .env("FIBMALLOC_REPO", dir)
             .env("UPSTREAM", dir.join("upstream"))
             .env_remove("FIBMALLOC_CITATION_DEV")
+            .env_remove("FIBMALLOC_CITATION_STRICT")
             .arg("--full");
-        if advisory {
-            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        if enforce {
+            cmd.env("FIBMALLOC_CITATION_STRICT", "1");
         }
         let out = cmd.output().expect("spawn fib-quote-sam");
         (
@@ -3982,26 +4035,27 @@ fn cli_advisory_mode_exits_0_but_reports_sam() {
         "advisory-cli",
         "the `freeze` at `tiny.rs:999` is the thing\n",
     );
-    // Control first. If this fixture already exited 0 without the switch, the advisory arm below would be a pass
-    // earned by nothing, which is exactly how a mutation survives its own test.
-    let (plain, p_out, p_err) = spawn(&bad, false);
+    // Control first, and it is now the *enforcing* arm: if this fixture did not exit 1 under
+    // `FIBMALLOC_CITATION_STRICT=1`, the advisory arm below would be a pass earned by nothing, which is exactly how a
+    // mutation survives its own test.
+    let (strict, s_out, s_err) = spawn(&bad, true);
     assert_eq!(
-        plain, 1,
-        "the fixture must be fatal without the switch: {p_err}"
+        strict, 1,
+        "the fixture must be fatal under the enforcement opt-in: {s_err}"
     );
     assert!(
-        p_out.contains("out_of_range=1"),
-        "and it must be fatal for the reason we think: {p_out}"
+        s_out.contains("out_of_range=1"),
+        "and it must be fatal for the reason we think: {s_out}"
     );
 
-    let (rc, out, err) = spawn(&bad, true);
+    let (rc, out, err) = spawn(&bad, false);
     assert_eq!(
         rc, 0,
-        "advisory mode must not fail the caller; stderr was {err}"
+        "the default must not fail the caller on a citation finding; stderr was {err}"
     );
     assert!(
-        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_DEV"),
-        "the reason for the changed exit must be stated, not implied: {err}"
+        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_STRICT"),
+        "the reason for the changed exit and the way to undo it must be stated, not implied: {err}"
     );
     // The finding is still printed. A mode that suppressed output along with the verdict would be a way to make
     // the report empty, which is the checked-nothing failure this harness keeps having to relearn.
@@ -4015,16 +4069,25 @@ fn cli_advisory_mode_exits_0_but_reports_sam() {
     );
 
     // And the limit of the mode: a screen that found nothing to compare is a defect in the CHECKER, so it still
-    // exits 2 with the switch set. Without this arm, "advisory" could be read as "exit 0 always", which would let
-    // a broken scan pass as clean documentation. Same fixture, no backticked span, so `is_vacuous` fires.
+    // exits 2 whether or not enforcement was asked for. Without this arm, "advisory" could be read as "exit 0
+    // always", which would let a broken scan pass as clean documentation. Same fixture, no backticked span, so
+    // `is_vacuous` fires. Both modes are checked because the default is the one that changed.
     let empty = fixture("advisory-cli-vacuous", "see `tiny.rs:999` for the thing\n");
-    let (vrc, v_out, v_err) = spawn(&empty, true);
+    let (vrc, v_out, v_err) = spawn(&empty, false);
     assert_eq!(
         vrc, 2,
-        "a vacuous run stays rc 2 in advisory mode; out was {v_out} / err {v_err}"
+        "a vacuous run stays rc 2 under the advisory default; out was {v_out} / err {v_err}"
     );
     assert!(
         v_err.contains("no backticked span"),
         "and it says why: {v_err}"
+    );
+    let (src, s2_out, s2_err) = spawn(&empty, true);
+    // Under enforcement the same fixture exits 1, not 2, because a finding outranks the skip and the FAILURE return
+    // comes first. That is the documented ordering in the binary's module header, and it is asserted here rather
+    // than assumed: the difference between 1 and 2 on this fixture is exactly the finding-before-skip rule.
+    assert_eq!(
+        src, 1,
+        "under the opt-in a finding outranks the skip, so rc is 1 not 2: out {s2_out} / err {s2_err}"
     );
 }

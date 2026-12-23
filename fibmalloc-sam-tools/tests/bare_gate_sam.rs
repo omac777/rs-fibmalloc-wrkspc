@@ -1564,7 +1564,7 @@ fn bare_gate_verdict_counters_match_their_rows_sam() {
 // Process level: what `run-gates-sam.sh` actually consumes from `fib-bare-sam`.
 //
 // Everything above drives the library. That is not the interface the runner uses: it execs the program, merges
-// the two streams into a log (`run-gates-sam.sh:547`), reads `tail -1` for `N citation(s)` and
+// the two streams into a log (`run-gates-sam.sh:606`), reads `tail -1` for `N citation(s)` and
 // `N file(s) scanned` by exact pattern, greps for a line beginning `RANGE_FAIL`, and branches on the exit code
 // (0 ok, 2 loud skip, otherwise violation). A library test cannot observe an exit code, a stream assignment, or
 // the summary's *wording*, all of which are the contract. So those are asserted here by spawning the binary.
@@ -1612,12 +1612,12 @@ struct ProcRun {
 /// them apart here lets a gate assert which stream a line belongs on.
 fn run_bare(r: &Repo, args: &[&str], budget: u64) -> ProcRun {
     let mut cmd = std::process::Command::new(bare_bin());
-    // The dev-mode switch is cleared here for the same reason the quote suite clears it in `run_capture`: these
-    // invocations assert the exit status a caller gets with no policy applied, and
-    // `cli_out_of_range_is_fatal_and_self_consistent_sam` asserts status 1 outright. Inheriting a lane's
-    // environment would make that assertion depend on the shell the gate happened to run from. The advisory arm
-    // of this binary is still tested, but by a test that sets the variable deliberately.
-    cmd.env_remove("FIBMALLOC_CITATION_DEV");
+    // Enforcement is pinned here for the same reason the quote suite pins it in `run_capture`: these invocations
+    // assert the screen's own exit status, and `cli_out_of_range_is_fatal_and_self_consistent_sam` asserts status 1
+    // outright. Advisory is the default now, so clearing the environment would leave every status-1 assertion here
+    // measuring the advisory 0, a blind green. The advisory arm is tested by a test that sets the environment itself.
+    cmd.env("FIBMALLOC_CITATION_STRICT", "1")
+        .env_remove("FIBMALLOC_CITATION_DEV");
     // FIBMALLOC_REPO must be explicit: cargo hands every spawned test a CARGO_MANIFEST_DIR, and the binary's
     // discovery prefers the sibling checkout that implies over the cwd. Pinning it keeps a scratch-cwd run
     // pointing at the real tree, which is what the citation floors were measured against.
@@ -1760,6 +1760,7 @@ const POST_CAPTURE_FILES: &[&str] = &[
     "docs-sam/api-crust-rtm-sam.md",
     "docs-sam/citation-runs-sam.md",
     "docs-sam/fibmalloc-build-sam.md",
+    "docs-sam/fibmalloc-coverage-faq-sam.md",
     "docs-sam/fibmalloc-implementation-status-sam.md",
     "docs-sam/fibmalloc-requirements-traceability-sam.md",
     "docs-sam/fibmalloc-test-harness-sam.md",
@@ -2101,11 +2102,12 @@ fn cli_help_and_unknown_option_exit_codes_sam() {
 
 /// The advisory arm of the exit policy, proved deliberately rather than by inheritance.
 ///
-/// `run_bare` strips `FIBMALLOC_CITATION_DEV` so every other CLI assertion in this file measures the binary and
-/// not the environment a lane happened to export. That is the right default, but it means the branch the runner
-/// depends on would be untested without a test that sets the variable on purpose, which is what this is. It reuses
-/// the same synthetic out-of-range citation as the fatal test so the only difference between the two runs is the
-/// switch, and so a reader can see the pair as one before/after rather than two unrelated fixtures.
+/// `run_bare` sets `FIBMALLOC_CITATION_STRICT=1` so every other CLI assertion in this file measures the enforced
+/// exit codes of the binary and not the environment a lane happened to export. That is the right default for those
+/// tests, but it means the advisory path would be untested without a test that clears the variable on purpose, which
+/// is what this is. Advisory is now the *default*, so the roles are swapped from the old shape of the pair: the
+/// control arm asks for enforcement and the reported arm asks for nothing. It reuses the same synthetic out-of-range
+/// citation as the fatal test so the only difference between the two runs is the variable.
 #[test]
 fn cli_advisory_mode_exits_0_but_reports_sam() {
     let r = repo();
@@ -2115,14 +2117,15 @@ fn cli_advisory_mode_exits_0_but_reports_sam() {
     let probe = dir.join("probe-sam.md");
     fs::write(&probe, "see `lib.rs:999999`.\n").expect("write probe");
 
-    let spawn = |advisory: bool| -> (i32, String, String) {
+    let spawn = |enforce: bool| -> (i32, String, String) {
         let mut cmd = std::process::Command::new(bare_bin());
         cmd.current_dir(r.root())
             .env("FIBMALLOC_REPO", r.root())
             .env_remove("FIBMALLOC_CITATION_DEV")
+            .env_remove("FIBMALLOC_CITATION_STRICT")
             .arg(probe.to_str().expect("utf8"));
-        if advisory {
-            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        if enforce {
+            cmd.env("FIBMALLOC_CITATION_STRICT", "1");
         }
         let out = cmd.output().expect("spawn fib-bare-sam");
         (
@@ -2132,17 +2135,20 @@ fn cli_advisory_mode_exits_0_but_reports_sam() {
         )
     };
 
-    let (plain, p_out, _) = spawn(false);
+    let (strict, s_out, _) = spawn(true);
     assert_eq!(
-        plain, 1,
-        "the fixture must be fatal without the switch: {p_out}"
+        strict, 1,
+        "the fixture must be fatal under the enforcement opt-in: {s_out}"
     );
 
-    let (rc, out, err) = spawn(true);
-    assert_eq!(rc, 0, "advisory mode must not fail the caller: {err}");
+    let (rc, out, err) = spawn(false);
+    assert_eq!(
+        rc, 0,
+        "the advisory default must not fail the caller: {err}"
+    );
     assert!(
-        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_DEV"),
-        "the changed exit has to state its reason: {err}"
+        err.contains("ADVISORY") && err.contains("FIBMALLOC_CITATION_STRICT"),
+        "the changed exit has to state its reason and the way back to enforcement: {err}"
     );
     // Reporting survives the verdict change: the RANGE_FAIL row is still printed, which is the whole value of the
     // mode. A switch that also muted findings would turn a checker off while looking like a green gate.
