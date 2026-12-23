@@ -127,6 +127,37 @@ fn bare_ok(m: &regex::Captures) -> bool {
     m.name("b1").map(|x| x.as_str().len() >= 2).unwrap_or(false)
 }
 
+/// Pick the file a bare `:NNN` continuation belongs to, from the names the author has written so far.
+///
+/// The oldest rule was "the most recent name wins", which is right inside one cluster and wrong across a
+/// paragraph break: a document that cites `fib_runs.hpp:308` and then, two lines down, opens a new section
+/// whose bare coordinates mean `arena.hpp`, inherited `fib_runs.hpp` and baked a false target into the
+/// register. Capacity is what distinguishes the two without a style guess - `arena.hpp:859` cannot belong to
+/// `fib_runs.hpp`, which ends at line 322 - so the stack is scanned most-recent-first and the first name that
+/// can actually hold the line wins.
+///
+/// A name whose file the machine cannot see reports `None` from `caps` and counts as capable, because nothing
+/// about it is contradicted. That is also what makes the rule safe by default: with no visibility the answer is
+/// the most recent name, which is exactly the old behaviour, so a caller that has no index changes nothing.
+/// When every stacked name is visible and none can hold the line, the most recent is still returned rather than
+/// `None`: the author wrote that name, and silently re-pointing a citation at a bigger file to make a number
+/// fit would invent a claim the prose never made. The audit then sees the over-range pair and grades it.
+fn target_from_stack(
+    stack: &[String],
+    hi: usize,
+    caps: &dyn Fn(&str) -> Option<usize>,
+) -> Option<String> {
+    let last = stack.last()?;
+    for name in stack.iter().rev() {
+        match caps(name.rsplit('/').next().unwrap_or(name)) {
+            Some(n) if hi <= n => return Some(name.clone()),
+            None => return Some(name.clone()),
+            _ => {}
+        }
+    }
+    Some(last.clone())
+}
+
 fn coord_re() -> &'static Regex {
     static CELL: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     CELL.get_or_init(|| {
@@ -752,8 +783,21 @@ pub fn migrate_code_line(
     info: &LineInfo,
     next_key: &mut dyn FnMut(&Coord) -> String,
 ) -> Option<CodeRewrite> {
+    migrate_code_line_caps(raw, fallback, info, next_key, &|_| None)
+}
+
+/// `migrate_code_line` with a capacity oracle, so a bare continuation on a line that already names two files
+/// lands on the one that can hold the number. `caps` answers the line count of a basename, or `None` when the
+/// file is not visible, which reproduces the plain wrapper's most-recent-name behaviour exactly.
+pub fn migrate_code_line_caps(
+    raw: &str,
+    fallback: &str,
+    info: &LineInfo,
+    next_key: &mut dyn FnMut(&Coord) -> String,
+    caps: &dyn Fn(&str) -> Option<usize>,
+) -> Option<CodeRewrite> {
     let mut found: Vec<(usize, usize, Coord)> = Vec::new();
-    let mut last_file: Option<String> = None;
+    let mut stack: Vec<String> = Vec::new();
     for m in coord_re().captures_iter(raw) {
         // Rewrite the *core* of the match, not the whole thing. The grammar carries backticks as optional glue, and
         // swallowing them would flip a line's backtick parity, which is what the old parity refusal was really
@@ -768,7 +812,11 @@ pub fn migrate_code_line(
             continue;
         }
         if let Some(f) = m.name("file") {
-            last_file = Some(f.as_str().to_string());
+            let f = f.as_str().to_string();
+            if let Some(at) = stack.iter().position(|x| *x == f) {
+                stack.remove(at);
+            }
+            stack.push(f);
         }
         let (line, end) = if let Some(l1) = m.name("l1") {
             (
@@ -783,7 +831,16 @@ pub fn migrate_code_line(
         } else {
             continue;
         };
-        let target = last_file.clone().unwrap_or_else(|| fallback.to_string());
+        // A named coordinate carries its own file; only a bare one consults the stack, and it consults capacity
+        // before recency so a number that cannot fit the nearest name keeps the claim the author could have made.
+        let named = m.name("file").is_some();
+        let hi = end.unwrap_or(line) as usize;
+        let target = if named {
+            stack.last().cloned()
+        } else {
+            target_from_stack(&stack, hi, caps)
+        }
+        .unwrap_or_else(|| fallback.to_string());
         found.push((
             core.0,
             core.1,
@@ -927,6 +984,18 @@ pub fn migrate_file(
     reg: &mut BTreeMap<String, Vec<Entry>>,
     rep: &mut MigrateReport,
 ) -> Option<String> {
+    migrate_file_caps(rel, text, reg, rep, &|_| None)
+}
+
+/// `migrate_file` with a capacity oracle on the bare-continuation target. Without one every file is invisible,
+/// which is the most-recent-name rule the plain wrapper uses, so existing callers are unaffected.
+pub fn migrate_file_caps(
+    rel: &str,
+    text: &str,
+    reg: &mut BTreeMap<String, Vec<Entry>>,
+    rep: &mut MigrateReport,
+    caps: &dyn Fn(&str) -> Option<usize>,
+) -> Option<String> {
     let stem = stem_for(rel);
     // Ordinal counter for compact keys. Every branch that consumes it seeds from the register first (see
     // max_code_ord), because reg grows as entries are pushed within one file's pass and any seed taken here
@@ -939,7 +1008,14 @@ pub fn migrate_file(
     // register, so a counter that starts at zero re-allocates a live key (abi-lib-top-1 twice), which is a
     // duplicate macro_rules! name and a hard compile error in the test build, not a cosmetic clash.
     let mut seq: BTreeMap<String, usize> = seed_seq(reg.get(rel), stem.as_str());
-    let mut last_file: Option<String> = None;
+    // The names this file has cited, most recent last. A bare `:NNN` resolves against this rather than against a
+    // single remembered name, because one long file cites several headers and the number decides which one it can
+    // mean. See `target_from_stack`.
+    let mut file_stack: Vec<String> = Vec::new();
+    // The target resolved for the most recent coordinate on any line. An open range continued on the next line
+    // belongs to that coordinate's file, which the capacity rule may have chosen to be an older name than the top
+    // of the stack, so this is tracked rather than re-read from the stack.
+    let mut last_target: Option<String> = None;
     let mut prev_key: Option<String> = None;
     let mut prev_open_range = false;
     let mut in_fence = false;
@@ -961,14 +1037,17 @@ pub fn migrate_file(
         if in_fence {
             // A coordinate in a fence comment moves to the register; one in the example statement stays, because
             // rewriting it would change the code being shown. classify_lines applies the same test, so the gate and
-            // the migration cannot disagree. The target is the file the surrounding prose was citing (`last_file`),
+            // the migration cannot disagree. The target is the file the surrounding prose last cited,
             // which is what a bare `:66` inside this example means; falling back to `rel` would claim line 66 of the
             // Rust file. The key is a compact `cN` id from the same counter a code line uses (see max_code_ord).
             let mut migrated = false;
             if carries_coordinate(raw)
                 && let Some(info) = fence_comment_info(raw)
             {
-                let fallback = last_file.clone().unwrap_or_else(|| rel.to_string());
+                let fallback = file_stack
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| rel.to_string());
                 code_ord = max_code_ord(reg);
                 let mut make = |_c: &Coord| {
                     code_ord += 1;
@@ -1026,7 +1105,7 @@ pub fn migrate_file(
                         .find(|e| Some(&e.key) == prev_key.as_ref())
                 }) {
                     e.coords.push(Coord {
-                        target: last_file.clone(),
+                        target: last_target.clone(),
                         line: start,
                         end,
                     });
@@ -1123,26 +1202,42 @@ pub fn migrate_file(
             rebuilt.push_str(&body[cursor..s.start()]);
             cursor = s.end();
             if let Some(f) = m.name("file") {
-                last_file = Some(f.as_str().to_string());
-            }
-            if let Some(l1) = m.name("l1") {
-                let start: u32 = l1.as_str().parse().unwrap();
-                coords.push(Coord {
-                    target: last_file.clone(),
-                    line: start,
-                    end: m.name("l2").and_then(|x| x.as_str().parse().ok()),
-                });
-            } else {
-                let start: u32 = m.name("b1").unwrap().as_str().parse().unwrap();
-                coords.push(Coord {
-                    target: last_file.clone(),
-                    line: start,
-                    end: m.name("b2").and_then(|x| x.as_str().parse().ok()),
-                });
-                if last_file.is_none() {
-                    rep.ambiguous_bare += 1;
+                let f = f.as_str().to_string();
+                if let Some(at) = file_stack.iter().position(|x| *x == f) {
+                    file_stack.remove(at);
                 }
+                file_stack.push(f);
             }
+            let (start, end) = if let Some(l1) = m.name("l1") {
+                (
+                    l1.as_str().parse::<u32>().unwrap(),
+                    m.name("l2").and_then(|x| x.as_str().parse().ok()),
+                )
+            } else {
+                (
+                    m.name("b1").unwrap().as_str().parse::<u32>().unwrap(),
+                    m.name("b2").and_then(|x| x.as_str().parse().ok()),
+                )
+            };
+            // A coordinate that names its own file keeps it; a bare one asks the stack for the most recent name
+            // that can actually hold the line. `target.is_none()` therefore still means "bare, nothing cited
+            // yet", which is the same condition `ambiguous_bare` counted before.
+            let named = m.name("file").is_some();
+            let hi = end.unwrap_or(start) as usize;
+            let target = if named {
+                file_stack.last().cloned()
+            } else {
+                target_from_stack(&file_stack, hi, caps)
+            };
+            if target.is_none() {
+                rep.ambiguous_bare += 1;
+            }
+            last_target = target.clone();
+            coords.push(Coord {
+                target,
+                line: start,
+                end,
+            });
             // Every coordinate on the line becomes the same key reference, and the entry holds all of them in
             // order. Dropping the later ones (the earlier behaviour) deleted text between them and left broken
             // prose such as `([runs-get-1] /)` where the source said `(`:103-106` / `:118-122`)`. One key per line
@@ -1255,6 +1350,11 @@ pub fn parse_register(text: &str) -> BTreeMap<String, Vec<Entry>> {
     let mut out: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     let mut file = String::new();
     let mut cur: Option<Entry> = None;
+    // The heading that introduced `cur`. An entry is closed when the *next* `###` is seen, and by then `file` has
+    // often moved on to a new section, so grouping on `file` at close time pushes each section's last entry into
+    // the section after it. A section holding a single entry then disappears from the map entirely, and
+    // render_register re-emits it under the wrong heading. Track the opening name instead.
+    let mut cur_file = String::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             file = rest.trim().to_string();
@@ -1262,7 +1362,9 @@ pub fn parse_register(text: &str) -> BTreeMap<String, Vec<Entry>> {
         }
         if let Some(rest) = line.strip_prefix("### ") {
             if let Some(e) = cur.take() {
-                out.entry(file.clone()).or_default().push(e);
+                out.entry(std::mem::take(&mut cur_file))
+                    .or_default()
+                    .push(e);
             }
             cur = Some(Entry {
                 key: rest.trim().to_string(),
@@ -1271,6 +1373,7 @@ pub fn parse_register(text: &str) -> BTreeMap<String, Vec<Entry>> {
                 coords: Vec::new(),
                 tokens: Vec::new(),
             });
+            cur_file = file.clone();
             continue;
         }
         let Some(e) = cur.as_mut() else { continue };
@@ -1472,25 +1575,47 @@ pub fn all_coords(reg: &BTreeMap<String, Vec<Entry>>) -> Vec<(&'_ Entry, &'_ Coo
     v
 }
 
-/// The two roots the register spans: sources and macros live in the library checkout, the register
-/// document lives in the workspace (owner placement, 23 Dec 2026).
+/// The three roots the register spans: sources and macros live in the library checkout, the register document
+/// lives in the workspace (owner placement, 23 Dec 2026), and the reference C++ tree is a sibling of the
+/// workspace. The third is not optional for honesty: the register's upstream coordinates name files that exist
+/// there (`arena.hpp`, `fib_runs.hpp` and the rest, pinned at `a7d1b67`), and a checker that cannot see them
+/// reports verified numbers as "unverified". Measured 23 Dec: without this root 1,272 rows are unverified; with
+/// it 1,040 of them are range-checked and the fatal bucket stays empty.
 #[derive(Debug, Clone)]
 pub struct Roots {
     /// The `rs-fibmalloc` checkout: holds fibmalloc-core, fibmalloc, fibmalloc-abi.
     pub lib: std::path::PathBuf,
     /// The workspace root: holds fibmalloc-sam-tools and citation-register-sam.
     pub ws: std::path::PathBuf,
+    /// The read-only vendored upstream C++ tree, or empty when it is absent. Discovery is the citation screen's
+    /// (`citation::find_upstream`), so both tools resolve one source of truth rather than two rules that can
+    /// drift: a coordinate checked against a tree nobody agreed on is worse than one left unverified.
+    pub upstream: std::path::PathBuf,
 }
 
 impl Roots {
-    /// Discover both roots from the environment, or from an explicit workspace directory.
+    /// Discover all three roots from the environment, or from an explicit workspace directory.
     pub fn discover() -> Option<Roots> {
         let ws = workspace_root()?;
         let lib = ws.join("rs-fibmalloc");
         if lib.join("fibmalloc-core").join("src").is_dir() {
-            Some(Roots { lib, ws })
+            Some(Roots {
+                upstream: crate::citation::find_upstream(&ws).unwrap_or_default(),
+                lib,
+                ws,
+            })
         } else {
             None
+        }
+    }
+
+    /// Roots for a synthetic workspace with no upstream tree, so a test can assert the absent-file tier without
+    /// depending on what happens to be checked out on the machine running it.
+    pub fn without_upstream(lib: std::path::PathBuf, ws: std::path::PathBuf) -> Roots {
+        Roots {
+            lib,
+            ws,
+            upstream: std::path::PathBuf::new(),
         }
     }
 
@@ -1558,10 +1683,18 @@ pub struct SurfaceReport {
     /// that skipped this rung would fail on 245 lines the old gate waved through, which is a policy change dressed
     /// up as a check.
     pub coord_anchor_miss: usize,
-    /// Coordinates whose target file is not present in either root, so no line bound can be asserted. Upstream
-    /// headers live outside both repositories, exactly as the citation screen's `Kind::External` bucket says, so
-    /// these are counted and reported rather than failed. The count bounds what a green audit proved.
+    /// Coordinates whose target file is not present in any root, so no line bound can be asserted. The genuine
+    /// cases are the dependency and system headers the port cites but does not hold (`memory/mmap_bits.hpp`,
+    /// `guard_lock.hpp`, `kmemory.hpp`, `mman.hpp`), which the citation screen grades soft as `Kind::Unvendored`
+    /// by name rather than by whether a cache directory exists. Counted and reported, never failed: this is the
+    /// number that bounds what a green audit proved, so it has to fall when a tree is added, not stay pinned to a
+    /// claim about what is vendored. Measured 23 Dec 2026: 1,272 before `Roots::upstream` existed, 88 after.
     pub coord_unverified: usize,
+    /// Coordinates the audit actually range-checked against a file it could open and found in bounds. The
+    /// bookkeeping is closed by construction: `verified + anchor_miss + out_of_range + unverified + unresolved`
+    /// equals `coords`, so a green run states how much of the register was proved rather than merely not
+    /// contradicted, and a shrink here with a flat total is a visible regression.
+    pub coord_verified: usize,
     /// Coordinates with no target file at all (a bare `:NNN` that opened an entry). Same reason as above: they
     /// are inert without a file to anchor them to.
     pub coord_unresolved: usize,
@@ -1680,6 +1813,24 @@ pub fn migrate_surface(roots: &Roots, rels: &[String]) -> std::io::Result<Surfac
         line_count_stable: true,
         ..Default::default()
     };
+    // A basename to line-count map over every root, so a bare continuation can be attributed to the most recent
+    // cited file that can actually hold the number rather than to whichever name was written last. Built once per
+    // surface pass and memoised per basename; a name that resolves to several files takes the largest, because
+    // the question is only "could this line exist somewhere this name denotes".
+    let idx = name_index(roots);
+    let cap_cache: std::cell::RefCell<BTreeMap<String, Option<usize>>> =
+        std::cell::RefCell::new(BTreeMap::new());
+    let caps = |name: &str| -> Option<usize> {
+        let base = name.rsplit('/').next().unwrap_or(name).to_string();
+        if let Some(v) = cap_cache.borrow().get(&base) {
+            return *v;
+        }
+        let v = idx
+            .get(&base)
+            .and_then(|paths| paths.iter().filter_map(|p| line_count_of(p)).max());
+        cap_cache.borrow_mut().insert(base, v);
+        v
+    };
     for rel in &targets {
         let path = roots.lib.join(rel);
         if !path.is_file() {
@@ -1689,7 +1840,7 @@ pub fn migrate_surface(roots: &Roots, rels: &[String]) -> std::io::Result<Surfac
         rep.files_read += 1;
         let text = read(&path)?;
         let mut mr = MigrateReport::default();
-        if let Some(new) = migrate_file(rel, &text, &mut reg, &mut mr) {
+        if let Some(new) = migrate_file_caps(rel, &text, &mut reg, &mut mr, &caps) {
             rep.line_count_stable &= new.lines().count() == text.lines().count();
             std::fs::write(&path, new)?;
             rep.migrate.files += 1;
@@ -1791,15 +1942,48 @@ pub fn attach(roots: &Roots) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Paths for every file name under either root, so a register coordinate that names only a basename
+/// Whether two paths name the same tree. `std::fs` has no cost-free identity for a directory, so compare the
+/// canonical form when the OS can supply one and fall back to a lexical comparison otherwise.
+fn same_tree(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// The distinct trees a `Roots` should be walked: lib, ws, and upstream when one is present. `UPSTREAM` is
+/// permitted to point inside the workspace, and `FIBMALLOC_WORKSPACE` is permitted to name the library itself,
+/// so membership is decided by identity rather than by written form. Walking one tree twice is not merely slow;
+/// it makes the resolution order depend on how a variable happened to be typed.
+fn dedup_roots(roots: &Roots) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    for p in [&roots.lib, &roots.ws, &roots.upstream] {
+        if p.as_os_str().is_empty() || !p.is_dir() {
+            continue;
+        }
+        if !out.iter().any(|q| same_tree(q, p)) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// Paths for every file name under each distinct root, so a register coordinate that names only a basename
 /// (`arena.hpp`, `config.rs`) can be resolved the way the citation screens resolve a bare candidate. The
-/// register is excluded from those screens, so without this its 3,358 coordinates would be inert text that
-/// no gate ever range-checks, which is precisely the silent coverage loss AGENTS.md section 10 keeps warning
-/// about.
+/// register is excluded from those screens, so without this its coordinates would be inert text that no gate ever
+/// range-checks, which is precisely the silent coverage loss AGENTS.md section 10 keeps warning about. Upstream is
+/// included because the reference headers live only there: omitting it is what made over a thousand real
+/// coordinates read as unverifiable.
 fn name_index(roots: &Roots) -> BTreeMap<String, Vec<std::path::PathBuf>> {
     let mut idx: BTreeMap<String, Vec<std::path::PathBuf>> = BTreeMap::new();
-    for root in [&roots.lib, &roots.ws] {
-        let mut it = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
+    // Upstream last: a basename present in both trees (README.md) must resolve to ours first, because our own
+    // coordinates are the ones the policy is written about. Same reason the citation screen probes its own root
+    // before the upstream subdirectories in `Repo::candidates`.
+    for root in dedup_roots(roots) {
+        let mut it = walkdir::WalkDir::new(&root).into_iter().filter_entry(|e| {
             let n = e.file_name().to_string_lossy().to_string();
             n != "target" && n != ".git" && n != "scratch"
         });
@@ -1828,7 +2012,10 @@ fn resolve_target(
     target: &str,
 ) -> Vec<std::path::PathBuf> {
     let direct: Vec<std::path::PathBuf> = if target.contains('/') {
-        vec![roots.lib.join(target), roots.ws.join(target)]
+        dedup_roots(roots)
+            .into_iter()
+            .map(|r| r.join(target))
+            .collect()
     } else {
         Vec::new()
     }
@@ -1844,6 +2031,10 @@ fn resolve_target(
 
 /// Line count of a path, memoised. A file that cannot be read counts as zero, which keeps it from "holding" any
 /// coordinate.
+///
+/// The key is the path's display form. Two `Roots` that resolve to the same tree through different spellings (a
+/// symlinked parent, an absolute path against one with a `..` leg) would otherwise index the same file twice and
+/// double the walk cost; `dedup_roots` collapses that case at the source instead of hiding it here.
 fn line_len(lens: &mut BTreeMap<String, usize>, path: &std::path::Path) -> usize {
     let key = path.to_string_lossy().to_string();
     if let Some(n) = lens.get(&key) {
@@ -1857,10 +2048,14 @@ fn line_len(lens: &mut BTreeMap<String, usize>, path: &std::path::Path) -> usize
 /// Range-check every coordinate the register holds, and count backticks in the register document.
 ///
 /// A coordinate is hard-failed when some candidate file exists and none of them is long enough to hold the
-/// line, mirroring the screens' `Kind::OutOfRange`. A coordinate whose target name is absent from both roots is
-/// counted as unverified rather than failed: the upstream headers (arena.hpp and the rest) are not vendored on
-/// this machine, and the screens already classify those as soft `Kind::External`. The distinction is what makes
-/// a green result mean something: it says which coordinates were actually checked.
+/// line, mirroring the screens' `Kind::OutOfRange`. A coordinate whose target name is absent from every root is
+/// counted as unverified rather than failed, because the dependency headers the port cites (micron's
+/// `memory/mmap_bits.hpp`, `guard_lock.hpp`, `kmemory.hpp`, and the system `mman.hpp`) are not vendored here, and
+/// the screens classify a C++ name we do not hold as the soft `Kind::Unvendored` by name and location rather than
+/// by whether a scratch checkout happens to exist. The upstream tree IS vendored (`fibmalloc-upstream-sam`,
+/// pinned at `a7d1b67`), which is why `Roots::upstream` is a search root: an earlier draft of this function
+/// claimed those headers were "not vendored on this machine" and left 1,040 checkable coordinates unverified.
+/// The distinction is what makes a green result mean something: it says which coordinates were actually checked.
 pub fn validate_coords(
     roots: &Roots,
     reg: &BTreeMap<String, Vec<Entry>>,
@@ -1894,9 +2089,12 @@ pub fn validate_coords(
                     rep.coord_unresolved += 1;
                     continue;
                 };
-                // A target that carries a path separator is repo-relative; a bare name needs the index.
+                // A target that carries a path separator is root-relative; a bare name needs the index.
                 let direct = if target.contains('/') {
-                    vec![roots.lib.join(target), roots.ws.join(target)]
+                    dedup_roots(roots)
+                        .into_iter()
+                        .map(|r| r.join(target))
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -1921,11 +2119,20 @@ pub fn validate_coords(
                         known = true;
                         if hi <= n {
                             ok = true;
+                            rep.coord_verified += 1;
                             break;
                         }
                     }
                 }
-                if known && !ok {
+                if !known {
+                    // A path matched but no candidate yielded a single line: a permission or encoding failure, not
+                    // a length fact. It belongs in the same bucket as a missing file, because what the audit can
+                    // say about it is identical (nothing), and leaving it uncounted would let the four soft
+                    // buckets stop summing to the register size without anyone noticing.
+                    rep.coord_unverified += 1;
+                    continue;
+                }
+                if !ok {
                     // The stated target is too short. Retry against every file this source document cites, exactly
                     // as the screens' `recover` did: a hit is a mis-attribution (soft ANCHOR_MISS), because the
                     // number is real and belongs to something; only a miss everywhere is a dead coordinate.

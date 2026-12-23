@@ -912,7 +912,7 @@ fn build_name_index(root: &Path, max: u32) -> NameEntries {
 /// it deliberately, so falling back to a discovered tree would screen a different source of truth than the one
 /// they asked for and print a pass over it. Only an unset or empty `UPSTREAM` allows the ancestor walk. Same
 /// convention as [`crate::repo::root`] for `FIBMALLOC_REPO`, for the same reason.
-fn find_upstream(root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_upstream(root: &Path) -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("UPSTREAM") {
         let p = PathBuf::from(v);
         if !p.as_os_str().is_empty() {

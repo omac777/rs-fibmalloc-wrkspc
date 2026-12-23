@@ -183,10 +183,7 @@ fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
             std::fs::write(&p, "// nothing\n").ok();
         }
     }
-    let roots = Roots {
-        lib: root.join("rs-fibmalloc"),
-        ws: root.clone(),
-    };
+    let roots = Roots::without_upstream(root.join("rs-fibmalloc"), root.clone());
     let rep = register::check_surface(&roots, &std::collections::BTreeMap::new()).expect("audit");
     assert!(
         rep.violations > 0,
@@ -200,6 +197,150 @@ fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
         rep.violation_sites
     );
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// A section with one entry used to vanish on a round trip, because `parse_register` closed an entry when the next
+/// `###` arrived and grouped it under whatever heading was current *then*. The register document is regenerated from
+/// that map by `build`, so the loss was silent: entries and coordinates all survived, only the grouping moved, and
+/// the first file's section could disappear. This is the shape of gate failure AGENTS.md section 10 warns about -
+/// a screen that stops looking, reporting green.
+#[test]
+fn selftest_a_single_entry_section_survives_a_render_round_trip_sam() {
+    let doc = "<!-- register:begin (generated between the markers by fib-register-sam; edit coordinates, not structure) -->\n\n## fibmalloc-abi/src/lib.rs\n\n### abi-lib-top-1\nsource fibmalloc-abi/src/lib.rs line 73\nmalloc-c.hpp:97\n\n## fibmalloc-core/src/arena.rs\n\n### arena-top-1\nsource fibmalloc-core/src/arena.rs line 1\narena.hpp:23\n\n<!-- register:end -->\n";
+    let parsed = register::parse_register(doc);
+    assert_eq!(
+        parsed
+            .get("fibmalloc-abi/src/lib.rs")
+            .map(|v| v.len())
+            .unwrap_or_default(),
+        1,
+        "an entry must be grouped under the heading that introduced it"
+    );
+    let out = register::render_register(doc, &parsed);
+    let heads: Vec<&str> = out.lines().filter(|l| l.starts_with("## ")).collect();
+    assert_eq!(
+        heads,
+        vec![
+            "## fibmalloc-abi/src/lib.rs",
+            "## fibmalloc-core/src/arena.rs"
+        ],
+        "every section keeps its heading across parse-render, or a build silently re-groups the register"
+    );
+}
+
+/// The coordinates a migration recorded, in order, as `(target, line, end)`. A range is one coordinate with an
+/// end, so the end is part of what the rule is trusted with: `hi` is what capacity is tested against.
+fn coords_for_sam(
+    text: &str,
+    caps: &dyn Fn(&str) -> Option<usize>,
+) -> (Vec<(String, u32, Option<u32>)>, register::MigrateReport) {
+    let mut reg = std::collections::BTreeMap::new();
+    let mut rep = register::MigrateReport::default();
+    register::migrate_file_caps(
+        "fibmalloc-core/src/arena.rs",
+        text,
+        &mut reg,
+        &mut rep,
+        caps,
+    );
+    let entries: Vec<&Entry> = reg
+        .get("fibmalloc-core/src/arena.rs")
+        .map(|v| v.iter().collect())
+        .unwrap_or_default();
+    let coords = entries
+        .iter()
+        .flat_map(|e| {
+            e.coords.iter().map(|c| {
+                (
+                    c.target.clone().unwrap_or_else(|| "<none>".to_string()),
+                    c.line,
+                    c.end,
+                )
+            })
+        })
+        .collect();
+    (coords, rep)
+}
+
+/// The defect this rule exists for. `arena.rs` opens by citing `arena.hpp:23-1565`, then cites
+/// `fib_runs.hpp:308` a few lines later, then a bare `:859`. Recency alone inherits `fib_runs.hpp`, which is 322
+/// lines long, so the register asserted a coordinate that cannot exist. Capacity says the number can only mean
+/// the earlier file, and that is what it must record.
+#[test]
+fn selftest_a_bare_coordinate_skips_a_file_too_small_for_the_number_sam() {
+    let caps = |n: &str| match n {
+        "arena.hpp" => Some(1565),
+        "fib_runs.hpp" => Some(322),
+        _ => None,
+    };
+    let text = "//! see `arena.hpp:23-1565`\n//! `fib_runs.hpp:308`-`:315` covers it\n//! `:859` declares the gate, `:858` the access\n";
+    let (got, rep) = coords_for_sam(text, &caps);
+    assert_eq!(
+        got,
+        vec![
+            ("arena.hpp".to_string(), 23, Some(1565)),
+            ("fib_runs.hpp".to_string(), 308, Some(315)),
+            ("arena.hpp".to_string(), 859, None),
+            ("arena.hpp".to_string(), 858, None),
+        ],
+        "the bare continuation must land on the older file that can hold the line, and the named range must stay put"
+    );
+    assert_eq!(
+        rep.ambiguous_bare, 0,
+        "a bare coordinate that resolves against a cited file is not an unanchored one"
+    );
+}
+
+/// The safety half of the same rule: a bare coordinate that the most recent file *can* hold must not move.
+/// Without this, a capacity check could quietly re-point thousands of correct rows at an earlier name.
+#[test]
+fn selftest_a_bare_coordinate_a_file_can_hold_is_not_moved_sam() {
+    let caps = |n: &str| match n {
+        "arena.hpp" => Some(1565),
+        "fib_runs.hpp" => Some(322),
+        _ => None,
+    };
+    let text = "//! see `arena.hpp:23-1565`\n//! `fib_runs.hpp:308`-`:315` covers it\n//! and `:311` holds the bin\n";
+    let (got, _rep) = coords_for_sam(text, &caps);
+    assert_eq!(
+        got.last(),
+        Some(&("fib_runs.hpp".to_string(), 311, None)),
+        "311 fits fib_runs.hpp, so recency still wins and the row stays where it was"
+    );
+}
+
+/// With no capacity data the rule must be the old rule, not a guess. Every synthetic test root and every file
+/// outside the three roots reaches this arm, so a green run here is what lets the other assertions mean what they
+/// say: they changed behaviour only where a real line count was known.
+#[test]
+fn selftest_an_invisible_file_behaves_like_the_old_most_recent_rule_sam() {
+    let caps = |_n: &str| None;
+    let text = "//! see `arena.hpp:23-1565`\n//! `fib_runs.hpp:308`-`:315` covers it\n//! `:859` declares the gate\n";
+    let (got, _rep) = coords_for_sam(text, &caps);
+    assert_eq!(
+        got.last(),
+        Some(&("fib_runs.hpp".to_string(), 859, None)),
+        "no capacity means no evidence to override recency"
+    );
+}
+
+/// When no cited file can hold the number the rule keeps the most recent name rather than picking some unrelated
+/// file whose capacity happens to be large enough. A wrong-but-plausible target is harder to notice than an
+/// impossible one, and the impossible one is already reported by the audit.
+#[test]
+fn selftest_no_capable_file_keeps_the_most_recent_name_rather_than_inventing_one_sam() {
+    let caps = |n: &str| match n {
+        "arena.hpp" => Some(100),
+        "fib_runs.hpp" => Some(50),
+        _ => None,
+    };
+    let text = "//! see `arena.hpp:90`\n//! `fib_runs.hpp:40` then `:500` follows\n";
+    let (got, _rep) = coords_for_sam(text, &caps);
+    assert_eq!(
+        got.last(),
+        Some(&("fib_runs.hpp".to_string(), 500, None)),
+        "an over-range bare coordinate must stay attributed to the nearest name, not be re-pointed"
+    );
 }
 
 #[test]
@@ -256,10 +397,7 @@ fn selftest_a_moved_tag_is_reanchored_not_dropped_sam() {
         "// inserted\n// more code\n// Read back at [arena-resize-1].\nfn resize() {}\n",
     )
     .expect("write");
-    let roots = Roots {
-        lib: root.join("rs-fibmalloc"),
-        ws: root.clone(),
-    };
+    let roots = Roots::without_upstream(root.join("rs-fibmalloc"), root.clone());
     let mut reg: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
     reg.insert(
         "fibmalloc-core/src/arena.rs".into(),
@@ -312,10 +450,7 @@ fn read_sam(p: &std::path::Path) -> String {
 #[test]
 fn selftest_duplicate_register_keys_are_reported_sam() {
     let root = synth_ws_sam("dupkeys");
-    let roots = Roots {
-        lib: root.join("rs-fibmalloc"),
-        ws: root.clone(),
-    };
+    let roots = Roots::without_upstream(root.join("rs-fibmalloc"), root.clone());
     let doc = root.join("citation-register-sam/register-sam.md");
     std::fs::create_dir_all(doc.parent().unwrap()).expect("mkdir doc");
     std::fs::write(
@@ -340,10 +475,7 @@ fn selftest_remigration_does_not_reallocate_a_live_key_sam() {
     let core = root.join("rs-fibmalloc/fibmalloc-core/src");
     let src = "// arena.hpp:1185 the first\n// arena.hpp:1190 the second\nfn resize() {}\n";
     std::fs::write(core.join("arena.rs"), src).expect("write");
-    let roots = Roots {
-        lib: root.join("rs-fibmalloc"),
-        ws: root.clone(),
-    };
+    let roots = Roots::without_upstream(root.join("rs-fibmalloc"), root.clone());
     let path = core.join("arena.rs");
     let mut reg = register::load_register(&roots);
     let mut r1 = register::MigrateReport::default();

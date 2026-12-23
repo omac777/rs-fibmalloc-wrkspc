@@ -112,7 +112,7 @@ fn main() -> ExitCode {
             match register::check_surface(&roots, &reg) {
                 Ok(r) => {
                     println!(
-                        "check: files_read={} missing_files={} entries={} coords={} violations={} left={} macro_in_sync={} attached={} backticks={} coordinate_lines={} coord_out_of_range={} coord_anchor_miss={} coord_unresolved={} coord_unverified={} register_backticks={}",
+                        "check: files_read={} missing_files={} entries={} coords={} violations={} left={} macro_in_sync={} attached={} backticks={} coordinate_lines={} coord_out_of_range={} coord_anchor_miss={} coord_unresolved={} coord_unverified={} coord_verified={} register_backticks={}",
                         r.files_read,
                         r.missing_files.len(),
                         r.entries,
@@ -127,6 +127,7 @@ fn main() -> ExitCode {
                         r.coord_anchor_miss,
                         r.coord_unresolved,
                         r.coord_unverified,
+                        r.coord_verified,
                         r.register_backticks
                     );
                     r
