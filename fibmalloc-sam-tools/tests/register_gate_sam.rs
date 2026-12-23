@@ -1,0 +1,245 @@
+//! Register gate: the citation policy the owner set on 23 Dec 2026, enforced as a test rather than as a hope.
+//!
+//! The policy in one line each:
+//!
+//! 1. No coordinates in the core or facade source files. Every coordinate for that surface lives in
+//!    `citation-register-sam/register-sam.md`, one per line.
+//! 2. One generated macro file for the whole surface, `fibmalloc-core/src/citation_register_sam.rs`, with no
+//!    backtick characters and no coordinate-shaped text outside the inert tuples.
+//! 3. The macro module attaches under `cfg(test)` only, so a debug or release build of the library carries
+//!    nothing about citations. Tracked in git, never ignored (owner correction the same day).
+//!
+//! The tests that *assert on the tree* are named `gate` so they can be selected with `-- gate`. The tests that
+//! prove the rules can fail are named `selftest`: they plant a violation in a scratch tree and check the engine
+//! catches it. That split matters - a green assertion about a repository cannot tell a working screen from a
+//! screen that stopped looking, which is how the previous citation gate was retired (AGENTS.md section 10).
+
+use fibmalloc_sam_tools::register::{self, Entry, Roots};
+use std::path::PathBuf;
+
+/// The workspace root, from the tools crate's own manifest directory (cargo sets it for tests) or the
+/// environment for a hand-invoked run. Every gate here reads the real tree, so a wrong root is a wrong gate.
+fn roots_sam() -> Roots {
+    Roots::discover().expect("workspace root: run from the workspace, or set FIBMALLOC_WORKSPACE")
+}
+
+/// A scratch workspace skeleton: workspace dir, library checkout, and the paths `Roots` resolves.
+fn synth_ws_sam(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("register-sam-{}-{}", std::process::id(), tag));
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::create_dir_all(root.join("fibmalloc-sam-tools/src")).expect("mkdir tools");
+    std::fs::create_dir_all(root.join("rs-fibmalloc/fibmalloc-core/src")).expect("mkdir core");
+    root
+}
+
+/// ---------------------------------------------------------------- tree state (the gate proper)
+
+#[test]
+fn gate_api_sources_carry_no_coordinates_sam() {
+    let roots = roots_sam();
+    let reg = register::load_register(&roots);
+    let rep = register::check_surface(&roots, &reg).expect("surface audit");
+    // An unmigrated surface is not a pass: before the migration landed there is no register, and a gate that
+    // reports green because it found nothing to compare against is the failure mode this repo keeps paying for.
+    assert!(
+        rep.entries > 0,
+        "register is empty: run fib-register-sam migrate before trusting the clean result"
+    );
+    assert!(
+        rep.missing_files.is_empty(),
+        "API files not found: {:?}",
+        rep.missing_files
+    );
+    assert!(
+        rep.violations == 0,
+        "{} source lines still carry a forbidden coordinate: {:?}",
+        rep.violations,
+        rep.violation_sites
+    );
+}
+
+#[test]
+fn gate_macro_surface_is_inert_sam() {
+    let roots = roots_sam();
+    let reg = register::load_register(&roots);
+    let rep = register::check_surface(&roots, &reg).expect("surface audit");
+    assert!(rep.attached, "core does not attach the test-only macro module");
+    assert!(rep.macro_in_sync, "committed macro file drifted from the register: run fib-register-sam build");
+    assert_eq!(rep.macro_backticks, 0, "backtick found in the macro surface");
+    assert_eq!(rep.macro_coordinate_lines, 0, "coordinate-shaped line in the macro surface");
+}
+
+#[test]
+fn gate_register_holds_one_coordinate_per_line_sam() {
+    let roots = roots_sam();
+    let text = std::fs::read_to_string(roots.register()).expect("register document");
+    let reg = register::parse_register(&text);
+    let mut checked = 0;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty()
+            || t.starts_with("<!--")
+            || t.starts_with('#')
+            || t.starts_with("source ")
+            || t.starts_with("tokens ")
+        {
+            continue;
+        }
+        // Every coordinate line must be exactly one coordinate and nothing else, counted by the same helper
+        // the parser uses: a line holding two silently loses one when the macros are generated, and a
+        // second definition of "one per line" is how a format rule drifts from its own reader.
+        assert_eq!(
+            register::coordinate_count(t),
+            1,
+            "register line is not exactly one coordinate: {t:?}"
+        );
+        checked += 1;
+    }
+    let (entries, coords) = (
+        reg.values().map(|v| v.len()).sum::<usize>(),
+        register::all_coords(&reg).len(),
+    );
+    assert!(entries > 0 && coords > 0, "register parsed to nothing: {entries}/{coords}");
+    assert_eq!(checked, coords, "coordinate lines and parsed coordinates disagree");
+}
+
+#[test]
+fn gate_core_attaches_the_module_only_under_cfg_test_sam() {
+    let roots = roots_sam();
+    let lib = std::fs::read_to_string(roots.core_lib()).expect("core lib.rs");
+    let line = lib
+        .lines()
+        .position(|l| l.contains("mod citation_register_sam;"))
+        .expect("core must attach the register module for the test build");
+    let prev = lib.lines().nth(line.saturating_sub(1)).unwrap_or("");
+    assert!(
+        prev.trim() == "#[cfg(test)]",
+        "register module attached unconditionally at core lib.rs line {}: preceding line is {prev:?}",
+        line + 1
+    );
+}
+
+#[test]
+fn gate_no_artefact_is_git_ignored_sam() {
+    let roots = roots_sam();
+    for rel in [
+        register::MACRO_FILE,
+        "fibmalloc-core/src/lib.rs",
+        "fibmalloc-abi/src/lib.rs",
+        "fibmalloc/src/lib.rs",
+    ] {
+        let p = roots.lib.join(rel);
+        assert!(p.is_file(), "tracked artefact missing: {rel}");
+    }
+    assert!(roots.register().is_file(), "register document missing");
+    // `git check-ignore` is the authority: a file that exists but is ignored disappears from clones, which is
+    // the one-machine-claim failure AGENTS.md section 10 names.
+    let out = std::process::Command::new("git")
+        .args(["check-ignore", "--no-index", register::MACRO_FILE])
+        .current_dir(&roots.lib)
+        .status();
+    if let Ok(st) = out {
+        assert!(
+            !st.success(),
+            "{} is matched by an ignore rule; the register macro surface must be committed",
+            register::MACRO_FILE
+        );
+    }
+}
+
+/// ---------------------------------------------------------------- selftests (the rules can fail)
+
+#[test]
+fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
+    let root = synth_ws_sam("plant");
+    let core = root.join("rs-fibmalloc/fibmalloc-core/src");
+    std::fs::write(
+        core.join("arena.rs"),
+        "// Spans `arena.hpp:1185`-`:1195`.\nfn resize() {}\n",
+    )
+    .expect("write");
+    for rel in register::API_FILES {
+        let p = root.join("rs-fibmalloc").join(rel);
+        if !p.is_file() {
+            std::fs::create_dir_all(p.parent().unwrap()).ok();
+            std::fs::write(&p, "// nothing\n").ok();
+        }
+    }
+    let roots = Roots {
+        lib: root.join("rs-fibmalloc"),
+        ws: root.clone(),
+    };
+    let rep = register::check_surface(&roots, &std::collections::BTreeMap::new()).expect("audit");
+    assert!(
+        rep.violations > 0,
+        "a planted coordinate in a comment escaped the audit"
+    );
+    assert!(
+        rep.violation_sites.iter().any(|s| s.starts_with("fibmalloc-core/src/arena.rs:1")),
+        "violation site not named: {:?}",
+        rep.violation_sites
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn selftest_register_roundtrip_survives_a_regeneration_sam() {
+    let mut reg: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
+    reg.insert("fibmalloc-core/src/arena.rs".into(), vec![Entry {
+        key: "arena-resize-1".into(),
+        source_file: "fibmalloc-core/src/arena.rs".into(),
+        source_line: 7142,
+        coords: vec![
+            register::Coord { target: Some("arena.hpp".into()), line: 1185, end: None },
+            register::Coord { target: Some("arena.hpp".into()), line: 1195, end: Some(1199) },
+        ],
+        tokens: vec!["resize".into()],
+    }]);
+    let doc = register::render_register("", &reg);
+    let back = register::parse_register(&doc);
+    let e = &back["fibmalloc-core/src/arena.rs"][0];
+    let rendered: Vec<String> = e.coords.iter().map(register::Coord::render).collect();
+    assert_eq!(rendered, vec!["arena.hpp:1185", "arena.hpp:1195-1199"], "{rendered:?}");
+    assert_eq!(e.source_line, 7142);
+    assert_eq!(e.tokens, vec!["resize".to_string()]);
+    // Prose outside the markers survives, because the register document is a reviewable record, not only output.
+    let edited = format!("Notes I wrote by hand.\n{doc}");
+    let doc2 = register::render_register(&edited, &back);
+    assert!(doc2.starts_with("Notes I wrote by hand."), "hand prose was dropped");
+}
+
+#[test]
+fn selftest_a_moved_tag_is_reanchored_not_dropped_sam() {
+    let root = synth_ws_sam("reanchor");
+    let core = root.join("rs-fibmalloc/fibmalloc-core/src");
+    // Two lines of prose above the tagged line: the tag moved from line 1 to line 3.
+    std::fs::write(
+        core.join("arena.rs"),
+        "// inserted\n// more code\n// Read back at [arena-resize-1].\nfn resize() {}\n",
+    )
+    .expect("write");
+    let roots = Roots {
+        lib: root.join("rs-fibmalloc"),
+        ws: root.clone(),
+    };
+    let mut reg: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
+    reg.insert("fibmalloc-core/src/arena.rs".into(), vec![Entry {
+        key: "arena-resize-1".into(),
+        source_file: "fibmalloc-core/src/arena.rs".into(),
+        source_line: 1,
+        coords: vec![register::Coord { target: Some("arena.hpp".into()), line: 1185, end: None }],
+        tokens: vec![],
+    }]);
+    let (orphans, reanchored) = register::prune(&roots, &mut reg);
+    assert_eq!((orphans, reanchored), (0, 1), "a moved tag must not cost traceability");
+    assert_eq!(reg["fibmalloc-core/src/arena.rs"][0].source_line, 3);
+
+    // And a citation deleted from the prose really is an orphan.
+    std::fs::write(core.join("arena.rs"), "// the citation is gone\nfn resize() {}\n").expect("write");
+    let mut reg2 = register::parse_register(&register::render_register("", &reg));
+    reg2.get_mut("fibmalloc-core/src/arena.rs").unwrap()[0].source_line = 1;
+    let (orphans, _) = register::prune(&roots, &mut reg2);
+    assert_eq!(orphans, 1, "a deleted citation must be reported as an orphan");
+    assert!(reg2.is_empty(), "the orphan's file bucket should be dropped with it");
+    std::fs::remove_dir_all(&root).ok();
+}

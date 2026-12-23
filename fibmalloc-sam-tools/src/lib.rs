@@ -60,6 +60,8 @@ pub mod mutate_rounds_free;
 /// stays a check on the port. See the module docs.
 pub mod mutate_rounds_resize;
 pub mod quote;
+/// Citation register: migration engine, register format, and the generated test-only macro surface.
+pub mod register;
 pub mod repo;
 pub mod runner;
 pub mod topology;

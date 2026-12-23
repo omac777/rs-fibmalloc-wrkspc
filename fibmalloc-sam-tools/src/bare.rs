@@ -503,6 +503,13 @@ impl Repo {
             .split(|b| *b == 0)
             .filter_map(|z| std::str::from_utf8(z).ok().map(|s| s.trim().to_string()))
             .filter(|rel| !rel.is_empty() && !rel.starts_with("probes-sam/") && in_sweep_ext(rel))
+            // The citation register's generated macro surface is inert by contract, and it is now under
+            // `fibmalloc-core/src`, which this sweep covers. Excluded rather than marked per line, so the
+            // exemption is one named rule instead of a growing list of annotated coordinates (owner
+            // directive, 23 Dec 2026: the gates adapt to the register, the register does not answer to them).
+            .filter(|rel| {
+                rel.rsplit('/').next().unwrap_or(rel) != crate::register::MACRO_FILE_NAME
+            })
             .map(|rel| self.root.join(rel))
             .collect();
         files.sort();

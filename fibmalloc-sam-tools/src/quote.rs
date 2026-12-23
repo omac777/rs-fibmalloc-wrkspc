@@ -2525,6 +2525,12 @@ fn collect_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
         if p.is_dir() {
             collect_ext(&p, ext, out);
         } else if p.extension().and_then(|e| e.to_str()) == Some(ext) {
+            // The citation register's generated macro surface is inert by contract: it exists to hold
+            // coordinates outside the sources under cfg(test), so screening it as prose would report the
+            // register as a corpus of bad citations (owner directive, 23 Dec 2026).
+            if p.file_name().and_then(|n| n.to_str()) == Some(crate::register::MACRO_FILE_NAME) {
+                continue;
+            }
             out.push(p);
         }
     }

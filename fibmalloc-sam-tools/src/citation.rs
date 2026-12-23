@@ -973,11 +973,17 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Quarantined capture names, matching the exclusion the retired shell gate used so the two scanners could not
 /// disagree about scope during the transition.
+///
+/// The citation register's macro surface is added here by owner directive (23 Dec 2026): it is a generated
+/// artefact whose whole purpose is to hold coordinates and inert tokens outside the sources, so auditing it as
+/// prose would flag the register itself as a corpus of bad citations. Its coordinates are tuples
+/// (`("arena.hpp", 1185, 1195)`) rather than cluster-shaped text, but the header line names the register
+/// document, and an unnumbered file reference is something this engine does report.
 fn is_quarantined(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".rs") else {
         return false;
     };
-    stem.contains("wip") || stem == "arena-recovered-sam"
+    stem.contains("wip") || stem == "arena-recovered-sam" || stem == "citation_register_sam"
 }
 
 /// Parse every citation cluster on one line.
