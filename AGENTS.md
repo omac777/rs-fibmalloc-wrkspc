@@ -193,7 +193,7 @@ one in the repository, and it never proved you did not batch: the width ceiling 
 `removed=1`; `removed=0` means the path was not held, and still logs. Audit with the pairing and the count, never the
 verb alone, because scanning for `RELEASE` finds almost only landings. The history file is
 `$(git rev-parse --git-common-dir)/fiblocks-sam/history.log`, and it is per repository, so the workspace board and the
-library board are separate ledgers.
+library board are separate ledgers. **That path is relative to the shell CWD, not to the repo you asked about**: `git -C rs-fibmalloc rev-parse --git-common-dir` prints `.git`, so a loop over both repos from one directory reads the *workspace* ledger twice. Mine printed byte-identical tails for both halves, which is what gave it away - an identical result is the tell, so stop and re-derive the path rather than trusting the tally. Resolve the repo first (`git -C X rev-parse --show-toplevel`) and prefix that, and confirm separateness by reading a per-repo marker (a path only one table holds) rather than by hoping the numbers differ.
 
 Then append your state to the `working on` / `completed` / `touched` rows in
 `docs-sam/team-file-status-sam.md`, and say so to the other workers. Never run `cargo fmt` across the package when
