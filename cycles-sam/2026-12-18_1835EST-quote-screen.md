@@ -334,3 +334,12 @@ path, because they run the runner's own text.
 **Timestamp convention note (appended 2026-12-21 01:23 EST).** Every `Z` time in the body above is UTC; the
 file's own name is local Eastern. David reads these, so future cycle reports use local 24-hour time
 throughout (`HHMMEST`). Nothing here was rewritten, because the body lines are cited by number elsewhere.
+
+## Errata (2026-12-23)
+
+Line 138 above gives `fib-quote-sam.rs:267` for the `is_vacuous` call and
+`quote.rs:1259` for its rule. Both were re-checked against the committed tree on
+2026-12-23 and both were already wrong before the fibquote-tag commit, so the
+numbers are left as written rather than rewritten: this is a dated pause note, and
+its header claims every figure was measured at that timestamp. The live positions
+are the call at `fib-quote-sam.rs:347` and the rule at `quote.rs:2535-2543`.
