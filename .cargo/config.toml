@@ -21,7 +21,13 @@ CLANGCXX = "clang++"
 # Profile files land in `fcov-sam/` so they are gitignored instead of scattering across package directories: the
 # gates read untracked files (`git status --porcelain`), and a stray `*.profraw` next to a crate reads as dirt
 # from another lane. `%p`/`%m` keep one file per process and per module, because the ABI interposition test
-# preloads a cdylib into a child and a shared filename makes parent and child overwrite each other. `relative`
+# preloads a cdylib into a child and a shared filename makes parent and child overwrite each other. `%m` is also
+# what separates one binary from another, so this single string already gives a separate profile per test binary
+# and per future binary that links the library - four test binaries produced four distinct `%m` values, and the
+# same binary gave the same `%m` across runs. `%e`/`%c`/`%s` are not usable for names on this runtime (`%e` and
+# `%s` stay literal, `%c` expands to nothing), so the filename carries a hash rather than a readable binary name.
+# Measurements and the full note are in `rs-fibmalloc/.cargo/config.toml`; the two `LLVM_PROFILE_FILE` values must
+# stay byte-identical. `relative`
 # anchors it at this directory. Not `force`d, so a caller that wants profiles elsewhere can still say so.
 LLVM_PROFILE_FILE = { value = "fcov-sam/fibmalloc-sam-%p-%m.profraw", relative = true }
 # One test thread, the board convention, applied to whichever runner is used: `cargo test` needs
