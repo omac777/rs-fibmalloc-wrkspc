@@ -634,3 +634,36 @@ attribute), thirteen of them, and `nm -D --defined-only` on the cdylib lists exa
 source declares, so a consumer can use them by declaring them without a header. Nothing documented claims a
 header exists, so no doc is wrong. This entry is the first place any of this
 is written down, which is the point of section 9, not a footnote to it.
+
+## 16. Two more fabrications, and the shell trap that made one of them look confirmed (2026-12-23)
+
+Continuation of section 15, same failure, two more instances. Both are recorded rather than quietly fixed,
+because the audit trail is the only thing that makes the earlier corrections worth anything.
+
+- **`pub const IMPORTED: [&str; 5]` in the ABI crate does not exist.** My session notes listed it as a crate
+  export. `rg -q 'pub const IMPORTED'` on `fibmalloc-abi/src/lib.rs` returns exit 1. What the crate actually
+  publishes is seven `pub const`: six `M_*` mallopt names and `EXPORTED`. I never ran `rg IMPORTED` before
+  writing about it, and the name was plausible enough to survive a summary, a plan, and two mentions in
+  conversation.
+- **A pipeline's `$?` is the last command's status, and that made a no-match look like a match.** Twice in one
+  session I wrote `rg ... | head -3; echo "exit=$?"` and read the printed status as the search result. `head`
+  exits 0 whether or not anything reached it, so one run reported `exit=0` for a search whose own section then
+  prints `(empty = clean)`. The same trick in reverse made a `rg -c` inside `$(...)` followed by `head` report
+  success for a citation scan that found nothing, which is the exact shape that turns a false claim into a
+  "verified" one. Test the tool you care about, alone: `if rg -q PAT file; then ...; else ...; fi`, or capture
+  first and check after. Section 8 already warns about `rg` exit 1 being a finding rather than an error; this is
+  the same hazard one layer out, and it is worse because the output *looks* like a status check was done.
+- **`nm` output shape differs between a shared object and an archive, and reading one with the other's field
+  offsets silently drops data.** An undefined reference in a `.a` has no address column, so it is two fields
+  (`                 U malloc`) where a definition is three (`0000...0 T malloc`). My first self-recursion check
+  filtered on `$2=="U"`, which matches nothing, so it "proved" no ABI object imports `malloc` by never looking at
+  an import. The conclusion happened to be right and the evidence was zero. Re-derived with correct field
+  positions: `std` imports five of the thirteen (`malloc`, `free`, `realloc`, `calloc`, `posix_memalign`) from a
+  single member, and no `fibmalloc_abi` member imports any of them. `--defined-only` hides the two-field lines
+  entirely, which is the right flag for a `.so` and the wrong one when the question is about imports.
+- **The static-link claim is real and was tested before it was trusted.** `fibmalloc-abi`'s docs say linking the
+  `.a` "replaces libc's malloc outright". Hand-run on riscv64: `<malloc>` in the linked binary branches into
+  `fibmalloc_abi::c_layout`, and the *same* source built without the archive aborts with 134 on a `realloc` of a
+  stack address where ours returns null. So the second deployment works, and `e057278` pins the preconditions for
+  it (one strong definition per entry point, no weak one, owned by a `fibmalloc_abi` member) by injecting both a
+  weak and a duplicate-strong `malloc` into the archive and watching each fire a different assertion.
