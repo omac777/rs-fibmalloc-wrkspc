@@ -32,7 +32,7 @@ fn synth_ws_sam(tag: &str) -> PathBuf {
     root
 }
 
-/// ---------------------------------------------------------------- tree state (the gate proper)
+// ---------------------------------------------------------------- tree state (the gate proper)
 
 #[test]
 fn gate_api_sources_carry_no_coordinates_sam() {
@@ -63,10 +63,22 @@ fn gate_macro_surface_is_inert_sam() {
     let roots = roots_sam();
     let reg = register::load_register(&roots);
     let rep = register::check_surface(&roots, &reg).expect("surface audit");
-    assert!(rep.attached, "core does not attach the test-only macro module");
-    assert!(rep.macro_in_sync, "committed macro file drifted from the register: run fib-register-sam build");
-    assert_eq!(rep.macro_backticks, 0, "backtick found in the macro surface");
-    assert_eq!(rep.macro_coordinate_lines, 0, "coordinate-shaped line in the macro surface");
+    assert!(
+        rep.attached,
+        "core does not attach the test-only macro module"
+    );
+    assert!(
+        rep.macro_in_sync,
+        "committed macro file drifted from the register: run fib-register-sam build"
+    );
+    assert_eq!(
+        rep.macro_backticks, 0,
+        "backtick found in the macro surface"
+    );
+    assert_eq!(
+        rep.macro_coordinate_lines, 0,
+        "coordinate-shaped line in the macro surface"
+    );
 }
 
 #[test]
@@ -99,8 +111,14 @@ fn gate_register_holds_one_coordinate_per_line_sam() {
         reg.values().map(|v| v.len()).sum::<usize>(),
         register::all_coords(&reg).len(),
     );
-    assert!(entries > 0 && coords > 0, "register parsed to nothing: {entries}/{coords}");
-    assert_eq!(checked, coords, "coordinate lines and parsed coordinates disagree");
+    assert!(
+        entries > 0 && coords > 0,
+        "register parsed to nothing: {entries}/{coords}"
+    );
+    assert_eq!(
+        checked, coords,
+        "coordinate lines and parsed coordinates disagree"
+    );
 }
 
 #[test]
@@ -147,7 +165,7 @@ fn gate_no_artefact_is_git_ignored_sam() {
     }
 }
 
-/// ---------------------------------------------------------------- selftests (the rules can fail)
+// ---------------------------------------------------------------- selftests (the rules can fail)
 
 #[test]
 fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
@@ -175,7 +193,9 @@ fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
         "a planted coordinate in a comment escaped the audit"
     );
     assert!(
-        rep.violation_sites.iter().any(|s| s.starts_with("fibmalloc-core/src/arena.rs:1")),
+        rep.violation_sites
+            .iter()
+            .any(|s| s.starts_with("fibmalloc-core/src/arena.rs:1")),
         "violation site not named: {:?}",
         rep.violation_sites
     );
@@ -185,27 +205,45 @@ fn selftest_a_planted_coordinate_in_a_source_is_a_violation_sam() {
 #[test]
 fn selftest_register_roundtrip_survives_a_regeneration_sam() {
     let mut reg: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
-    reg.insert("fibmalloc-core/src/arena.rs".into(), vec![Entry {
-        key: "arena-resize-1".into(),
-        source_file: "fibmalloc-core/src/arena.rs".into(),
-        source_line: 7142,
-        coords: vec![
-            register::Coord { target: Some("arena.hpp".into()), line: 1185, end: None },
-            register::Coord { target: Some("arena.hpp".into()), line: 1195, end: Some(1199) },
-        ],
-        tokens: vec!["resize".into()],
-    }]);
+    reg.insert(
+        "fibmalloc-core/src/arena.rs".into(),
+        vec![Entry {
+            key: "arena-resize-1".into(),
+            source_file: "fibmalloc-core/src/arena.rs".into(),
+            source_line: 7142,
+            coords: vec![
+                register::Coord {
+                    target: Some("arena.hpp".into()),
+                    line: 1185,
+                    end: None,
+                },
+                register::Coord {
+                    target: Some("arena.hpp".into()),
+                    line: 1195,
+                    end: Some(1199),
+                },
+            ],
+            tokens: vec!["resize".into()],
+        }],
+    );
     let doc = register::render_register("", &reg);
     let back = register::parse_register(&doc);
     let e = &back["fibmalloc-core/src/arena.rs"][0];
     let rendered: Vec<String> = e.coords.iter().map(register::Coord::render).collect();
-    assert_eq!(rendered, vec!["arena.hpp:1185", "arena.hpp:1195-1199"], "{rendered:?}");
+    assert_eq!(
+        rendered,
+        vec!["arena.hpp:1185", "arena.hpp:1195-1199"],
+        "{rendered:?}"
+    );
     assert_eq!(e.source_line, 7142);
     assert_eq!(e.tokens, vec!["resize".to_string()]);
     // Prose outside the markers survives, because the register document is a reviewable record, not only output.
     let edited = format!("Notes I wrote by hand.\n{doc}");
     let doc2 = register::render_register(&edited, &back);
-    assert!(doc2.starts_with("Notes I wrote by hand."), "hand prose was dropped");
+    assert!(
+        doc2.starts_with("Notes I wrote by hand."),
+        "hand prose was dropped"
+    );
 }
 
 #[test]
@@ -223,23 +261,117 @@ fn selftest_a_moved_tag_is_reanchored_not_dropped_sam() {
         ws: root.clone(),
     };
     let mut reg: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
-    reg.insert("fibmalloc-core/src/arena.rs".into(), vec![Entry {
-        key: "arena-resize-1".into(),
-        source_file: "fibmalloc-core/src/arena.rs".into(),
-        source_line: 1,
-        coords: vec![register::Coord { target: Some("arena.hpp".into()), line: 1185, end: None }],
-        tokens: vec![],
-    }]);
+    reg.insert(
+        "fibmalloc-core/src/arena.rs".into(),
+        vec![Entry {
+            key: "arena-resize-1".into(),
+            source_file: "fibmalloc-core/src/arena.rs".into(),
+            source_line: 1,
+            coords: vec![register::Coord {
+                target: Some("arena.hpp".into()),
+                line: 1185,
+                end: None,
+            }],
+            tokens: vec![],
+        }],
+    );
     let (orphans, reanchored) = register::prune(&roots, &mut reg);
-    assert_eq!((orphans, reanchored), (0, 1), "a moved tag must not cost traceability");
+    assert_eq!(
+        (orphans, reanchored),
+        (0, 1),
+        "a moved tag must not cost traceability"
+    );
     assert_eq!(reg["fibmalloc-core/src/arena.rs"][0].source_line, 3);
 
     // And a citation deleted from the prose really is an orphan.
-    std::fs::write(core.join("arena.rs"), "// the citation is gone\nfn resize() {}\n").expect("write");
+    std::fs::write(
+        core.join("arena.rs"),
+        "// the citation is gone\nfn resize() {}\n",
+    )
+    .expect("write");
     let mut reg2 = register::parse_register(&register::render_register("", &reg));
     reg2.get_mut("fibmalloc-core/src/arena.rs").unwrap()[0].source_line = 1;
     let (orphans, _) = register::prune(&roots, &mut reg2);
-    assert_eq!(orphans, 1, "a deleted citation must be reported as an orphan");
-    assert!(reg2.is_empty(), "the orphan's file bucket should be dropped with it");
+    assert_eq!(
+        orphans, 1,
+        "a deleted citation must be reported as an orphan"
+    );
+    assert!(
+        reg2.is_empty(),
+        "the orphan's file bucket should be dropped with it"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn read_sam(p: &std::path::Path) -> String {
+    std::fs::read_to_string(p).expect("read")
+}
+
+/// A duplicate key is a duplicate macro_rules! name: a hard compile error in the test build, not a cosmetic
+/// clash. The audit has to name it, because cargo check is not something this lane runs per edit.
+#[test]
+fn selftest_duplicate_register_keys_are_reported_sam() {
+    let root = synth_ws_sam("dupkeys");
+    let roots = Roots {
+        lib: root.join("rs-fibmalloc"),
+        ws: root.clone(),
+    };
+    let doc = root.join("citation-register-sam/register-sam.md");
+    std::fs::create_dir_all(doc.parent().unwrap()).expect("mkdir doc");
+    std::fs::write(
+        &doc,
+        "## fibmalloc-core/src/arena.rs\n\n### arena-top-1\nsource fibmalloc-core/src/arena.rs line 3\narena.hpp:1\n\n### arena-top-1\nsource fibmalloc-core/src/arena.rs line 4\narena.hpp:2\n",
+    )
+    .expect("write doc");
+    let rep = register::check_surface(&roots, &register::load_register(&roots)).expect("audit");
+    assert_eq!(
+        rep.duplicate_keys,
+        vec!["arena-top-1".to_string()],
+        "a duplicated key must be named by the audit, not left to rustc"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The bug that made 776 duplicate macros: migrate appends to a register that already holds keys, so a counter
+/// that starts at zero re-allocates arena-top-1 for a second site. Two migrations must not collide.
+#[test]
+fn selftest_remigration_does_not_reallocate_a_live_key_sam() {
+    let root = synth_ws_sam("reseq");
+    let core = root.join("rs-fibmalloc/fibmalloc-core/src");
+    let src = "// arena.hpp:1185 the first\n// arena.hpp:1190 the second\nfn resize() {}\n";
+    std::fs::write(core.join("arena.rs"), src).expect("write");
+    let roots = Roots {
+        lib: root.join("rs-fibmalloc"),
+        ws: root.clone(),
+    };
+    let path = core.join("arena.rs");
+    let mut reg = register::load_register(&roots);
+    let mut r1 = register::MigrateReport::default();
+    register::migrate_file(
+        "fibmalloc-core/src/arena.rs",
+        &read_sam(&path),
+        &mut reg,
+        &mut r1,
+    );
+    // Restore the coordinates so the second run sees them against a register that already has keys.
+    std::fs::write(&path, src).expect("rewrite");
+    let mut r2 = register::MigrateReport::default();
+    register::migrate_file(
+        "fibmalloc-core/src/arena.rs",
+        &read_sam(&path),
+        &mut reg,
+        &mut r2,
+    );
+    let rep = register::check_surface(&roots, &reg).expect("audit");
+    assert!(
+        rep.duplicate_keys.is_empty(),
+        "the second migration re-allocated keys {:?}",
+        rep.duplicate_keys
+    );
+    assert!(
+        rep.entries >= 2,
+        "both sites stay recorded, got {}",
+        rep.entries
+    );
     std::fs::remove_dir_all(&root).ok();
 }

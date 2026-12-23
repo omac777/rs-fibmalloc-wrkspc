@@ -1,11 +1,13 @@
 <!-- register:begin (generated between the markers by fib-register-sam; edit coordinates, not structure) -->
 
-## fibmalloc-core/src/arena.rs
+## fibmalloc-abi/src/lib.rs
 
 ### abi-lib-top-1
 source fibmalloc-abi/src/lib.rs line 73
 malloc-c.hpp:97
 tokens EINVAL the code reports for bad alignment
+
+## fibmalloc-core/src/arena.rs
 
 ### abi-lib-pvalloc-1
 source fibmalloc-abi/src/lib.rs line 315
@@ -263,7 +265,7 @@ tokens window_limit initial_windows hot_enabled retain_budget fib_units fib_unit
 source fibmalloc-core/src/arena.rs line 176
 config.rs:372
 config.rs:204
-tokens At this profile INITIAL_WINDOWS is from BYTES_PER_WORKER at and
+tokens At this profile INITIAL_WINDOWS is from BYTES_PER_WORKER at
 
 ### arena-top-43
 source fibmalloc-core/src/arena.rs line 177
@@ -311,7 +313,7 @@ tokens confirms it exactly if hint tag page recomputes the from pointer
 source fibmalloc-core/src/arena.rs line 215
 arena.hpp:1010-1024
 arena.hpp:1017
-tokens then still validates the run properly temporal at address and
+tokens then still validates the run properly temporal at address
 
 ### arena-top-52
 source fibmalloc-core/src/arena.rs line 216
@@ -389,6 +391,21 @@ tokens Empty every slot for auto hint hints
 source fibmalloc-core/src/arena.rs line 303
 arena.hpp:63-69
 tokens hint_index which slot page hashes to
+
+### c1
+source fibmalloc-core/src/arena.rs line 306
+arena.hpp:66
+tokens mix in the window address since provisioned runs often start at same offset
+
+### c2
+source fibmalloc-core/src/arena.rs line 307
+arena.hpp:67
+tokens const auto window page __sheet_align __fib_unit
+
+### c3
+source fibmalloc-core/src/arena.rs line 308
+arena.hpp:68
+tokens return page window x9e3779b9u hint_count
 
 ### arena-default-2
 source fibmalloc-core/src/arena.rs line 313
@@ -628,7 +645,7 @@ arena.hpp:50
 source fibmalloc-core/src/arena.rs line 483
 arena.hpp:51
 arena.hpp:522
-tokens unsigned so u32 rather than usize passes slot straight in and
+tokens unsigned so u32 rather than usize passes slot straight in
 
 ### arena-remember-hint-33
 source fibmalloc-core/src/arena.rs line 486
@@ -653,7 +670,7 @@ tokens its components that state happens to be all bits zero FIB_NIL is so
 source fibmalloc-core/src/arena.rs line 502
 tree.rs:99
 tree.rs:57
-tokens FibTree new heads FIB_NIL is zero state INACTIVE and
+tokens FibTree new heads FIB_NIL is zero state INACTIVE
 
 ### arena-remember-hint-38
 source fibmalloc-core/src/arena.rs line 503
@@ -683,7 +700,7 @@ tokens Window new is already the field for __fib_window
 ### arena-value-initialised-2
 source fibmalloc-core/src/arena.rs line 521
 fib_runs.hpp:284-294
-tokens including region Region new for the base class and
+tokens including region Region new for the base class
 
 ### arena-value-initialised-3
 source fibmalloc-core/src/arena.rs line 528
@@ -764,7 +781,7 @@ tokens __fib_window is and contains __fib_run runs __fib_units
 ### arena-value-initialised-17
 source fibmalloc-core/src/arena.rs line 588
 fib_runs.hpp:144
-tokens runs by value so it is roughly MiB The two instantiations are metadata __fib_window at and
+tokens runs by value so it is roughly MiB The two instantiations are metadata __fib_window at
 
 ### arena-value-initialised-18
 source fibmalloc-core/src/arena.rs line 589
@@ -873,7 +890,7 @@ tokens field for in declaration order so later offset comparison lines up with t
 source fibmalloc-core/src/arena.rs line 703
 runs.rs:289
 runs.rs:23
-tokens the convention states for Run Upstream keeps all of this private class at with
+tokens the convention states for Run Upstream keeps all of this private class at
 
 ### arena-metadata-4
 source fibmalloc-core/src/arena.rs line 704
@@ -917,7 +934,7 @@ source fibmalloc-core/src/arena.rs line 732
 mpsc.rs:165
 mpsc.rs:188
 mpsc.rs:202
-tokens standby is transient assigned at cleared and so successful or
+tokens standby is transient assigned at cleared and so successful
 
 ### arena-metadata-12
 source fibmalloc-core/src/arena.rs line 733
@@ -1310,7 +1327,7 @@ tokens boot loops for hint_class __fib_classes so the means class is
 source fibmalloc-core/src/arena.rs line 899
 memory/mmap_bits.hpp:44
 memory/mmap_bits.hpp:944-947
-tokens usize hint_filled boot time count of hint slots written incremented at and
+tokens usize hint_filled boot time count of hint slots written incremented at
 
 ### arena-metadata-84
 source fibmalloc-core/src/arena.rs line 900
@@ -1413,7 +1430,7 @@ tokens micron atomic_token usize pending deferred free bookkeeping
 ### arena-metadata-103
 source fibmalloc-core/src/arena.rs line 945
 mpsc.rs:1376
-tokens AtomicUsize pending is fetch_add ed from __remote_push foreign thread and
+tokens AtomicUsize pending is fetch_add ed from __remote_push foreign thread
 
 ### arena-metadata-104
 source fibmalloc-core/src/arena.rs line 946
@@ -1430,7 +1447,7 @@ tokens so it is genuinely cross thread state regardless of whose arena names ato
 ### arena-metadata-106
 source fibmalloc-core/src/arena.rs line 952
 mpsc.rs:86
-tokens micron atomic_flag overflow_lock guards the two overflow pointers below and pairs with
+tokens micron atomic_flag overflow_lock guards the two overflow pointers below and pairs
 
 ### arena-metadata-107
 source fibmalloc-core/src/arena.rs line 953
@@ -1503,7 +1520,7 @@ tokens account release store of an already computed value
 source fibmalloc-core/src/arena.rs line 1039
 runs.rs:199
 runs.rs:201
-tokens beside it prepare_window accounts free_pages then mapped_bytes and
+tokens beside it prepare_window accounts free_pages then mapped_bytes
 
 ### arena-new-6
 source fibmalloc-core/src/arena.rs line 1040
@@ -1559,7 +1576,7 @@ tokens Stop accounting one window and take it out of every rank list untrack_win
 source fibmalloc-core/src/arena.rs line 1135
 fib_tree.hpp:371
 fib_tree.hpp:372
-tokens The three statements are tree track nullptr sync_ranks mask and
+tokens The three statements are tree track nullptr sync_ranks mask
 
 ### arena-sync-ranks-6
 source fibmalloc-core/src/arena.rs line 1136
@@ -1811,7 +1828,7 @@ tokens an if constexpr hot_enabled retain_budget Both operands are compile time
 ### arena-prepare-window-13
 source fibmalloc-core/src/arena.rs line 1304
 topology_test.rs:198
-tokens so every trimmed full window would be marked retained and then add MiB each to
+tokens so every trimmed full window would be marked retained and then add MiB each
 
 ### arena-prepare-window-14
 source fibmalloc-core/src/arena.rs line 1308
@@ -1913,7 +1930,7 @@ tokens anything else EINVAL measured above as what this kernel reports for
 ### arena-prepare-window-33
 source fibmalloc-core/src/arena.rs line 1429
 mman.hpp:180
-tokens touch one byte per unit which is what actually faults the pages in The casts to
+tokens touch one byte per unit which is what actually faults the pages in The casts
 
 ### arena-prepare-window-34
 source fibmalloc-core/src/arena.rs line 1444
@@ -2122,7 +2139,7 @@ tokens Upstream subtracts unguarded touched is only ever advanced to end within 
 ### arena-advance-window-12
 source fibmalloc-core/src/arena.rs line 1671
 tree.rs:362-364
-tokens spread the first writes over grants left at this rank micron min max map to
+tokens spread the first writes over grants left at this rank micron min max map
 
 ### arena-advance-window-13
 source fibmalloc-core/src/arena.rs line 1674
@@ -2545,7 +2562,7 @@ tokens Hints before any teardown The comment at release_run clears
 ### arena-park-14
 source fibmalloc-core/src/arena.rs line 2058
 runs.rs:1235-1236
-tokens Whole case partial eviction leaves the runs it does not reclaim and
+tokens Whole case partial eviction leaves the runs it does not reclaim
 
 ### arena-park-15
 source fibmalloc-core/src/arena.rs line 2062
@@ -2612,7 +2629,7 @@ tokens is public so this reads it directly instead of inferring frozen used
 ### arena-park-27
 source fibmalloc-core/src/arena.rs line 2088
 tree.rs:380
-tokens exactly two callers upstream discard_window invokes it if frozen and
+tokens exactly two callers upstream discard_window invokes it if frozen
 
 ### arena-park-28
 source fibmalloc-core/src/arena.rs line 2089
@@ -2622,7 +2639,7 @@ tokens freeze byte runs evict untrack_window in its window branch
 ### arena-park-29
 source fibmalloc-core/src/arena.rs line 2090
 tree.rs:1275
-tokens before frozen true its other branch is direct which has no window and
+tokens before frozen true its other branch is direct which has no window
 
 ### arena-park-30
 source fibmalloc-core/src/arena.rs line 2097
@@ -2791,6 +2808,16 @@ source fibmalloc-core/src/arena.rs line 2252
 tree.rs:216
 tokens The tree own state decides the inventory argument and deviation records why
 
+### c4
+source fibmalloc-core/src/arena.rs line 2258
+arena.hpp:1272-1275
+tokens and one of them has moved without the other
+
+### c5
+source fibmalloc-core/src/arena.rs line 2258
+arena.hpp:380
+tokens and one of them has moved without the other
+
 ### arena-release-run-18
 source fibmalloc-core/src/arena.rs line 2262
 arena.rs:1491
@@ -2837,7 +2864,7 @@ tokens invariant recorded at the skip makes that
 ### arena-release-run-26
 source fibmalloc-core/src/arena.rs line 2304
 arena.rs:429
-tokens the run is void This what makes if node walks in reclaim_for and
+tokens the run is void This what makes if node walks in reclaim_for
 
 ### arena-release-run-27
 source fibmalloc-core/src/arena.rs line 2309
@@ -3055,6 +3082,11 @@ source fibmalloc-core/src/arena.rs line 2506
 arena.rs:1225
 tokens and window quietly disagreeing until teardown Runs that never went through
 
+### c6
+source fibmalloc-core/src/arena.rs line 2515
+arena.hpp:1225
+tokens for window and the substitution is only sound while field names
+
 ### arena-evict-19
 source fibmalloc-core/src/arena.rs line 2523
 arena.rs:1239
@@ -3142,7 +3174,7 @@ tokens to lean on so removal is predecessor walk over that field
 ### arena-evict-34
 source fibmalloc-core/src/arena.rs line 2569
 arena.rs:1244
-tokens Upstream while link next assumes membership and
+tokens Upstream while link next assumes membership
 
 ### arena-evict-35
 source fibmalloc-core/src/arena.rs line 2589
@@ -3252,7 +3284,7 @@ tokens The plan assigns purge to U11 the freeze and unit spanning makes U12
 ### arena-evict-55
 source fibmalloc-core/src/arena.rs line 2700
 fib_runs.hpp:487
-tokens vacate_slot at that is wrong and
+tokens vacate_slot at that is wrong
 
 ### arena-evict-56
 source fibmalloc-core/src/arena.rs line 2701
@@ -3472,10 +3504,20 @@ source fibmalloc-core/src/arena.rs line 2923
 tree.rs:315
 tokens returns FIB_NIL so the loop at is only live risk prepare_window would map windows
 
+### c7
+source fibmalloc-core/src/arena.rs line 2931
+fibmalloc-core/src/arena.rs:439
+tokens reason first production callers are new_small and alloc_whole both U4
+
+### c8
+source fibmalloc-core/src/arena.rs line 2931
+fibmalloc-core/src/arena.rs:579
+tokens reason first production callers are new_small and alloc_whole both U4
+
 ### arena-reserve-run-1
 source fibmalloc-core/src/arena.rs line 2941
 tree.rs:298
-tokens unsigned possible rank_mask rank any window with free block at or
+tokens unsigned possible rank_mask rank any window with free block at
 
 ### arena-reserve-run-2
 source fibmalloc-core/src/arena.rs line 2946
@@ -3706,7 +3748,7 @@ tokens vacate_slot
 ### arena-store-slot-3
 source fibmalloc-core/src/arena.rs line 3266
 runs.rs:305
-tokens The bitmap word is slot over two u64 so at or
+tokens The bitmap word is slot over two u64 so at
 
 ### arena-store-slot-4
 source fibmalloc-core/src/arena.rs line 3273
@@ -3957,7 +3999,7 @@ tokens rounded up to whole pages and then clamped the largest single block The c
 ### arena-new-small-5
 source fibmalloc-core/src/arena.rs line 3602
 topology.rs:439
-tokens RANKS is indexed by unit count pages because stride and
+tokens RANKS is indexed by unit count pages because stride
 
 ### arena-new-small-6
 source fibmalloc-core/src/arena.rs line 3612
@@ -4313,7 +4355,7 @@ tokens parked run of the requested rank is handed straight back take_parked pops
 ### arena-whole-2
 source fibmalloc-core/src/arena.rs line 4021
 arena.rs:2016-2018
-tokens SAFETY park only ever links live runs into parked and
+tokens SAFETY park only ever links live runs into parked
 
 ### arena-whole-3
 source fibmalloc-core/src/arena.rs line 4027
@@ -4495,7 +4537,7 @@ tokens Put whole granted run back on its rank parked list cache_whole
 ### arena-temporal-key-5
 source fibmalloc-core/src/arena.rs line 4287
 topology.rs:564
-tokens Upstream indexes with the raw u8 which for corrupted rank byte reads up to
+tokens Upstream indexes with the raw u8 which for corrupted rank byte reads up
 
 ### arena-temporal-key-6
 source fibmalloc-core/src/arena.rs line 4288
@@ -4678,7 +4720,7 @@ tokens Direct default rest pattern is not available derives only
 ### arena-reclaim-direct-10
 source fibmalloc-core/src/arena.rs line 4548
 runs.rs:554
-tokens Debug field by repair of the recycled descriptor would be shorter and
+tokens Debug field by repair of the recycled descriptor would be shorter
 
 ### arena-reclaim-direct-11
 source fibmalloc-core/src/arena.rs line 4552
@@ -4843,7 +4885,7 @@ tokens header bytes __fib_diagnostic the usable payload which is what caller of
 ### arena-run-at-shared-9
 source fibmalloc-core/src/arena.rs line 4774
 fib_runs.hpp:108-112
-tokens the Enabled false primary template so both arms evaluate to
+tokens the Enabled false primary template so both arms evaluate
 
 ### arena-run-at-shared-10
 source fibmalloc-core/src/arena.rs line 4776
@@ -4941,7 +4983,7 @@ tokens Container of narrowing instead static_cast and down cast the
 source fibmalloc-core/src/arena.rs line 4892
 arena.rs:700
 arena.rs:703
-tokens range and run_at without guard so pointer that resolves to
+tokens range and run_at without guard so pointer that resolves
 
 ### arena-extent-17
 source fibmalloc-core/src/arena.rs line 4897
@@ -4960,6 +5002,21 @@ arena.rs:893
 arena.rs:1070
 arena.rs:1261
 tokens and no foreign path reads them so there is nothing to order
+
+### c9
+source fibmalloc-core/src/arena.rs line 4913
+fibmalloc-core/src/arena.rs:1082
+tokens reason no production caller yet the grant path that sets temporal launder
+
+### c10
+source fibmalloc-core/src/arena.rs line 4914
+fibmalloc-core/src/arena.rs:906
+tokens and the drain paths that would call this are still ahead of U6a
+
+### c11
+source fibmalloc-core/src/arena.rs line 4914
+fibmalloc-core/src/arena.rs:1269
+tokens and the drain paths that would call this are still ahead of U6a
 
 ### arena-forget-temporal-1
 source fibmalloc-core/src/arena.rs line 4919
@@ -5082,6 +5139,16 @@ tokens read at which equals only if was already the head That path is
 source fibmalloc-core/src/arena.rs line 5017
 arena.rs:2155
 tokens identity handle rule the Self release_run doc sets out The release
+
+### c12
+source fibmalloc-core/src/arena.rs line 5025
+fibmalloc-core/src/arena.rs:795
+tokens of release which is U6b arena_test rs the only caller so far
+
+### c13
+source fibmalloc-core/src/arena.rs line 5025
+fibmalloc-core/src/arena.rs:817
+tokens of release which is U6b arena_test rs the only caller so far
 
 ### arena-quarantine-run-1
 source fibmalloc-core/src/arena.rs line 5029
@@ -5216,7 +5283,7 @@ tokens All three flags are false in this profile ZERO_ON_FREE POISON_ON_FREE
 source fibmalloc-core/src/arena.rs line 5129
 config.rs:287
 config.rs:304
-tokens FULL_ON_FREE The port keeps the range frozen test and
+tokens FULL_ON_FREE The port keeps the range frozen test
 
 ### arena-quarantine-run-27
 source fibmalloc-core/src/arena.rs line 5130
@@ -5373,7 +5440,7 @@ tokens Our hot slot names this exact pointer so it is no longer usable hint
 ### arena-release-16
 source fibmalloc-core/src/arena.rs line 5259
 runs.rs:739-746
-tokens Deviation short claim scrubs only what the caller says it used full or
+tokens Deviation short claim scrubs only what the caller says it used full
 
 ### arena-release-17
 source fibmalloc-core/src/arena.rs line 5263
@@ -5402,7 +5469,7 @@ arena.rs:758
 ### arena-release-22
 source fibmalloc-core/src/arena.rs line 5284
 arena.rs:759
-tokens if constexpr __default_persistent_mode return true false here and
+tokens if constexpr __default_persistent_mode return true false here
 
 ### arena-release-23
 source fibmalloc-core/src/arena.rs line 5285
@@ -5533,7 +5600,7 @@ tokens restatement of an existing invariant not new policy it says out loud what
 ### arena-release-48
 source fibmalloc-core/src/arena.rs line 5407
 runs.rs:790-793
-tokens Retiring or persistent mode which never frees marks the slot dead and
+tokens Retiring or persistent mode which never frees marks the slot dead
 
 ### arena-release-49
 source fibmalloc-core/src/arena.rs line 5415
@@ -5548,7 +5615,7 @@ tokens reason for it are release_run_for own concern set out on its doc at
 ### arena-release-51
 source fibmalloc-core/src/arena.rs line 5430
 arena.rs:798-801
-tokens An idle run whose class is already represented elsewhere redundant and
+tokens An idle run whose class is already represented elsewhere redundant
 
 ### arena-release-52
 source fibmalloc-core/src/arena.rs line 5438
@@ -5618,7 +5685,7 @@ tokens large or huge run whose tier flag is on both true Only the
 ### arena-release-65
 source fibmalloc-core/src/arena.rs line 5502
 config_amd64.hpp:807
-tokens retire false is taken by the park branch and never sees this line while with
+tokens retire false is taken by the park branch and never sees this line while
 
 ### arena-release-66
 source fibmalloc-core/src/arena.rs line 5505
@@ -5683,7 +5750,7 @@ tokens nonsensical spill_hot makes the same choice for shape assert
 source fibmalloc-core/src/arena.rs line 5561
 arena.rs:999
 fib_runs.hpp:302
-tokens reaches window live_objects unconditionally and
+tokens reaches window live_objects unconditionally
 
 ### arena-release-79
 source fibmalloc-core/src/arena.rs line 5562
@@ -5716,6 +5783,11 @@ source fibmalloc-core/src/arena.rs line 5570
 arena.rs:5745
 arena.rs:5880
 tokens Self hint_pop and pop_known use when they hand
+
+### c14
+source fibmalloc-core/src/arena.rs line 5578
+arena.hpp:1386
+tokens reason first production caller is U9 consume not ported yet
 
 ### arena-hot-pop-1
 source fibmalloc-core/src/arena.rs line 5582
@@ -5820,7 +5892,7 @@ tokens returns without consulting the hint table or release
 ### arena-hot-pop-21
 source fibmalloc-core/src/arena.rs line 5652
 arena.rs:1006
-tokens Either hot_enabled is off or not the hot pointer caller falls through to
+tokens Either hot_enabled is off or not the hot pointer caller falls through
 
 ### arena-hot-pop-22
 source fibmalloc-core/src/arena.rs line 5657
@@ -5858,6 +5930,11 @@ tokens which indexes live slot crate runs Run index already
 source fibmalloc-core/src/arena.rs line 5687
 runs.rs:462
 tokens returns for anything past slots and that matches no slot so the
+
+### c15
+source fibmalloc-core/src/arena.rs line 5695
+arena.hpp:1386
+tokens reason first production caller is U9 consume not ported yet
 
 ### arena-hint-pop-1
 source fibmalloc-core/src/arena.rs line 5700
@@ -5911,7 +5988,7 @@ tokens The run is named by hint not the caller borrow so hp
 ### arena-hint-pop-11
 source fibmalloc-core/src/arena.rs line 5746
 arena.rs:1023
-tokens Not in the table stale temporal or not live slot consume falls through to
+tokens Not in the table stale temporal or not live slot consume falls through
 
 ### arena-hint-pop-12
 source fibmalloc-core/src/arena.rs line 5747
@@ -5998,6 +6075,11 @@ tokens composition and this does not because fast path that cannot find its run
 source fibmalloc-core/src/arena.rs line 5814
 arena.rs:1388
 tokens consume knows at and what release re derives from the directory
+
+### c16
+source fibmalloc-core/src/arena.rs line 5827
+arena.hpp:1388
+tokens reason first production caller is U9 consume not ported yet
 
 ### arena-pop-known-1
 source fibmalloc-core/src/arena.rs line 5833
@@ -6212,7 +6294,7 @@ tokens Deviation slot indexes live unguarded in has Upstream relies on
 ### arena-containing-block-15
 source fibmalloc-core/src/arena.rs line 6008
 runs.rs:1060
-tokens the division above which cannot exceed slots given bound at and
+tokens the division above which cannot exceed slots given bound at
 
 ### arena-containing-block-16
 source fibmalloc-core/src/arena.rs line 6009
@@ -6249,7 +6331,7 @@ tokens Two upstream callers the destructor via __release_spare and gate release 
 source fibmalloc-core/src/arena.rs line 6037
 arena.rs:931
 arena.rs:892
-tokens This is the whole body if constexpr hot_enabled wrapper at belongs to
+tokens This is the whole body if constexpr hot_enabled wrapper at belongs
 
 ### arena-drop-spare-1
 source fibmalloc-core/src/arena.rs line 6041
@@ -6382,11 +6464,6 @@ arena.rs:1168-1177
 tokens Bytes charged to one size class total_usage_of_class Sz
 
 ### arena-total-usage-3
-source fibmalloc-core/src/arena.rs line 6196
-arena.rs:4
-tokens small medium large huge and the two agree only on precise
-
-### arena-total-usage-4
 source fibmalloc-core/src/arena.rs line 6199
 arena.rs:855-860
 tokens divergence is upstream and the field note records same split from
@@ -6474,7 +6551,7 @@ tokens The mirror of
 source fibmalloc-core/src/arena.rs line 6331
 region.rs:23
 region.rs:859
-tokens class __arena plus __fib_gate __gate The opens an owner scope with
+tokens class __arena plus __fib_gate __gate The opens an owner scope
 
 ### arena-default-7
 source fibmalloc-core/src/arena.rs line 6332
@@ -6495,7 +6572,7 @@ region.rs:1120
 region.rs:1187
 region.rs:1442
 gate.rs:215
-tokens the port calls Gate acquire and
+tokens the port calls Gate acquire
 
 ### arena-default-9
 source fibmalloc-core/src/arena.rs line 6334
@@ -6616,7 +6693,7 @@ tokens Idempotent by the early return which is what lets Self allocate call it o
 source fibmalloc-core/src/arena.rs line 6430
 arena.rs:938
 arena.rs:830
-tokens The plan table lists as genuine nesting site reached from allocate and
+tokens The plan table lists as genuine nesting site reached from allocate
 
 ### arena-new-16
 source fibmalloc-core/src/arena.rs line 6431
@@ -6639,7 +6716,7 @@ tokens On this profile the second loop runs zero rounds and reason is derived ra
 source fibmalloc-core/src/arena.rs line 6437
 config.rs:372
 config.rs:204
-tokens assumed initial_windows is BYTES_PER_WORKER at and
+tokens assumed initial_windows is BYTES_PER_WORKER at
 
 ### arena-new-20
 source fibmalloc-core/src/arena.rs line 6438
@@ -6669,7 +6746,7 @@ tokens usize run slots widens u16 which from states instead of implying
 ### arena-boot-1
 source fibmalloc-core/src/arena.rs line 6456
 runs.rs:938
-tokens Held for the whole body which is what upstream scope means every prepare_window and
+tokens Held for the whole body which is what upstream scope means every prepare_window
 
 ### arena-boot-2
 source fibmalloc-core/src/arena.rs line 6459
@@ -6679,7 +6756,7 @@ tokens The field is the memo not loop bounds second call after failed first
 ### arena-boot-3
 source fibmalloc-core/src/arena.rs line 6464
 runs.rs:940-941
-tokens __fib_units is the whole usable window so this asks for maximal windows and
+tokens __fib_units is the whole usable window so this asks for maximal windows
 
 ### arena-boot-4
 source fibmalloc-core/src/arena.rs line 6465
@@ -6786,7 +6863,7 @@ tokens check_constraint is inlined rather than ported as helper because half of
 ### arena-boot-23
 source fibmalloc-core/src/arena.rs line 6538
 harden.hpp:65
-tokens it is inert the __alloc_limit arm inside if constexpr __is_constrained and
+tokens it is inert the __alloc_limit arm inside if constexpr __is_constrained
 
 ### arena-boot-24
 source fibmalloc-core/src/arena.rs line 6539
@@ -6869,6 +6946,11 @@ tokens via Deviation
 source fibmalloc-core/src/arena.rs line 6569
 harden.hpp:829
 tokens Deviation inert while OOM_ENABLE is false
+
+### c17
+source fibmalloc-core/src/arena.rs line 6571
+config.rs:465
+tokens unreachable check_oom is dead on this profile asserts OOM_ENABLE
 
 ### arena-allocate-4
 source fibmalloc-core/src/arena.rs line 6573
@@ -6997,12 +7079,12 @@ tokens The owner scope covers the queue path not allocate Upstream opens it firs
 ### arena-release-spare-11
 source fibmalloc-core/src/arena.rs line 6697
 arena.rs:66
-tokens borrowed the restriction module shape note describes applies to
+tokens borrowed the restriction module shape note describes applies
 
 ### arena-release-spare-12
 source fibmalloc-core/src/arena.rs line 6700
 gate.rs:339-341
-tokens returns with outer false without touching active and
+tokens returns with outer false without touching active
 
 ### arena-release-spare-13
 source fibmalloc-core/src/arena.rs line 6701
@@ -7056,7 +7138,7 @@ tokens usize and HotSlot slot is u32 which
 ### arena-release-spare-22
 source fibmalloc-core/src/arena.rs line 6726
 arena.rs:3894
-tokens take_slot identical slot as u32 at magazine entry came from run with
+tokens take_slot identical slot as u32 at magazine entry came from run
 
 ### arena-release-spare-23
 source fibmalloc-core/src/arena.rs line 6729
@@ -7097,6 +7179,11 @@ arena.rs:6574
 source fibmalloc-core/src/arena.rs line 6755
 config.rs:459
 tokens Deviation LAUNDER is const false so this arm compiles away in every
+
+### c18
+source fibmalloc-core/src/arena.rs line 6760
+config.rs:459
+tokens push launder is unported and LAUNDER pinned false
 
 ### arena-push-2
 source fibmalloc-core/src/arena.rs line 6764
@@ -7194,7 +7281,7 @@ tokens The whole tier from the parked list for rank Deviation covers
 ### arena-push-20
 source fibmalloc-core/src/arena.rs line 6881
 arena.rs:981
-tokens Deviation Upstream indexes __fib_ranks by unit here and
+tokens Deviation Upstream indexes __fib_ranks by unit here
 
 ### arena-push-21
 source fibmalloc-core/src/arena.rs line 6882
@@ -7204,7 +7291,7 @@ tokens by diagnostic unit in allocate the first is spelled
 ### arena-push-22
 source fibmalloc-core/src/arena.rs line 6884
 config.rs:125
-tokens sites is the diagnostic band which unless DOCTOR and
+tokens sites is the diagnostic band which unless DOCTOR
 
 ### arena-push-23
 source fibmalloc-core/src/arena.rs line 6885
@@ -7379,7 +7466,7 @@ tokens No default argument Upstream writes keep usize This port states defaults 
 ### arena-ts-pop-8
 source fibmalloc-core/src/arena.rs line 7071
 arena.rs:6714
-tokens the callsite standing choice for take_slot deviation and
+tokens the callsite standing choice for take_slot deviation
 
 ### arena-ts-pop-9
 source fibmalloc-core/src/arena.rs line 7072
@@ -7527,7 +7614,7 @@ tokens push mutations are committed before its own token drops and release begin
 ### arena-ts-pop-36
 source fibmalloc-core/src/arena.rs line 7129
 arena.rs:1212
-tokens unlikely on the failed grant test is dropped It branch weight hint and
+tokens unlikely on the failed grant test is dropped It branch weight hint
 
 ### arena-ts-pop-37
 source fibmalloc-core/src/arena.rs line 7133
@@ -7557,7 +7644,7 @@ tokens to prefixed binding keeps it alive the end of this block per scope
 ### arena-resize-4
 source fibmalloc-core/src/arena.rs line 7153
 arena.rs:1189
-tokens The reinterpret_cast addr_t is no op here size_of_alloc takes const u8 and
+tokens The reinterpret_cast addr_t is no op here size_of_alloc takes const u8
 
 ### arena-resize-5
 source fibmalloc-core/src/arena.rs line 7156
@@ -7590,6 +7677,11 @@ tokens are off The same const folding drops range direct test along with the who
 source fibmalloc-core/src/arena.rs line 7173
 config.rs:1196-1208
 tokens Deviation inert on this profile
+
+### c19
+source fibmalloc-core/src/arena.rs line 7176
+config.rs:402
+tokens resize redzone rewrite is dead on this profile asserts REDZONE
 
 ### arena-resize-11
 source fibmalloc-core/src/arena.rs line 7179
@@ -7661,6 +7753,11 @@ source fibmalloc-core/src/arena.rs line 7263
 config_fib.hpp:63
 tokens FIBMALLOC_RUN_HINT_COUNT
 
+### c20
+source fibmalloc-core/src/arena.rs line 7266
+config_fib.hpp:63
+tokens assert HINT_COUNT
+
 ### arena-fmt-7
 source fibmalloc-core/src/arena.rs line 7271
 config_fib.hpp:48-53
@@ -7680,6 +7777,11 @@ tokens simplification cannot pass is __fib_classes this profile
 source fibmalloc-core/src/arena.rs line 7287
 fib_tree.hpp:64
 tokens __fib_rank_count which is what actually came out of The byte widths are literals
+
+### c21
+source fibmalloc-core/src/arena.rs line 7290
+fib_tree.hpp:64
+tokens assert RANK_COUNT this profile only see
 
 ### arena-fmt-11
 source fibmalloc-core/src/arena.rs line 7294
@@ -7702,6 +7804,11 @@ kmemory.hpp:38
 fib_runs.hpp:317
 tokens tier_bytes five slots because __fib_tier has arms The alternate
 
+### c22
+source fibmalloc-core/src/arena.rs line 7324
+arena.hpp:38
+tokens assert size_of AtomicUsize tier_bytes on bit target
+
 ### arena-fmt-15
 source fibmalloc-core/src/arena.rs line 7326
 fib_runs.hpp:83
@@ -7720,12 +7827,22 @@ tokens No RUN_BATCH assertion here deliberately declares
 ### arena-fmt-18
 source fibmalloc-core/src/arena.rs line 7341
 run-gates-sam.sh:325
-tokens template argument not an illegal one and builds the whole workspace with
+tokens template argument not an illegal one and builds the whole workspace
+
+### c23
+source fibmalloc-core/src/arena.rs line 7346
+config.rs:265
+tokens assert PERSISTENT_MODE gates PER_CLASS_FREE_CACHE and the freeze behaviour
 
 ### arena-fmt-19
 source fibmalloc-core/src/arena.rs line 7347
 run-gates-sam.sh:30
 tokens takes the false arm here so arena starts at bottom of growth ladder Asserted as
+
+### c24
+source fibmalloc-core/src/arena.rs line 7349
+config.rs:232
+tokens assert PROVISIONED BYTES_PER_WORKER and CLASS_DEMAND all zero
 
 ### arena-fmt-20
 source fibmalloc-core/src/arena.rs line 7355
@@ -7737,12 +7854,12 @@ source fibmalloc-core/src/arena.rs line 7357
 config.rs:425
 tokens needs power of two which already asserts restated because hint_index is here
 
-## fibmalloc-core/src/arena_test.rs
-
 ### arena-fmt-22
 source fibmalloc-core/src/arena.rs line 7361
 config.rs:84
 tokens the inbox is slots at bytes each plus two singly padded counters measured The
+
+## fibmalloc-core/src/arena_test.rs
 
 ### arena-fmt-23
 source fibmalloc-core/src/arena.rs line 7363
@@ -7758,6 +7875,26 @@ tokens __hint_pop dereferences at and nothing here follows one
 source fibmalloc-core/src/arena_test.rs line 31
 :68
 tokens The low byte of the golden ratio multiplier in Derived here from literal rather than typed as
+
+### c25
+source fibmalloc-core/src/arena_test.rs line 40
+arena.hpp:55-58
+tokens assert_eq size_of RunHint run_hint uintptr tag run pointer
+
+### c26
+source fibmalloc-core/src/arena_test.rs line 42
+arena.hpp:61
+tokens assert_eq size_of HintTable
+
+### c27
+source fibmalloc-core/src/arena_test.rs line 44
+arena.hpp:48-53
+tokens assert_eq size_of HotSlot last_slot padded to
+
+### c28
+source fibmalloc-core/src/arena_test.rs line 46
+kmemory.hpp:22
+tokens assert_eq size_of Chunk __chunk byte ptr len
 
 ### arena_test-hint-index-golden-values-1
 source fibmalloc-core/src/arena_test.rs line 80
@@ -7779,6 +7916,11 @@ source fibmalloc-core/src/arena_test.rs line 176
 arena.hpp:74-75
 tokens hints hint_index page The tag is the allocation plus one
 
+### c29
+source fibmalloc-core/src/arena_test.rs line 201
+fibmalloc-core/src/arena_test.rs:75
+tokens assert_eq got tag page is
+
 ### arena_test-remember-hint-stores-pag-2
 source fibmalloc-core/src/arena_test.rs line 215
 arena.hpp:56
@@ -7798,6 +7940,61 @@ tokens Every slot starts empty hints hint_count
 source fibmalloc-core/src/arena_test.rs line 249
 arena.hpp:26-87
 tokens arena_test fresh state matches the field by Three of these are non zero and whole point test is that they
+
+### c30
+source fibmalloc-core/src/arena_test.rs line 253
+fibmalloc-core/src/arena_test.rs:26
+tokens assert standby is_none the half prepared window starts unset
+
+### c31
+source fibmalloc-core/src/arena_test.rs line 257
+fibmalloc-core/src/arena_test.rs:30
+tokens assert_eq next_layout NEXT_LAYOUT_INITIAL __fib_provisioned
+
+### c32
+source fibmalloc-core/src/arena_test.rs line 263
+fibmalloc-core/src/arena_test.rs:30
+tokens BYTES_PER_WORKER and CLASS_DEMAND all zero so takes the arm
+
+### c33
+source fibmalloc-core/src/arena_test.rs line 288
+fibmalloc-core/src/arena_test.rs:42
+tokens assert provisioned boot sets it at
+
+### c34
+source fibmalloc-core/src/arena_test.rs line 288
+fibmalloc-core/src/arena_test.rs:950
+tokens assert provisioned boot sets it at
+
+### c35
+source fibmalloc-core/src/arena_test.rs line 291
+fibmalloc-core/src/arena_test.rs:42
+tokens populate_write true the one initialiser on that line
+
+### c36
+source fibmalloc-core/src/arena_test.rs line 294
+fibmalloc-core/src/arena_test.rs:43
+tokens assert_eq hint_class boot skips class
+
+### c37
+source fibmalloc-core/src/arena_test.rs line 294
+fibmalloc-core/src/arena_test.rs:942
+tokens assert_eq hint_class boot skips class
+
+### c38
+source fibmalloc-core/src/arena_test.rs line 297
+fibmalloc-core/src/arena_test.rs:46
+tokens assert_eq remote_polls countdown see
+
+### c39
+source fibmalloc-core/src/arena_test.rs line 297
+fibmalloc-core/src/arena_test.rs:1489
+tokens assert_eq remote_polls countdown see
+
+### c40
+source fibmalloc-core/src/arena_test.rs line 298
+fibmalloc-core/src/arena_test.rs:49-52
+tokens assert_eq hot HotSlot default all four members
 
 ### arena_test-fresh-state-matches-the--2
 source fibmalloc-core/src/arena_test.rs line 303
@@ -7819,10 +8016,20 @@ source fibmalloc-core/src/arena_test.rs line 329
 gate.rs:33
 tokens two indexed by class and rank If those counts were equal swapping them would compile
 
+### c41
+source fibmalloc-core/src/arena_test.rs line 336
+fibmalloc-core/src/arena_test.rs:37
+tokens assert_eq LAST_TEMPORAL_LEN __fib_classes __fib_rank_count
+
 ### arena_test-derived-counts-are-not-i-2
 source fibmalloc-core/src/arena_test.rs line 338
 gate.rs:757
 tokens Index is the spare slot writes highest reachable rank key not ceiling
+
+### c42
+source fibmalloc-core/src/arena_test.rs line 341
+fibmalloc-core/src/arena_test.rs:34
+tokens assert_eq DIRECT_CACHE_BINS sizeof usize
 
 ### arena_test-derived-counts-are-not-i-3
 source fibmalloc-core/src/arena_test.rs line 349
@@ -7849,10 +8056,20 @@ source fibmalloc-core/src/arena_test.rs line 376
 run-gates-sam.sh:325
 tokens batch form is supported profile and the gate builds it arena_test gates this unit all features
 
+### c43
+source fibmalloc-core/src/arena_test.rs line 383
+config.rs:265
+tokens assert PERSISTENT_MODE gates PER_CLASS_FREE_CACHE
+
 ### arena_test-window-value-init-is-ind-1
 source fibmalloc-core/src/arena_test.rs line 517
 run-gates-sam.sh:113-133
 tokens sync_ranks
+
+### c44
+source fibmalloc-core/src/arena_test.rs line 620
+fibmalloc-core/src/arena_test.rs:130
+tokens assert_eq st rank_mask the bit clears only when head goes null
 
 ### arena_test-sync-ranks-does-not-inde-1
 source fibmalloc-core/src/arena_test.rs line 705
@@ -7931,6 +8148,26 @@ source fibmalloc-core/src/arena_test.rs line 827
 region.rs:941
 tokens call shape prepare_window __fib_units ask for the whole window at rank
 
+### c45
+source fibmalloc-core/src/arena_test.rs line 840
+fibmalloc-core/src/arena_test.rs:201
+tokens assert_eq st mapped_bytes load Ordering Acquire want_bytes adds bytes
+
+### c46
+source fibmalloc-core/src/arena_test.rs line 849
+fibmalloc-core/src/arena_test.rs:193
+tokens assert_eq win prev None set the head and there was no old to back link
+
+### c47
+source fibmalloc-core/src/arena_test.rs line 850
+fibmalloc-core/src/arena_test.rs:194
+tokens assert win tree tracked starts inventory accounting
+
+### c48
+source fibmalloc-core/src/arena_test.rs line 851
+fibmalloc-core/src/arena_test.rs:202
+tokens assert st standby is_none closes the seam on success
+
 ### arena_test-prepare-window-full-succ-2
 source fibmalloc-core/src/arena_test.rs line 853
 region.rs:195
@@ -7940,6 +8177,11 @@ tokens put every non empty rank of this window on list and the mask must agree w
 source fibmalloc-core/src/arena_test.rs line 870
 region.rs:194
 tokens The inventory is what track filled one free block per rank in the layout tree rs init
+
+### c49
+source fibmalloc-core/src/arena_test.rs line 877
+fibmalloc-core/src/arena_test.rs:200
+tokens assert_eq st next_layout steps the ladder once per full provisioning
 
 ### arena_test-prepare-window-full-succ-4
 source fibmalloc-core/src/arena_test.rs line 879
@@ -7951,10 +8193,40 @@ source fibmalloc-core/src/arena_test.rs line 881
 runs.rs:482
 tokens at offset of Window measured because the type has no repr and puts region
 
+### c50
+source fibmalloc-core/src/arena_test.rs line 897
+fibmalloc-core/src/arena_test.rs:392
+tokens assert_eq st window_count ran
+
+### c51
+source fibmalloc-core/src/arena_test.rs line 898
+fibmalloc-core/src/arena_test.rs:395
+tokens assert_eq st mapped_bytes load Ordering Acquire ran
+
+### c52
+source fibmalloc-core/src/arena_test.rs line 899
+fibmalloc-core/src/arena_test.rs:130
+tokens assert_eq st rank_mask cleared the only rank this window occupied
+
 ### arena_test-prepare-window-full-succ-6
 source fibmalloc-core/src/arena_test.rs line 902
 runs.rs:397
 tokens The object moved to idle_window at and the helper then unmapped it cleared list so
+
+### c53
+source fibmalloc-core/src/arena_test.rs line 905
+fibmalloc-core/src/arena_test.rs:373
+tokens assert_eq st free_pages load Ordering Acquire cancelled
+
+### c54
+source fibmalloc-core/src/arena_test.rs line 905
+fibmalloc-core/src/arena_test.rs:199
+tokens assert_eq st free_pages load Ordering Acquire cancelled
+
+### c55
+source fibmalloc-core/src/arena_test.rs line 906
+fibmalloc-core/src/arena_test.rs:371
+tokens assert st inventory iter all detached the counts
 
 ### arena_test-prepare-window-partial-c-1
 source fibmalloc-core/src/arena_test.rs line 913
@@ -7966,10 +8238,30 @@ source fibmalloc-core/src/arena_test.rs line 914
 runs.rs:181
 tokens only way to reach and reaching it matters because is true return that changes no counter
 
+### c56
+source fibmalloc-core/src/arena_test.rs line 918
+fibmalloc-core/src/arena_test.rs:181
+tokens assert_eq st window_count returns before so no window was added
+
+### c57
+source fibmalloc-core/src/arena_test.rs line 918
+fibmalloc-core/src/arena_test.rs:196
+tokens assert_eq st window_count returns before so no window was added
+
+### c58
+source fibmalloc-core/src/arena_test.rs line 932
+fibmalloc-core/src/arena_test.rs:181
+tokens assert win tree tracked init and track are both past
+
 ### arena_test-prepare-window-ladder-se-1
 source fibmalloc-core/src/arena_test.rs line 965
 runs.rs:147
 tokens next_layout so the request is what moves it which point of
+
+### c59
+source fibmalloc-core/src/arena_test.rs line 990
+fibmalloc-core/src/arena_test.rs:150
+tokens the backing size must follow selected layout
 
 ### arena_test-prepare-window-ladder-se-2
 source fibmalloc-core/src/arena_test.rs line 994
@@ -7997,6 +8289,11 @@ source fibmalloc-core/src/arena_test.rs line 1032
 runs.rs:392
 tokens so the counter is back to on its own and every iteration still sees below threshold value
 
+### c60
+source fibmalloc-core/src/arena_test.rs line 1058
+fibmalloc-core/src/arena_test.rs:45
+tokens assert st populate_write initialises the flag true
+
 ### arena_test-prepare-window-latches-p-1
 source fibmalloc-core/src/arena_test.rs line 1059
 runs.rs:177-178
@@ -8015,6 +8312,11 @@ tokens arena hpp compares this pointer against six times
 source fibmalloc-core/src/arena_test.rs line 1111
 runs.rs:1340
 tokens so window whose owner is not its arena no free path will accept NonNull new
+
+### c61
+source fibmalloc-core/src/arena_test.rs line 1117
+fibmalloc-core/src/arena_test.rs:160
+tokens passes this
 
 ### arena_test-prepare-window-names-the-1
 source fibmalloc-core/src/arena_test.rs line 1128
@@ -8045,6 +8347,11 @@ source fibmalloc-core/src/arena_test.rs line 1167
 region.rs:388
 tokens shape discard_window spare arm arena_test mapped bytes returns to could ever accept so the same is what recycle test
 
+### c62
+source fibmalloc-core/src/arena_test.rs line 1180
+fibmalloc-core/src/arena_test.rs:201
+tokens cycle credits exactly one window bytes and nothing else moves the counter
+
 ### arena_test-mapped-bytes-returns-to--2
 source fibmalloc-core/src/arena_test.rs line 1187
 region.rs:870
@@ -8065,12 +8372,37 @@ source fibmalloc-core/src/arena_test.rs line 1191
 region.rs:335
 tokens units arena_test mapped bytes returns to U3 owns that function so the pair is applied by hand here rather than just field
 
+### c63
+source fibmalloc-core/src/arena_test.rs line 1220
+fibmalloc-core/src/arena_test.rs:395
+tokens assert_eq after before bytes subtracts exactly
+
+### c64
+source fibmalloc-core/src/arena_test.rs line 1227
+fibmalloc-core/src/arena_test.rs:392
+tokens assert_eq st window_count decremented it back too
+
 ### arena_test-mapped-bytes-returns-to--6
 source fibmalloc-core/src/arena_test.rs line 1237
 region.rs:199
 region.rs:335
 region.rs:373
 tokens arena_test mapped bytes returns to credited both windows in full equivalent debited HELD and owes units
+
+### c65
+source fibmalloc-core/src/arena_test.rs line 1242
+fibmalloc-core/src/arena_test.rs:373
+tokens must cancel and the style debit term is units pages_in_use
+
+### c66
+source fibmalloc-core/src/arena_test.rs line 1242
+fibmalloc-core/src/arena_test.rs:199
+tokens must cancel and the style debit term is units pages_in_use
+
+### c67
+source fibmalloc-core/src/arena_test.rs line 1242
+fibmalloc-core/src/arena_test.rs:335
+tokens must cancel and the style debit term is units pages_in_use
 
 ### arena_test-mapped-bytes-returns-to--7
 source fibmalloc-core/src/arena_test.rs line 1249
@@ -8133,6 +8465,16 @@ source fibmalloc-core/src/arena_test.rs line 1314
 region.rs:358
 tokens recording that the placement of test inside loop is not observable from here supply
 
+### c68
+source fibmalloc-core/src/arena_test.rs line 1323
+fibmalloc-core/src/arena_test.rs:358
+tokens returns before so nothing is provisioned
+
+### c69
+source fibmalloc-core/src/arena_test.rs line 1323
+fibmalloc-core/src/arena_test.rs:365
+tokens returns before so nothing is provisioned
+
 ### arena_test-advance-window-stops-onc-5
 source fibmalloc-core/src/arena_test.rs line 1331
 region.rs:360
@@ -8157,6 +8499,16 @@ tokens only reaches supply so is false on every iteration and cannot fire contro
 source fibmalloc-core/src/arena_test.rs line 1347
 region.rs:360
 tokens reaches alone supply and this window is on layout with region bytes FIB_UNIT so
+
+### c70
+source fibmalloc-core/src/arena_test.rs line 1353
+fibmalloc-core/src/arena_test.rs:360
+tokens assert_eq st window_count returns before
+
+### c71
+source fibmalloc-core/src/arena_test.rs line 1353
+fibmalloc-core/src/arena_test.rs:365
+tokens assert_eq st window_count returns before
 
 ### arena_test-advance-window-stops-whe-4
 source fibmalloc-core/src/arena_test.rs line 1363
@@ -8258,6 +8610,11 @@ arena.hpp:222
 arena.hpp:224
 tokens Listed each push takes the head then so list reads
 
+### c72
+source fibmalloc-core/src/arena_test.rs line 1673
+fibmalloc-core/src/arena_test.rs:223
+tokens assert_eq run_state NonNull new points back at
+
 ### arena_test-list-run-pushes-at-the-h-2
 source fibmalloc-core/src/arena_test.rs line 1677
 arena.hpp:211
@@ -8273,6 +8630,26 @@ tokens Head removal writes the anchor instead of neighbour
 source fibmalloc-core/src/arena_test.rs line 1728
 config.rs:167
 tokens table against entry array so the guard is real and not redundant
+
+### c73
+source fibmalloc-core/src/arena_test.rs line 1753
+fibmalloc-core/src/arena_test.rs:556
+tokens assert_eq st parked NonNull new lone run is the head
+
+### c74
+source fibmalloc-core/src/arena_test.rs line 1754
+fibmalloc-core/src/arena_test.rs:557
+tokens assert_eq st parked_count the count U3b compares against PARKED_LIMIT
+
+### c75
+source fibmalloc-core/src/arena_test.rs line 1755
+fibmalloc-core/src/arena_test.rs:558
+tokens assert parked is set after the list consistent
+
+### c76
+source fibmalloc-core/src/arena_test.rs line 1761
+fibmalloc-core/src/arena_test.rs:555
+tokens assert_eq run_state NonNull new the old head becomes successor
 
 ### arena_test-park-refuses-an-out-of-r-1
 source fibmalloc-core/src/arena_test.rs line 1780
@@ -8341,6 +8718,41 @@ source fibmalloc-core/src/arena_test.rs line 1942
 arena.hpp:424
 tokens whatever the counter held which pins exactly without inventing baseline
 
+### c77
+source fibmalloc-core/src/arena_test.rs line 1974
+fibmalloc-core/src/arena_test.rs:429
+tokens assert_eq node the run is void this what makes evict skip page
+
+### c78
+source fibmalloc-core/src/arena_test.rs line 1978
+fibmalloc-core/src/arena_test.rs:538-540
+tokens nor the rank take_parked still indexes parked by it
+
+### c79
+source fibmalloc-core/src/arena_test.rs line 1985
+fibmalloc-core/src/arena_test.rs:419
+tokens page of the span must retract
+
+### c80
+source fibmalloc-core/src/arena_test.rs line 1989
+fibmalloc-core/src/arena_test.rs:426
+tokens assert_eq pages_in_use
+
+### c81
+source fibmalloc-core/src/arena_test.rs line 1990
+fibmalloc-core/src/arena_test.rs:427
+tokens assert_eq runs_in_use
+
+### c82
+source fibmalloc-core/src/arena_test.rs line 1994
+fibmalloc-core/src/arena_test.rs:424
+tokens credits exactly the span no more
+
+### c83
+source fibmalloc-core/src/arena_test.rs line 1996
+fibmalloc-core/src/arena_test.rs:428
+tokens assert_eq st tier_bytes load Ordering Acquire debits the tier charge
+
 ### arena_test-release-run-hands-the-sp-1
 source fibmalloc-core/src/arena_test.rs line 1998
 tree.rs:109
@@ -8366,10 +8778,40 @@ source fibmalloc-core/src/arena_test.rs line 2073
 tree.rs:410
 tokens cls is upstream falsy unclassified and then scans one page not the span
 
+### c84
+source fibmalloc-core/src/arena_test.rs line 2089
+fibmalloc-core/src/arena_test.rs:410
+tokens scans cls units so the rest of span is not touched
+
+### c85
+source fibmalloc-core/src/arena_test.rs line 2094
+fibmalloc-core/src/arena_test.rs:417
+tokens is guarded by cls index of vacant survives an unclassified release
+
+### c86
+source fibmalloc-core/src/arena_test.rs line 2126
+fibmalloc-core/src/arena_test.rs:416
+tokens assert_eq st hot run None is whole slot reset
+
+### c87
+source fibmalloc-core/src/arena_test.rs line 2128
+fibmalloc-core/src/arena_test.rs:417
+tokens assert_eq st vacant None the class pointer is dropped
+
 ### arena_test-release-run-unlinks-a-li-1
 source fibmalloc-core/src/arena_test.rs line 2142
 tree.rs:418
 tokens An unlisted run skips unlink_run so the class anchor must not move
+
+### c88
+source fibmalloc-core/src/arena_test.rs line 2150
+fibmalloc-core/src/arena_test.rs:222
+tokens assert_eq st active head list_run pushes at the
+
+### c89
+source fibmalloc-core/src/arena_test.rs line 2153
+fibmalloc-core/src/arena_test.rs:418
+tokens assert_eq st active None detached it
 
 ### arena_test-release-run-on-an-untrac-1
 source fibmalloc-core/src/arena_test.rs line 2168
@@ -8382,6 +8824,26 @@ source fibmalloc-core/src/arena_test.rs line 2177
 tree.rs:216
 tokens No panic release None is the argument check_inv demands here
 
+### c90
+source fibmalloc-core/src/arena_test.rs line 2186
+fibmalloc-core/src/arena_test.rs:422
+tokens assert_eq st free_pages load Ordering Acquire free_before skips the credit
+
+### c91
+source fibmalloc-core/src/arena_test.rs line 2187
+fibmalloc-core/src/arena_test.rs:423
+tokens assert_eq st ranks NonNull new and skips the rank sync
+
+### c92
+source fibmalloc-core/src/arena_test.rs line 2189
+fibmalloc-core/src/arena_test.rs:426
+tokens assert_eq pages_in_use is NOT gated upstream so it still runs
+
+### c93
+source fibmalloc-core/src/arena_test.rs line 2190
+fibmalloc-core/src/arena_test.rs:428
+tokens assert_eq st tier_bytes load Ordering Acquire is not gated either
+
 ### arena_test-release-run-sizes-the-sp-1
 source fibmalloc-core/src/arena_test.rs line 2199
 tree.rs:404-405
@@ -8391,6 +8853,21 @@ tokens is nodes node then __fib_topology sizes rank so the span comes from
 source fibmalloc-core/src/arena_test.rs line 2222
 tree.rs:419
 tokens spans the whole grant not run cached rank The tail past units_lie is part
+
+### c94
+source fibmalloc-core/src/arena_test.rs line 2232
+fibmalloc-core/src/arena_test.rs:426
+tokens assert_eq pages_in_use debits the true span
+
+### c95
+source fibmalloc-core/src/arena_test.rs line 2236
+fibmalloc-core/src/arena_test.rs:424
+tokens credits the true span
+
+### c96
+source fibmalloc-core/src/arena_test.rs line 2238
+fibmalloc-core/src/arena_test.rs:428
+tokens assert_eq st tier_bytes load Ordering Acquire charges the true span
 
 ### arena_test-release-run-refuses-a-pa-1
 source fibmalloc-core/src/arena_test.rs line 2258
@@ -8424,6 +8901,26 @@ tree.rs:422
 tree.rs:430
 tokens frozen still governs the accounting per and
 
+### c97
+source fibmalloc-core/src/arena_test.rs line 2352
+fibmalloc-core/src/arena_test.rs:422
+tokens is gated on frozen
+
+### c98
+source fibmalloc-core/src/arena_test.rs line 2354
+fibmalloc-core/src/arena_test.rs:423
+tokens assert_eq st ranks NonNull new skipped sync_ranks
+
+### c99
+source fibmalloc-core/src/arena_test.rs line 2359
+fibmalloc-core/src/arena_test.rs:426
+tokens is not gated upstream it still debits the units unit span
+
+### c100
+source fibmalloc-core/src/arena_test.rs line 2361
+fibmalloc-core/src/arena_test.rs:428
+tokens assert_eq st tier_bytes load Ordering Acquire nor is
+
 ### arena_test-release-run-keeps-an-unf-1
 source fibmalloc-core/src/arena_test.rs line 2374
 tree.rs:182
@@ -8451,6 +8948,21 @@ tree.rs:266
 tree.rs:289
 tokens when it calls release_run false while still walking the sheet
 
+### c101
+source fibmalloc-core/src/arena_test.rs line 2480
+fibmalloc-core/src/arena_test.rs:392
+tokens assert_eq st window_count WINDOW_LIMIT ran through discard_window
+
+### c102
+source fibmalloc-core/src/arena_test.rs line 2482
+fibmalloc-core/src/arena_test.rs:395
+tokens assert_eq st mapped_bytes load Ordering Acquire debited the mapping
+
+### c103
+source fibmalloc-core/src/arena_test.rs line 2483
+fibmalloc-core/src/arena_test.rs:397
+tokens assert st idle_window is_some queued the object
+
 ### arena_test-release-run-discards-the-5
 source fibmalloc-core/src/arena_test.rs line 2494
 arena.hpp:1219-1256
@@ -8471,6 +8983,26 @@ source fibmalloc-core/src/arena_test.rs line 2509
 runs.rs:1223
 tokens Raise layout to the widest one so evict whole form extent reads
 
+### c104
+source fibmalloc-core/src/arena_test.rs line 2569
+fibmalloc-core/src/arena_test.rs:1232
+tokens assert st hot run is_none resets wholesale not merely available
+
+### c105
+source fibmalloc-core/src/arena_test.rs line 2572
+fibmalloc-core/src/arena_test.rs:738
+tokens every member goes hot is an aggregate assignment
+
+### c106
+source fibmalloc-core/src/arena_test.rs line 2575
+fibmalloc-core/src/arena_test.rs:1229
+tokens assert_eq runs page used decrements on the hot run
+
+### c107
+source fibmalloc-core/src/arena_test.rs line 2579
+fibmalloc-core/src/arena_test.rs:1230
+tokens re marks the checked out slot vacant since nothing can now return it run is
+
 ### arena_test-evict-whole-leaves-a-hot-1
 source fibmalloc-core/src/arena_test.rs line 2610
 runs.rs:1227
@@ -8488,6 +9020,11 @@ source fibmalloc-core/src/arena_test.rs line 2639
 runs.rs:1228
 tokens available only selects the bookkeeping update run can be hot with no slot
 
+### c108
+source fibmalloc-core/src/arena_test.rs line 2649
+fibmalloc-core/src/arena_test.rs:1228
+tokens but the decrement is so no credit was taken
+
 ### arena_test-evict-whole-purges-the-e-1
 source fibmalloc-core/src/arena_test.rs line 2667
 config.rs:352
@@ -8498,6 +9035,11 @@ tokens const block not runtime assert HOT_ENABLED is and
 source fibmalloc-core/src/arena_test.rs line 2668
 arena_test.rs:149
 tokens already refuses to build with it off so the same reasoning as applies
+
+### c109
+source fibmalloc-core/src/arena_test.rs line 2672
+fibmalloc-core/src/arena_test.rs:1236
+tokens const assert HOT_ENABLED the hint purge at needs hot arena path
 
 ### arena_test-evict-whole-purges-the-e-3
 source fibmalloc-core/src/arena_test.rs line 2678
@@ -8522,7 +9064,7 @@ tokens refuses second run arena_test evict whole evicts only rather than adoptin
 ### arena_test-evict-whole-evicts-only--2
 source fibmalloc-core/src/arena_test.rs line 2733
 fib_runs.hpp:225-226
-tokens decrements twice arena_test evict whole evicts only the batch accumulates two bits in one magazine and
+tokens decrements twice arena_test evict whole evicts only the batch accumulates two bits in one magazine
 
 ### arena_test-evict-whole-evicts-only--3
 source fibmalloc-core/src/arena_test.rs line 2734
@@ -8535,6 +9077,31 @@ source fibmalloc-core/src/arena_test.rs line 2763
 runs.rs:1237
 tokens arena_test evict whole evicts only hands one predicate to every recent magazine Three of mine slots go across two
 
+### c110
+source fibmalloc-core/src/arena_test.rs line 2774
+fib_runs.hpp:226
+tokens and all three slots went back to the pile batch form
+
+### c111
+source fibmalloc-core/src/arena_test.rs line 2774
+fib_runs.hpp:277
+tokens and all three slots went back to the pile batch form
+
+### c112
+source fibmalloc-core/src/arena_test.rs line 2860
+fibmalloc-core/src/arena_test.rs:1240
+tokens assert me as_ptr listed unlinks the run
+
+### c113
+source fibmalloc-core/src/arena_test.rs line 2864
+fibmalloc-core/src/arena_test.rs:1250
+tokens clears the class entry because it named exactly this run
+
+### c114
+source fibmalloc-core/src/arena_test.rs line 2868
+fibmalloc-core/src/arena_test.rs:1251
+tokens clears the rank bucket on same identity test
+
 ### arena_test-evict-unlinks-a-listed-r-1
 source fibmalloc-core/src/arena_test.rs line 2872
 runs.rs:417
@@ -8544,6 +9111,26 @@ tokens vacant cls which is why these are identity tests and not value
 source fibmalloc-core/src/arena_test.rs line 2903
 runs.rs:1239
 tokens Only page holds published run the tail still has node so skips it and
+
+### c115
+source fibmalloc-core/src/arena_test.rs line 2905
+fibmalloc-core/src/arena_test.rs:1247
+tokens assert head as_ptr parked clears the flag
+
+### c116
+source fibmalloc-core/src/arena_test.rs line 2906
+fibmalloc-core/src/arena_test.rs:1245
+tokens assert_eq st parked Some tail re points the head at run it removed
+
+### c117
+source fibmalloc-core/src/arena_test.rs line 2907
+fibmalloc-core/src/arena_test.rs:1246
+tokens assert_eq head as_ptr next None clears the outgoing link
+
+### c118
+source fibmalloc-core/src/arena_test.rs line 2908
+fibmalloc-core/src/arena_test.rs:1248
+tokens assert_eq st parked_count credits exactly one removal
 
 ### arena_test-evict-clears-a-stale-par-1
 source fibmalloc-core/src/arena_test.rs line 2941
@@ -8560,6 +9147,16 @@ source fibmalloc-core/src/arena_test.rs line 2949
 runs.rs:1524
 tokens found as do not splice the flag still clears because __is_cached reads it and
 
+### c119
+source fibmalloc-core/src/arena_test.rs line 2966
+fibmalloc-core/src/arena_test.rs:1246
+tokens and its link is kept nulls next only on the found path because for an unfound
+
+### c120
+source fibmalloc-core/src/arena_test.rs line 3005
+fibmalloc-core/src/arena_test.rs:1254
+tokens clears memo naming the sheet
+
 ### arena_test-evict-partial-leaves-tem-1
 source fibmalloc-core/src/arena_test.rs line 3049
 runs.rs:1253-1255
@@ -8569,6 +9166,11 @@ tokens sit past the Whole gate partial eviction unmaps nothing so memo naming
 source fibmalloc-core/src/arena_test.rs line 3072
 runs.rs:313
 tokens The empty slot node is the nothing here marker FIB_NIL so
+
+### c121
+source fibmalloc-core/src/arena_test.rs line 3087
+fibmalloc-core/src/arena_test.rs:1239
+tokens assert_eq st vacant Some ghost the empty slot entry was never reached
 
 ### arena_test-evict-partial-bounds-the-1
 source fibmalloc-core/src/arena_test.rs line 3102
@@ -8585,10 +9187,20 @@ source fibmalloc-core/src/arena_test.rs line 3135
 runs.rs:1251
 tokens quarantine twin are identity tests precisely because list head can legitimately
 
+### c122
+source fibmalloc-core/src/arena_test.rs line 3195
+fibmalloc-core/src/arena_test.rs:1223
+tokens and the one past it was not sets end __fib_layouts layout pages array
+
 ### arena_test-evict-whole-resets-hot-a-1
 source fibmalloc-core/src/arena_test.rs line 3215
 runs.rs:1232
 tokens the other hot tests would already notice is an aggregate assignment The
+
+### c123
+source fibmalloc-core/src/arena_test.rs line 3224
+fibmalloc-core/src/arena_test.rs:1232
+tokens assert st hot run is_none
 
 ### arena_test-evict-partial-leaves-a-h-1
 source fibmalloc-core/src/arena_test.rs line 3256
@@ -8658,10 +9270,35 @@ config.rs:289
 config.rs:429
 tokens the run node is voided which release_run not evict work It
 
+### c124
+source fibmalloc-core/src/arena_test.rs line 3492
+fibmalloc-core/src/arena_test.rs:424
+tokens release_run credited the run units back to free_pages
+
+### c125
+source fibmalloc-core/src/arena_test.rs line 3513
+fibmalloc-core/src/arena_test.rs:280
+tokens assert st reclaim_for frozen is skipped at
+
+### c126
+source fibmalloc-core/src/arena_test.rs line 3536
+fibmalloc-core/src/arena_test.rs:280
+tokens assert st reclaim_for trim is skipped at
+
 ### arena_test-reclaim-for-skips-a-wind-1
 source fibmalloc-core/src/arena_test.rs line 3551
 config.rs:280
 tokens runs_in_use but node still recorded exactly the inconsistency
+
+### c127
+source fibmalloc-core/src/arena_test.rs line 3556
+fibmalloc-core/src/arena_test.rs:280
+tokens assert st reclaim_for an empty sheet is skipped at
+
+### c128
+source fibmalloc-core/src/arena_test.rs line 3578
+fibmalloc-core/src/arena_test.rs:280
+tokens assert st reclaim_for LAYOUTS layout max_rank rank is skipped at
 
 ### arena_test-reclaim-for-charges-the--1
 source fibmalloc-core/src/arena_test.rs line 3642
@@ -8719,15 +9356,80 @@ source fibmalloc-core/src/arena_test.rs line 3850
 arena.hpp:295-339
 tokens Upstream is the grant path It has four arms in this order
 
+### c129
+source fibmalloc-core/src/arena_test.rs line 3913
+fibmalloc-core/src/arena_test.rs:330
+tokens assert_eq as_ref rank stores the requested not chosen
+
+### c130
+source fibmalloc-core/src/arena_test.rs line 3916
+fibmalloc-core/src/arena_test.rs:333
+tokens assert_eq runs_in_use
+
+### c131
+source fibmalloc-core/src/arena_test.rs line 3917
+fibmalloc-core/src/arena_test.rs:334
+tokens assert_eq pages_in_use moves by units not
+
+### c132
+source fibmalloc-core/src/arena_test.rs line 3921
+fibmalloc-core/src/arena_test.rs:335
+tokens credits pages debits
+
+### c133
+source fibmalloc-core/src/arena_test.rs line 3921
+fibmalloc-core/src/arena_test.rs:334
+tokens credits pages debits
+
+### c134
+source fibmalloc-core/src/arena_test.rs line 3926
+fibmalloc-core/src/arena_test.rs:338
+tokens returns the slot it filled
+
 ### arena_test-reserve-run-grant-fills--1
 source fibmalloc-core/src/arena_test.rs line 3943
 arena.hpp:327-331
 tokens arena_test reserve run grant fills in upstream order
 
+### c135
+source fibmalloc-core/src/arena_test.rs line 3944
+fibmalloc-core/src/arena_test.rs:327
+tokens assert_eq run window NonNull new stores the
+
+### c136
+source fibmalloc-core/src/arena_test.rs line 3945
+fibmalloc-core/src/arena_test.rs:328
+tokens assert_eq run trim copies
+
+### c137
+source fibmalloc-core/src/arena_test.rs line 3946
+fibmalloc-core/src/arena_test.rs:329
+tokens assert_ne run node crate config FIB_NIL records the taken
+
+### c138
+source fibmalloc-core/src/arena_test.rs line 3947
+fibmalloc-core/src/arena_test.rs:330
+tokens assert_eq run rank records the requested not node
+
+### c139
+source fibmalloc-core/src/arena_test.rs line 3948
+fibmalloc-core/src/arena_test.rs:331
+tokens assert_eq run address region base wrapping_add at FIB_UNIT
+
 ### arena_test-reserve-run-grant-fills--2
 source fibmalloc-core/src/arena_test.rs line 3949
 arena.hpp:326
 tokens The reset at arena_test reserve run grant fills is Run new so every other field its default
+
+### c140
+source fibmalloc-core/src/arena_test.rs line 3950
+fibmalloc-core/src/arena_test.rs:326
+tokens assert run next is_none prev clears the links
+
+### c141
+source fibmalloc-core/src/arena_test.rs line 3951
+fibmalloc-core/src/arena_test.rs:326
+tokens assert run listed parked temporal clears every cached flag
 
 ### arena_test-reserve-run-maps-a-secon-1
 source fibmalloc-core/src/arena_test.rs line 4006
@@ -8739,10 +9441,35 @@ source fibmalloc-core/src/arena_test.rs line 4076
 arena.hpp:304
 tokens the head so list is ws2 ws1 ws0 Upstream reads parked next
 
+### c142
+source fibmalloc-core/src/arena_test.rs line 4098
+fibmalloc-core/src/arena_test.rs:306
+tokens assert_eq st parked_count debits by
+
+### c143
+source fibmalloc-core/src/arena_test.rs line 4099
+fibmalloc-core/src/arena_test.rs:305
+tokens assert_eq st parked Some head_run splices the victim out head stays put
+
+### c144
+source fibmalloc-core/src/arena_test.rs line 4100
+fibmalloc-core/src/arena_test.rs:307
+tokens assert gw runs _at parked clears the victim flag
+
 ### arena_test-reserve-run-parked-relea-2
 source fibmalloc-core/src/arena_test.rs line 4110
 arena.hpp:310
 tokens release exactly ONE victim upstream breaks out of the parked walk right after
+
+### c145
+source fibmalloc-core/src/arena_test.rs line 4126
+fibmalloc-core/src/arena_test.rs:310
+tokens assert_eq st parked_count breaks after exactly one release
+
+### c146
+source fibmalloc-core/src/arena_test.rs line 4160
+fibmalloc-core/src/arena_test.rs:302
+tokens assert_eq st parked_count the walk starts at rank not
 
 ### arena_test-reserve-run-parked-walk--1
 source fibmalloc-core/src/arena_test.rs line 4170
@@ -8800,10 +9527,35 @@ config.rs:327
 config.rs:2991
 tokens Upstream is runs at Rust Run new does the
 
+### c147
+source fibmalloc-core/src/arena_test.rs line 4352
+fibmalloc-core/src/arena_test.rs:322
+tokens assert_eq at1 at2 same page came back rank is single unit block at
+
+### c148
+source fibmalloc-core/src/arena_test.rs line 4353
+fibmalloc-core/src/arena_test.rs:326
+tokens assert r2 as_ref parked wipes the bit
+
+### c149
+source fibmalloc-core/src/arena_test.rs line 4354
+fibmalloc-core/src/arena_test.rs:326
+tokens assert r2 as_ref listed wipes the bit
+
+### c150
+source fibmalloc-core/src/arena_test.rs line 4355
+fibmalloc-core/src/arena_test.rs:326
+tokens assert r2 as_ref temporal wipes the bit
+
 ### arena_test-reserve-run-sync-ranks-l-1
 source fibmalloc-core/src/arena_test.rs line 4368
 config.rs:322
 tokens The sync_ranks before after call at is the whole reason rank_mask ever
+
+### c151
+source fibmalloc-core/src/arena_test.rs line 4375
+fibmalloc-core/src/arena_test.rs:323-324
+tokens assert_eq st rank_mask sync_ranks must have cleared bit
 
 ### arena_test-reserve-run-after-releas-1
 source fibmalloc-core/src/arena_test.rs line 4405
@@ -8831,10 +9583,25 @@ source fibmalloc-core/src/arena_test.rs line 4447
 arena.hpp:539
 tokens count debited
 
+### c152
+source fibmalloc-core/src/arena_test.rs line 4448
+fibmalloc-core/src/arena_test.rs:539
+tokens assert_eq st parked_count rank
+
 ### arena_test-take-parked-pops-the-hea-3
 source fibmalloc-core/src/arena_test.rs line 4449
 arena.hpp:540-541
 tokens detached and unflagged
+
+### c153
+source fibmalloc-core/src/arena_test.rs line 4450
+fibmalloc-core/src/arena_test.rs:540
+tokens assert as_ptr next is_none nullptr
+
+### c154
+source fibmalloc-core/src/arena_test.rs line 4451
+fibmalloc-core/src/arena_test.rs:541
+tokens assert as_ptr parked false
 
 ### arena_test-take-parked-pops-the-hea-4
 source fibmalloc-core/src/arena_test.rs line 4452
@@ -8845,10 +9612,25 @@ tokens set true the liveness byte and window live_objects both move
 source fibmalloc-core/src/arena_test.rs line 4459
 arena.hpp:543
 
+### c155
+source fibmalloc-core/src/arena_test.rs line 4460
+fibmalloc-core/src/arena_test.rs:543
+tokens assert_eq as_ptr used one whole grant
+
 ### arena_test-take-parked-pops-the-hea-6
 source fibmalloc-core/src/arena_test.rs line 4461
 arena.hpp:548
 tokens the returned chunk names run address and its stamped capacity
+
+### c156
+source fibmalloc-core/src/arena_test.rs line 4462
+fibmalloc-core/src/arena_test.rs:548
+tokens assert_eq chunk ptr as_ptr address
+
+### c157
+source fibmalloc-core/src/arena_test.rs line 4463
+fibmalloc-core/src/arena_test.rs:548
+tokens assert_eq chunk len cap as usize capacity
 
 ### arena_test-take-parked-adopts-the-r-1
 source fibmalloc-core/src/arena_test.rs line 4477
@@ -8906,6 +9688,11 @@ source fibmalloc-core/src/arena_test.rs line 4785
 arena_test.rs:480
 tokens and arena_test vacate slot re lists an then put it back on the class list so take_slot can find again
 
+### c158
+source fibmalloc-core/src/arena_test.rs line 4786
+fibmalloc-core/src/arena_test.rs:480
+tokens assert as_ptr listed the unlisted run was re
+
 ### arena_test-vacate-slot-leaves-an-al-1
 source fibmalloc-core/src/arena_test.rs line 4813
 arena_test.rs:480
@@ -8921,6 +9708,11 @@ source fibmalloc-core/src/arena_test.rs line 4838
 arena.rs:480
 arena.rs:1882
 tokens Unlisted so the branch reaches list_run which has its own bound
+
+### c159
+source fibmalloc-core/src/arena_test.rs line 4901
+fibmalloc-core/src/arena_test.rs:472
+tokens word index is slot not always
 
 ### arena_test-spill-hot-on-an-empty-sl-1
 source fibmalloc-core/src/arena_test.rs line 4987
@@ -8975,10 +9767,30 @@ source fibmalloc-core/src/arena_test.rs line 5297
 runs_test.rs:256-260
 tokens stride_and_reciprocal_match_the_arena_formula is rewriting the oracle in
 
+### c160
+source fibmalloc-core/src/arena_test.rs line 5301
+arena.hpp:436
+tokens reason upstream writes the ceiling as at and keeping that
+
+### c161
+source fibmalloc-core/src/arena_test.rs line 5301
+arena.hpp:438
+tokens reason upstream writes the ceiling as at and keeping that
+
+### c162
+source fibmalloc-core/src/arena_test.rs line 5301
+arena.hpp:445
+tokens reason upstream writes the ceiling as at and keeping that
+
 ### arena_test-expected-small-1
 source fibmalloc-core/src/arena_test.rs line 5307
 fib_runs.hpp:26-37
 tokens the capacity ladder then magazine number of distinct classes so far
+
+### c163
+source fibmalloc-core/src/arena_test.rs line 5327
+fib_runs.hpp:38
+tokens let magazine mag as u8 result count
 
 ### arena_test-expected-small-2
 source fibmalloc-core/src/arena_test.rs line 5328
@@ -9058,7 +9870,7 @@ tokens and nothing else the run arrives from reserve_run which value initialises
 ### arena_test-new-small-refuses-class--1
 source fibmalloc-core/src/arena_test.rs line 5655
 arena.rs:443
-tokens Deviation Upstream computes entries cls arena_test new small refuses class with u8 that promotes to
+tokens Deviation Upstream computes entries cls arena_test new small refuses class with u8 that promotes
 
 ### arena_test-new-small-refuses-class--2
 source fibmalloc-core/src/arena_test.rs line 5657
@@ -9113,10 +9925,20 @@ arena.hpp:581
 arena.hpp:594
 tokens requested rank and returns capacity Across all ranks the returned
 
+### c164
+source fibmalloc-core/src/arena_test.rs line 5918
+fibmalloc-core/src/arena_test.rs:330
+tokens keeps the requested rank which is what makes sizes true extent
+
 ### arena_test-whole-marks-the-run-a-si-1
 source fibmalloc-core/src/arena_test.rs line 5927
 arena.hpp:583
 tokens slots whole grant is one slot covering the extent which why
+
+### c165
+source fibmalloc-core/src/arena_test.rs line 5934
+fibmalloc-core/src/arena_test.rs:583
+tokens assert_eq rp slots one slot
 
 ### arena_test-whole-tiers-from-the-siz-1
 source fibmalloc-core/src/arena_test.rs line 5942
@@ -9137,6 +9959,16 @@ tokens set true stores the liveness byte and used The window
 source fibmalloc-core/src/arena_test.rs line 6014
 runs.rs:419
 tokens live_objects bump is gated on trim which these layouts do not set so the
+
+### c166
+source fibmalloc-core/src/arena_test.rs line 6021
+fibmalloc-core/src/arena_test.rs:586
+tokens assert rp has slot is live
+
+### c167
+source fibmalloc-core/src/arena_test.rs line 6022
+fibmalloc-core/src/arena_test.rs:587
+tokens assert_eq rp used one live unit
 
 ### arena_test-whole-publishes-the-exte-1
 source fibmalloc-core/src/arena_test.rs line 6030
@@ -9277,7 +10109,7 @@ tokens which is exactly how __size_of_alloc uses it Uses the real mapping path s
 ### arena_test-extent-below-the-run-add-2
 source fibmalloc-core/src/arena_test.rs line 7473
 fib_runs.hpp:433-458
-tokens not claim slot upstream new_small has no set at all and liveness belongs to
+tokens not claim slot upstream new_small has no set at all and liveness belongs
 
 ### arena_test-extent-below-the-run-add-3
 source fibmalloc-core/src/arena_test.rs line 7474
@@ -9314,6 +10146,16 @@ source fibmalloc-core/src/arena_test.rs line 7582
 arena.rs:1331
 tokens forwarded the window left windows and landed on idle_window
 
+### c168
+source fibmalloc-core/src/arena_test.rs line 7583
+fibmalloc-core/src/arena_test.rs:392
+tokens assert_eq st window_count count_before ran
+
+### c169
+source fibmalloc-core/src/arena_test.rs line 7587
+fibmalloc-core/src/arena_test.rs:395
+tokens debited exactly the window own bytes
+
 ### arena_test-purge-forgets-refs-debit-5
 source fibmalloc-core/src/arena_test.rs line 7594
 arena.rs:199
@@ -9323,6 +10165,11 @@ tokens prepare_window credited the whole span at and untrack_window takes back o
 source fibmalloc-core/src/arena_test.rs line 7595
 arena.rs:373
 tokens runs did not hold bytes __fib_unit pages_in_use purge never calls release_run
+
+### c170
+source fibmalloc-core/src/arena_test.rs line 7601
+fibmalloc-core/src/arena_test.rs:373
+tokens only unused span debit moves this counter
 
 ### arena_test-purge-sizes-the-debit-fr-1
 source fibmalloc-core/src/arena_test.rs line 7610
@@ -9377,6 +10224,16 @@ source fibmalloc-core/src/arena_test.rs line 7721
 arena_test.rs:390
 tokens full window because demands bytes __fib_units __fib_unit grant cannot produce one
 
+### c171
+source fibmalloc-core/src/arena_test.rs line 7728
+fibmalloc-core/src/arena_test.rs:390
+tokens assert_eq win region bytes FIB_UNITS FIB_UNIT the shape tests for
+
+### c172
+source fibmalloc-core/src/arena_test.rs line 7731
+fibmalloc-core/src/arena_test.rs:149
+tokens must not have trimmed this one so the write below is only cause
+
 ### arena_test-purge-forwards-recycle-t-4
 source fibmalloc-core/src/arena_test.rs line 7739
 arena_test.rs:388-391
@@ -9398,6 +10255,21 @@ fib_runs.hpp:264-267
 run_batch.cpp:17
 tokens which is the shape upstream itself asserts used cached
 
+### c173
+source fibmalloc-core/src/arena_test.rs line 7786
+fibmalloc-core/src/arena_test.rs:515
+tokens let st active expect leaves run with free slots on the list
+
+### c174
+source fibmalloc-core/src/arena_test.rs line 7788
+fibmalloc-core/src/arena_test.rs:514
+tokens assert_eq as_ptr used counted the one live slot
+
+### c175
+source fibmalloc-core/src/arena_test.rs line 7789
+fibmalloc-core/src/arena_test.rs:513
+tokens assert as_ptr has marked slot live
+
 ### arena_test-small-grants-the-first-s-1
 source fibmalloc-core/src/arena_test.rs line 7791
 runs.rs:381
@@ -9407,6 +10279,16 @@ tokens allowed for slots is the low bits self word usize and taking
 source fibmalloc-core/src/arena_test.rs line 7793
 config.rs:146
 tokens this profile RUN_BATCH bool so refill takes the plain write back arm
+
+### c176
+source fibmalloc-core/src/arena_test.rs line 7796
+fibmalloc-core/src/arena_test.rs:501
+tokens assert_eq st vacant None had no representative to clear on brand new run
+
+### c177
+source fibmalloc-core/src/arena_test.rs line 7825
+fibmalloc-core/src/arena_test.rs:515
+tokens assert_ne st active Some unlinked run with no vacancy
 
 ### arena_test-take-slot-hands-out-ever-1
 source fibmalloc-core/src/arena_test.rs line 7835
@@ -9418,10 +10300,20 @@ source fibmalloc-core/src/arena_test.rs line 7839
 runs_test.rs:450
 tokens asserts the adoption stack profile does not have
 
+### c178
+source fibmalloc-core/src/arena_test.rs line 7905
+fibmalloc-core/src/arena_test.rs:490
+tokens assert st cache_slot ptr as_mut is an unconditional true
+
 ### arena_test-cache-slot-purges-a-trim-1
 source fibmalloc-core/src/arena_test.rs line 7926
 arena_test.rs:1017
 tokens prepare_window sets it eight windows past the initial count so state
+
+### c179
+source fibmalloc-core/src/arena_test.rs line 7945
+fibmalloc-core/src/arena_test.rs:487
+tokens assert_eq st window_count purged the emptied window whole
 
 ### arena_test-cache-slot-purges-a-trim-2
 source fibmalloc-core/src/arena_test.rs line 7955
@@ -9433,6 +10325,26 @@ source fibmalloc-core/src/arena_test.rs line 7985
 arena.rs:566-571
 tokens Slot is the whole grant clearing it empties run and because window not
 
+### c180
+source fibmalloc-core/src/arena_test.rs line 8003
+fibmalloc-core/src/arena_test.rs:572
+tokens assert st cache_whole
+
+### c181
+source fibmalloc-core/src/arena_test.rs line 8004
+fibmalloc-core/src/arena_test.rs:569
+tokens assert_eq used
+
+### c182
+source fibmalloc-core/src/arena_test.rs line 8005
+fibmalloc-core/src/arena_test.rs:570
+tokens assert parked put it on the list
+
+### c183
+source fibmalloc-core/src/arena_test.rs line 8015
+fibmalloc-core/src/arena_test.rs:569-571
+tokens and the hot slot is left alone as upstream does
+
 ### arena_test-cache-whole-purges-when--1
 source fibmalloc-core/src/arena_test.rs line 8022
 arena.rs:566-567
@@ -9443,6 +10355,26 @@ source fibmalloc-core/src/arena_test.rs line 8025
 fib_runs.hpp:288
 tokens runs inside the window arena_test cache whole purges when __fib_run __fib_units so once purge releases it
 
+### c184
+source fibmalloc-core/src/arena_test.rs line 8042
+fibmalloc-core/src/arena_test.rs:565
+tokens assert_eq tier so the test at cannot be what stops this path
+
+### c185
+source fibmalloc-core/src/arena_test.rs line 8044
+fibmalloc-core/src/arena_test.rs:572
+tokens assert ret the purge arm also reports true at
+
+### c186
+source fibmalloc-core/src/arena_test.rs line 8053
+fibmalloc-core/src/arena_test.rs:1330
+tokens purge debits the tier from node span
+
+### c187
+source fibmalloc-core/src/arena_test.rs line 8055
+fibmalloc-core/src/arena_test.rs:591
+tokens assert st hot run is_none evict dropped the reference whole armed at
+
 ### arena_test-cache-whole-refuses-tier-1
 source fibmalloc-core/src/arena_test.rs line 8062
 fib_runs.hpp:565
@@ -9452,6 +10384,16 @@ tokens first half Cache policy not correctness tier run is large enough that par
 source fibmalloc-core/src/arena_test.rs line 8065
 fib_runs.hpp:584
 tokens rather than from the extent it actually handed out
+
+### c188
+source fibmalloc-core/src/arena_test.rs line 8074
+fibmalloc-core/src/arena_test.rs:584
+tokens assert_eq tier _000 is past CLASS_HUGE so puts it in the refused
+
+### c189
+source fibmalloc-core/src/arena_test.rs line 8075
+fibmalloc-core/src/arena_test.rs:565
+tokens assert st cache_whole refuses it
 
 ### arena_test-cache-whole-refuses-a-ra-1
 source fibmalloc-core/src/arena_test.rs line 8086
@@ -9474,10 +10416,35 @@ source fibmalloc-core/src/arena_test.rs line 8132
 arena.rs:566
 tokens has no such run to worry about because would dereference null window and crash The
 
+### c190
+source fibmalloc-core/src/arena_test.rs line 8147
+fibmalloc-core/src/arena_test.rs:572
+tokens assert st cache_whole still reports the run was taken
+
 ### arena_test-dedicated-grants-a-regio-1
 source fibmalloc-core/src/arena_test.rs line 8157
 arena.rs:657-662
 tokens The grant goes on the large list and accounting takes rounded bytes
+
+### c191
+source fibmalloc-core/src/arena_test.rs line 8169
+fibmalloc-core/src/arena_test.rs:660
+tokens mapped_bytes charges the rounded bytes
+
+### c192
+source fibmalloc-core/src/arena_test.rs line 8174
+fibmalloc-core/src/arena_test.rs:661
+tokens and the tier counter charges same amount
+
+### c193
+source fibmalloc-core/src/arena_test.rs line 8189
+fibmalloc-core/src/arena_test.rs:646
+tokens records the bin
+
+### c194
+source fibmalloc-core/src/arena_test.rs line 8193
+fibmalloc-core/src/arena_test.rs:647
+tokens marks it live before publishing
 
 ### arena_test-dedicated-links-successi-1
 source fibmalloc-core/src/arena_test.rs line 8203
@@ -9494,10 +10461,20 @@ source fibmalloc-core/src/arena_test.rs line 8234
 arena.rs:627
 tokens large and the release store at is what makes descriptor visible again to finders
 
+### c195
+source fibmalloc-core/src/arena_test.rs line 8249
+fibmalloc-core/src/arena_test.rs:625
+tokens assert st direct_cache bin is_none clears the before capacity test
+
+### c196
+source fibmalloc-core/src/arena_test.rs line 8254
+fibmalloc-core/src/arena_test.rs:627
+tokens stores live true with release ordering
+
 ### arena_test-dedicated-drops-a-cached-1
 source fibmalloc-core/src/arena_test.rs line 8261
 arena.rs:630
-tokens Same bin is not the same as big enough only power of two index so _000 and
+tokens Same bin is not the same as big enough only power of two index so _000
 
 ### arena_test-dedicated-drops-a-cached-2
 source fibmalloc-core/src/arena_test.rs line 8284
@@ -9510,6 +10487,11 @@ source fibmalloc-core/src/arena_test.rs line 8285
 arena.rs:640
 tokens resets it and re backs So the new head are same object its
 
+### c197
+source fibmalloc-core/src/arena_test.rs line 8293
+fibmalloc-core/src/arena_test.rs:637-640
+tokens assert_eq head as_ptr reused the idle descriptor
+
 ### arena_test-dedicated-refuses-size-z-1
 source fibmalloc-core/src/arena_test.rs line 8302
 arena.rs:4184-4188
@@ -9519,6 +10501,11 @@ tokens Deviation bin is u32 MAX by the signedness documented at which
 source fibmalloc-core/src/arena_test.rs line 8319
 arena.rs:648-656
 tokens When back fails the descriptor is not discarded it goes onto idle_direct for
+
+### c198
+source fibmalloc-core/src/arena_test.rs line 8333
+fibmalloc-core/src/arena_test.rs:653-654
+tokens assert st idle_direct is_some recycled the descriptor
 
 ### arena_test-drop-direct-unlinks-acco-1
 source fibmalloc-core/src/arena_test.rs line 8338
@@ -9530,6 +10517,26 @@ source fibmalloc-core/src/arena_test.rs line 8339
 arena.rs:610
 arena.rs:611
 tokens Dropping the head of two element list proves arm reassignment and
+
+### c199
+source fibmalloc-core/src/arena_test.rs line 8362
+fibmalloc-core/src/arena_test.rs:612
+tokens subtracts exactly what added
+
+### c200
+source fibmalloc-core/src/arena_test.rs line 8362
+fibmalloc-core/src/arena_test.rs:660
+tokens subtracts exactly what added
+
+### c201
+source fibmalloc-core/src/arena_test.rs line 8367
+fibmalloc-core/src/arena_test.rs:613
+tokens does the same to tier counter
+
+### c202
+source fibmalloc-core/src/arena_test.rs line 8375
+fibmalloc-core/src/arena_test.rs:615-616
+tokens assert_eq st idle_direct map as_ptr Some head
 
 ### arena_test-drop-direct-unlinks-acco-3
 source fibmalloc-core/src/arena_test.rs line 8376
@@ -9560,7 +10567,7 @@ tokens arena_test drop direct of the only test must not run at all
 source fibmalloc-core/src/arena_test.rs line 8421
 arena.hpp:697-705
 arena.hpp:707-713
-tokens forget_temporal arena_test drop direct of the only and quarantine_run Both are small enough to
+tokens forget_temporal arena_test drop direct of the only and quarantine_run Both are small enough
 
 ### arena_test-drop-direct-of-the-only--4
 source fibmalloc-core/src/arena_test.rs line 8425
@@ -9570,7 +10577,7 @@ tokens park_refuses_an_out_of_range_rank_without_touching_state arena_test drop 
 ### arena_test-drop-direct-of-the-only--5
 source fibmalloc-core/src/arena_test.rs line 8429
 arena.hpp:704
-tokens last ptr null is the documented legal input arena_test drop direct of only unconditional so memo normalised and
+tokens last ptr null is the documented legal input arena_test drop direct of only unconditional so memo normalised
 
 ### arena_test-drop-direct-of-the-only--6
 source fibmalloc-core/src/arena_test.rs line 8431
@@ -9594,6 +10601,11 @@ source fibmalloc-core/src/arena_test.rs line 8466
 arena.rs:1082
 tokens Set by the test because grant path that would set it launder is still ahead of
 
+### c203
+source fibmalloc-core/src/arena_test.rs line 8478
+fibmalloc-core/src/arena_test.rs:704
+tokens assert last ptr is_null len empties the memo unconditionally
+
 ### arena_test-forget-temporal-on-an-un-1
 source fibmalloc-core/src/arena_test.rs line 8508
 arena.rs:711
@@ -9608,6 +10620,11 @@ tokens is the invariant this pins second install at same rank must not coexist
 source fibmalloc-core/src/arena_test.rs line 8538
 arena.rs:1950
 tokens tests quarantined rank
+
+### c204
+source fibmalloc-core/src/arena_test.rs line 8553
+fibmalloc-core/src/arena_test.rs:707-713
+tokens exists to provide
 
 ### arena_test-quarantine-run-releases--1
 source fibmalloc-core/src/arena_test.rs line 8577
@@ -9657,6 +10674,21 @@ arena.hpp:725
 arena.hpp:756-771
 tokens The direct path end to two tests then
 
+### c205
+source fibmalloc-core/src/arena_test.rs line 8695
+fibmalloc-core/src/arena_test.rs:756
+tokens assert live load Ordering Acquire cleared liveness
+
+### c206
+source fibmalloc-core/src/arena_test.rs line 8696
+fibmalloc-core/src/arena_test.rs:758
+tokens assert temporal cleared the flag
+
+### c207
+source fibmalloc-core/src/arena_test.rs line 8702
+fibmalloc-core/src/arena_test.rs:771
+tokens cached this exact descriptor
+
 ### arena_test-release-on-a-direct-gran-1
 source fibmalloc-core/src/arena_test.rs line 8708
 arena.hpp:725
@@ -9670,12 +10702,27 @@ tokens base equality is the only thing separating direct grant from an interior 
 ### arena_test-release-refuses-an-inter-1
 source fibmalloc-core/src/arena_test.rs line 8733
 arena.hpp:760-764
-tokens retiring direct goes to the single retired_direct slot not size cache and
+tokens retiring direct goes to the single retired_direct slot not size cache
+
+### c208
+source fibmalloc-core/src/arena_test.rs line 8746
+fibmalloc-core/src/arena_test.rs:763
+tokens recorded this descriptor
+
+### c209
+source fibmalloc-core/src/arena_test.rs line 8753
+fibmalloc-core/src/arena_test.rs:763
+tokens assert_eq st retired_direct map as_ptr Some second_d replaced it
+
+### c210
+source fibmalloc-core/src/arena_test.rs line 8769
+fibmalloc-core/src/arena_test.rs:762
+tokens assert found_first dropped the displaced descriptor through drop_direct
 
 ### arena_test-release-retiring-a-direc-1
 source fibmalloc-core/src/arena_test.rs line 8773
 arena.hpp:765-768
-tokens frozen direct is dropped instead of cached Upstream reads the flag twice here and
+tokens frozen direct is dropped instead of cached Upstream reads the flag twice here
 
 ### arena_test-release-drops-a-frozen-d-1
 source fibmalloc-core/src/arena_test.rs line 8793
@@ -9699,11 +10746,51 @@ source fibmalloc-core/src/arena_test.rs line 8829
 arena.hpp:738
 tokens Park the pointer in hot slot so clear is observable and give temporal
 
+### c211
+source fibmalloc-core/src/arena_test.rs line 8835
+fibmalloc-core/src/arena_test.rs:787
+tokens assert_eq rp as_ref used debited the run
+
+### c212
+source fibmalloc-core/src/arena_test.rs line 8836
+fibmalloc-core/src/arena_test.rs:783
+tokens assert rp as_ref has cleared the slot
+
+### c213
+source fibmalloc-core/src/arena_test.rs line 8837
+fibmalloc-core/src/arena_test.rs:738
+tokens assert st hot ptr is_null invalidated the slot
+
+### c214
+source fibmalloc-core/src/arena_test.rs line 8840
+fibmalloc-core/src/arena_test.rs:738-782
+tokens the memo did not name this pointer so must leave it alone
+
+### c215
+source fibmalloc-core/src/arena_test.rs line 8845
+fibmalloc-core/src/arena_test.rs:812
+tokens parked the run on its rank
+
+### c216
+source fibmalloc-core/src/arena_test.rs line 8850
+fibmalloc-core/src/arena_test.rs:732
+tokens second free is refused the slot no longer live which test doing work
+
 ### arena_test-release-of-a-whole-grant-2
 source fibmalloc-core/src/arena_test.rs line 8856
 arena.hpp:807
 arena.hpp:815
 tokens excludes tier so huge whole grant reaches and TOMBSTONE_HUGE quarantines it
+
+### c217
+source fibmalloc-core/src/arena_test.rs line 8877
+fibmalloc-core/src/arena_test.rs:818
+tokens quarantined it on tier clause not retire
+
+### c218
+source fibmalloc-core/src/arena_test.rs line 8877
+fibmalloc-core/src/arena_test.rs:815
+tokens quarantined it on tier clause not retire
 
 ### arena_test-release-quarantines-a-hu-1
 source fibmalloc-core/src/arena_test.rs line 8884
@@ -9713,12 +10800,32 @@ tokens Measured and the reason tombstone tier clause at cannot decide anything h
 ### arena_test-release-quarantines-a-hu-2
 source fibmalloc-core/src/arena_test.rs line 8885
 arena.hpp:807
-tokens tier whole grant is taken by the park branch first because passes and
+tokens tier whole grant is taken by the park branch first because passes
+
+### c219
+source fibmalloc-core/src/arena_test.rs line 8909
+fibmalloc-core/src/arena_test.rs:812
+tokens won the run is parked
+
+### c220
+source fibmalloc-core/src/arena_test.rs line 8911
+fibmalloc-core/src/arena_test.rs:818
+tokens assert st quarantined rank is_none so never ran for it
 
 ### arena_test-release-parks-a-large-wh-1
 source fibmalloc-core/src/arena_test.rs line 8916
 arena.hpp:808-811
 tokens once rank parked list is at parked_limit release stops growing it and goes back
+
+### c221
+source fibmalloc-core/src/arena_test.rs line 8933
+fibmalloc-core/src/arena_test.rs:812
+tokens assert st parked rank is_none must not have it
+
+### c222
+source fibmalloc-core/src/arena_test.rs line 8934
+fibmalloc-core/src/arena_test.rs:810
+tokens assert_eq vw pages_in_use release_run returned the grant pages
 
 ### arena_test-release-releases-instead-1
 source fibmalloc-core/src/arena_test.rs line 8939
@@ -9730,30 +10837,100 @@ source fibmalloc-core/src/arena_test.rs line 8940
 arena.hpp:815
 tokens where no flag asks for it The retire half of is what fires and the run must not be parked
 
+### c223
+source fibmalloc-core/src/arena_test.rs line 8956
+fibmalloc-core/src/arena_test.rs:815
+tokens retire clause fired
+
+### c224
+source fibmalloc-core/src/arena_test.rs line 8958
+fibmalloc-core/src/arena_test.rs:807
+tokens assert st parked rank is_none branch was skipped because retire is set
+
 ### arena_test-release-retiring-a-whole-1
 source fibmalloc-core/src/arena_test.rs line 8964
 arena.hpp:798-801
 tokens release it rather than keep two idle runs for one size runs_in_use falling is the
 
+### c225
+source fibmalloc-core/src/arena_test.rs line 8991
+fibmalloc-core/src/arena_test.rs:787
+tokens assert_eq rp as_ref used debited the last user
+
+### c226
+source fibmalloc-core/src/arena_test.rs line 8992
+fibmalloc-core/src/arena_test.rs:789
+tokens assert_eq rp as_ref vacant_bits set the freed slot bit
+
+### c227
+source fibmalloc-core/src/arena_test.rs line 8994
+fibmalloc-core/src/arena_test.rs:799
+tokens assert_eq winp as_ptr runs_in_use really returned this run to the tree
+
 ### arena_test-release-releases-a-class-1
 source fibmalloc-core/src/arena_test.rs line 9002
 arena.hpp:802
-tokens an idle run that is the first to represent its class becomes vacant entry and
+tokens an idle run that is the first to represent its class becomes vacant entry
 
 ### arena_test-release-releases-a-class-2
 source fibmalloc-core/src/arena_test.rs line 9004
 arena.hpp:798
 tokens outcome so the pair shows vacant cls disambiguation in is doing real work
 
+### c228
+source fibmalloc-core/src/arena_test.rs line 9025
+fibmalloc-core/src/arena_test.rs:787
+tokens assert_eq rp as_ref used debited the last user
+
+### c229
+source fibmalloc-core/src/arena_test.rs line 9029
+fibmalloc-core/src/arena_test.rs:802
+tokens recorded this run as its class vacant entry
+
+### c230
+source fibmalloc-core/src/arena_test.rs line 9031
+fibmalloc-core/src/arena_test.rs:803
+tokens assert rp as_ref listed left it since is still usable
+
 ### arena_test-release-makes-an-idle-cl-1
 source fibmalloc-core/src/arena_test.rs line 9036
 arena.hpp:803
 tokens run that still has live work and is not on any list gets re listed Unlisting it first
 
+### c231
+source fibmalloc-core/src/arena_test.rs line 9055
+fibmalloc-core/src/arena_test.rs:803
+tokens assert rp as_ref listed off list now which is the precondition
+
+### c232
+source fibmalloc-core/src/arena_test.rs line 9061
+fibmalloc-core/src/arena_test.rs:787
+tokens assert_eq rp as_ref used debited one user
+
+### c233
+source fibmalloc-core/src/arena_test.rs line 9062
+fibmalloc-core/src/arena_test.rs:803
+tokens assert rp as_ref listed re it since still has work
+
 ### arena_test-release-re-lists-a-class-1
 source fibmalloc-core/src/arena_test.rs line 9071
 arena.hpp:790-797
 tokens retiring every slot of classed run marks them dead counts and once the count
+
+### c234
+source fibmalloc-core/src/arena_test.rs line 9095
+fibmalloc-core/src/arena_test.rs:792
+tokens assert_eq usize from rp as_ref retired counted it
+
+### c235
+source fibmalloc-core/src/arena_test.rs line 9106
+fibmalloc-core/src/arena_test.rs:791
+tokens assert_eq rp as_ref dead u64 slots marked all of them
+
+### c236
+source fibmalloc-core/src/arena_test.rs line 9110
+fibmalloc-core/src/arena_test.rs:796
+tokens fired once retired slots
 
 ### arena_test-release-retiring-every-s-1
 source fibmalloc-core/src/arena_test.rs line 9116
@@ -9765,6 +10942,16 @@ source fibmalloc-core/src/arena_test.rs line 9131
 arena.hpp:783
 tokens one being freed Run set then reports the window empty which is trigger
 
+### c237
+source fibmalloc-core/src/arena_test.rs line 9150
+fibmalloc-core/src/arena_test.rs:784
+tokens assert_eq rp as_ref used the return skips debit entirely
+
+### c238
+source fibmalloc-core/src/arena_test.rs line 9150
+fibmalloc-core/src/arena_test.rs:787
+tokens assert_eq rp as_ref used the return skips debit entirely
+
 ### arena_test-release-purges-when-clea-2
 source fibmalloc-core/src/arena_test.rs line 9157
 arena.hpp:776-782
@@ -9775,10 +10962,30 @@ source fibmalloc-core/src/arena_test.rs line 9165
 arena.hpp:777
 tokens Matching memo key is the class for classed run
 
+### c239
+source fibmalloc-core/src/arena_test.rs line 9182
+fibmalloc-core/src/arena_test.rs:779
+tokens assert_eq st last_temporal cls Chunk EMPTY cleared the entry
+
+### c240
+source fibmalloc-core/src/arena_test.rs line 9183
+fibmalloc-core/src/arena_test.rs:780
+tokens assert rp as_ref temporal cleared the flag with it
+
+### c241
+source fibmalloc-core/src/arena_test.rs line 9203
+fibmalloc-core/src/arena_test.rs:778
+tokens assert rp2 as_ref temporal and the flag survives since did not hold
+
 ### arena_test-release-clears-the-tempo-2
 source fibmalloc-core/src/arena_test.rs line 9209
 arena.hpp:1044
 tokens and the function must behave identically This matters for __pop_known whose whole point
+
+### c242
+source fibmalloc-core/src/arena_test.rs line 9235
+fibmalloc-core/src/arena_test.rs:756
+tokens cleared it regardless of the claim length
 
 ### arena_test-release-refuses-a-region-2
 source fibmalloc-core/src/arena_test.rs line 9263
@@ -9796,6 +11003,36 @@ source fibmalloc-core/src/arena_test.rs line 9275
 arena.hpp:942
 config.rs:225
 tokens has no other effect on this profile CLASS_DEMAND is all zeros so the inner
+
+### c243
+source fibmalloc-core/src/arena_test.rs line 9284
+fibmalloc-core/src/arena_test.rs:42
+tokens provisioned default initialises it false so boot has work to do
+
+### c244
+source fibmalloc-core/src/arena_test.rs line 9287
+fibmalloc-core/src/arena_test.rs:43
+tokens assert_eq state hint_class starts the hint at not
+
+### c245
+source fibmalloc-core/src/arena_test.rs line 9291
+fibmalloc-core/src/arena_test.rs:950
+tokens assert state provisioned
+
+### c246
+source fibmalloc-core/src/arena_test.rs line 9292
+config.rs:372
+tokens assert_eq state window_count INITIAL_WINDOWS is
+
+### c247
+source fibmalloc-core/src/arena_test.rs line 9293
+fibmalloc-core/src/arena_test.rs:942
+tokens assert_eq state hint_class FIB_CLASSES as u32 the loop runs to __fib_classes
+
+### c248
+source fibmalloc-core/src/arena_test.rs line 9294
+fibmalloc-core/src/arena_test.rs:948
+tokens assert_eq state hint_filled resets it once per class so the last is
 
 ### arena_test-boot-provisions-one-wind-2
 source fibmalloc-core/src/arena_test.rs line 9297
@@ -9818,6 +11055,16 @@ source fibmalloc-core/src/arena_test.rs line 9312
 arena.rs:4565
 tokens pass with the guard deleted because dedicated refuses size anyway which is what
 
+### c249
+source fibmalloc-core/src/arena_test.rs line 9318
+fibmalloc-core/src/arena_test.rs:827
+tokens assert ptr is_null len must give the empty chunk for
+
+### c250
+source fibmalloc-core/src/arena_test.rs line 9318
+fibmalloc-core/src/arena_test.rs:828
+tokens assert ptr is_null len must give the empty chunk for
+
 ### arena_test-allocate-refuses-zero-an-4
 source fibmalloc-core/src/arena_test.rs line 9322
 harden.hpp:73
@@ -9835,25 +11082,50 @@ arena.rs:4582-4592
 arena.rs:836
 tokens bin step unchanged at That disagreement is what catches where has
 
+### c251
+source fibmalloc-core/src/arena_test.rs line 9362
+fibmalloc-core/src/arena_test.rs:834-839
+tokens assert len must never under provision
+
 ### arena_test-allocate-tier-boundaries-3
 source fibmalloc-core/src/arena_test.rs line 9365
 arena.rs:834
 tokens len measured so no length distinguishes the two paths at that boundary and flipping
 
+### c252
+source fibmalloc-core/src/arena_test.rs line 9371
+fibmalloc-core/src/arena_test.rs:835
+tokens assert_eq cls the class would use for FIB_UNIT
+
+### c253
+source fibmalloc-core/src/arena_test.rs line 9389
+fibmalloc-core/src/arena_test.rs:834
+tokens so FIB_UNIT must have gone to whole is not small
+
 ### arena_test-allocate-tier-boundaries-4
 source fibmalloc-core/src/arena_test.rs line 9404
 arena.rs:834
-tokens and exist only for the differential is one that matters small had to
+tokens and exist only for the differential is one that matters small had
 
 ### arena_test-cadence-advances-only-wh-1
 source fibmalloc-core/src/arena_test.rs line 9413
 arena.rs:832
 tokens is standby cadence so the short circuit makes count of requests made
 
+### c254
+source fibmalloc-core/src/arena_test.rs line 9423
+fibmalloc-core/src/arena_test.rs:832
+tokens assert_eq state cadence no standby so increment short circuits
+
+### c255
+source fibmalloc-core/src/arena_test.rs line 9424
+fibmalloc-core/src/arena_test.rs:202
+tokens assert state standby is_none and successful full window closes the seam
+
 ### arena_test-cadence-advances-only-wh-2
 source fibmalloc-core/src/arena_test.rs line 9426
 arena.rs:181
-tokens prepare_window is the production way to hold standby partial request returns at with
+tokens prepare_window is the production way to hold standby partial request returns at
 
 ### arena_test-cadence-fires-prepare-wi-1
 source fibmalloc-core/src/arena_test.rs line 9443
@@ -9885,6 +11157,16 @@ source fibmalloc-core/src/arena_test.rs line 9497
 arena.rs:893
 tokens is ported for fidelity with arena_test release spare drops the and because it serialisation point real Arena free
 
+### c256
+source fibmalloc-core/src/arena_test.rs line 9506
+fibmalloc-core/src/arena_test.rs:1761
+tokens assert_eq win region bytes FIB_UNITS FIB_UNIT the shape tests for
+
+### c257
+source fibmalloc-core/src/arena_test.rs line 9521
+fibmalloc-core/src/arena_test.rs:894
+tokens assert state spare base is_null via drop_spare
+
 ### arena_test-release-spare-drops-the--6
 source fibmalloc-core/src/arena_test.rs line 9529
 arena.hpp:1091-1108
@@ -9907,6 +11189,26 @@ runs.hpp:1095
 runs.hpp:1115
 tokens arena_test pop and ts disagree is release null frees successfully refused
 
+### c258
+source fibmalloc-core/src/arena_test.rs line 9547
+fibmalloc-core/src/arena_test.rs:1095
+tokens assert pop core ptr null_mut treat null as success
+
+### c259
+source fibmalloc-core/src/arena_test.rs line 9547
+fibmalloc-core/src/arena_test.rs:1102
+tokens assert pop core ptr null_mut treat null as success
+
+### c260
+source fibmalloc-core/src/arena_test.rs line 9551
+fibmalloc-core/src/arena_test.rs:1115
+tokens treat null as failure
+
+### c261
+source fibmalloc-core/src/arena_test.rs line 9551
+fibmalloc-core/src/arena_test.rs:1122
+tokens treat null as failure
+
 ### arena_test-pop-and-ts-pop-disagree--2
 source fibmalloc-core/src/arena_test.rs line 9554
 runs.hpp:1093
@@ -9928,6 +11230,16 @@ source fibmalloc-core/src/arena_test.rs line 9563
 arena.rs:5237
 tokens answer U6 has slot test at produces The grant size is the class small result
 
+### c262
+source fibmalloc-core/src/arena_test.rs line 9571
+fibmalloc-core/src/arena_test.rs:1095
+tokens assert pop ptr accepts pointer it owns
+
+### c263
+source fibmalloc-core/src/arena_test.rs line 9572
+fibmalloc-core/src/arena_test.rs:1093
+tokens assert gate is_active owner scope closes when pop returns
+
 ### arena_test-ts-pop-retires-an-owned--1
 source fibmalloc-core/src/arena_test.rs line 9580
 arena.rs:1115
@@ -9939,10 +11251,20 @@ source fibmalloc-core/src/arena_test.rs line 9582
 arena.rs:719
 tokens region must come back false from release ownership check arena_test ts pop retires an owned reached through the wrapper
 
+### c264
+source fibmalloc-core/src/arena_test.rs line 9587
+fibmalloc-core/src/arena_test.rs:1122
+tokens assert ts_pop ptr len accepts chunk it owns
+
 ### arena_test-ts-pop-retires-an-owned--3
 source fibmalloc-core/src/arena_test.rs line 9591
 arena.rs:719
 tokens comparison arena_test ts pop retires an owned rejects it either way so the wrapper reports false
+
+### c265
+source fibmalloc-core/src/arena_test.rs line 9594
+fibmalloc-core/src/arena_test.rs:719
+tokens assert ts_pop fp pointer outside every reservation is refused
 
 ### arena_test-ts-pop-retires-an-owned--4
 source fibmalloc-core/src/arena_test.rs line 9606
@@ -9993,6 +11315,11 @@ tokens has and returns before the hot clear at so
 source fibmalloc-core/src/arena_test.rs line 9693
 arena.rs:6786
 tokens re mark is push reuse arm at
+
+### c266
+source fibmalloc-core/src/arena_test.rs line 9699
+fibmalloc-core/src/arena_test.rs:738
+tokens assert state hot ptr is_null cleared on the release
 
 ### arena_test-hint-pop-hits-a-fresh-gr-1
 source fibmalloc-core/src/arena_test.rs line 9725
@@ -10120,6 +11447,11 @@ source fibmalloc-core/src/arena_test.rs line 10015
 arena.rs:964
 tokens which for capacity reads and passes
 
+### c267
+source fibmalloc-core/src/arena_test.rs line 10019
+fibmalloc-core/src/arena_test.rs:965
+tokens assert state hot available the reuse arm clears
+
 ### arena_test-push-reuses-the-hot-slot-3
 source fibmalloc-core/src/arena_test.rs line 10022
 arena.rs:6824
@@ -10187,6 +11519,16 @@ source fibmalloc-core/src/arena_test.rs line 10162
 arena.rs:6258
 tokens live grant of this arena reports its length which is the extent not
 
+### c268
+source fibmalloc-core/src/arena_test.rs line 10172
+fibmalloc-core/src/arena_test.rs:1140
+tokens assert_eq state shared_size_of_alloc ptr got is forwarding wrapper
+
+### c269
+source fibmalloc-core/src/arena_test.rs line 10174
+fibmalloc-core/src/arena_test.rs:1152
+tokens assert state is_valid_block ptr forwards to present
+
 ### arena_test-size-of-alloc-refuses-a--1
 source fibmalloc-core/src/arena_test.rs line 10195
 arena.rs:6119
@@ -10251,6 +11593,16 @@ arena.rs:1188
 malloc.hpp:499
 tokens at resizing null is plain allocation not an error This the arm
 
+### c270
+source fibmalloc-core/src/arena_test.rs line 10365
+fibmalloc-core/src/arena_test.rs:1188
+tokens assert is_null serves null through push
+
+### c271
+source fibmalloc-core/src/arena_test.rs line 10385
+fibmalloc-core/src/arena_test.rs:1188
+tokens assert is_null push is the empty chunk so hands back null
+
 ### arena_test-resize-null-with-zero-si-1
 source fibmalloc-core/src/arena_test.rs line 10390
 malloc.hpp:1190
@@ -10261,6 +11613,16 @@ source fibmalloc-core/src/arena_test.rs line 10391
 malloc.hpp:1202
 tokens alone probe first read this as style free the original return new block which is what
 
+### c272
+source fibmalloc-core/src/arena_test.rs line 10406
+fibmalloc-core/src/arena_test.rs:1189
+tokens reports for block that is not ours
+
+### c273
+source fibmalloc-core/src/arena_test.rs line 10408
+fibmalloc-core/src/arena_test.rs:1190
+tokens assert resize foreign ptr FIB_UNIT usize MAX is_null so refuses
+
 ### arena_test-resize-interior-pointer--1
 source fibmalloc-core/src/arena_test.rs line 10446
 malloc.hpp:1191-1194
@@ -10270,6 +11632,11 @@ tokens at arena_test resize interior pointer with the upstream semantics made vi
 source fibmalloc-core/src/arena_test.rs line 10447
 malloc.hpp:1192
 tokens null The contract question is realloc free or leak decided by arena_test resize interior pointer pop so
+
+### c274
+source fibmalloc-core/src/arena_test.rs line 10459
+fibmalloc-core/src/arena_test.rs:1193
+tokens assert is_null returns null
 
 ### arena_test-resize-to-zero-frees-the-1
 source fibmalloc-core/src/arena_test.rs line 10470
@@ -10286,6 +11653,11 @@ source fibmalloc-core/src/arena_test.rs line 10472
 malloc.hpp:1196-1208
 tokens size does not shrink because the arm that records shortened length is dead
 
+### c275
+source fibmalloc-core/src/arena_test.rs line 10485
+fibmalloc-core/src/arena_test.rs:1209
+tokens assert_eq ptr hands back the same pointer
+
 ### arena_test-resize-shrink-is-in-plac-1
 source fibmalloc-core/src/arena_test.rs line 10501
 malloc.hpp:1185
@@ -10301,6 +11673,11 @@ source fibmalloc-core/src/arena_test.rs line 10523
 malloc.hpp:1215
 tokens dead because releases it caller that reads back through after successful grow is reading
 
+### c276
+source fibmalloc-core/src/arena_test.rs line 10548
+fibmalloc-core/src/arena_test.rs:1215
+tokens assert_eq state size_of_alloc old released the original
+
 ### arena_test-resize-grow-copies-exact-1
 source fibmalloc-core/src/arena_test.rs line 10587
 malloc.hpp:402
@@ -10315,6 +11692,11 @@ tokens keep on grow min old so copies nothing and the move is pure
 source fibmalloc-core/src/arena_test.rs line 10715
 malloc.hpp:1190
 tokens units here Everything below is stated against the reported extent which what
+
+### c277
+source fibmalloc-core/src/arena_test.rs line 10720
+fibmalloc-core/src/arena_test.rs:1195
+tokens assert_eq ptr old satisfies so the arm is in place
 
 ### arena_test-resize-at-exact-old-take-2
 source fibmalloc-core/src/arena_test.rs line 10733
@@ -10341,6 +11723,11 @@ tokens each dev aborts at debug_assert fresh len release SIGSEGVs exit the copy
 source fibmalloc-core/src/arena_test.rs line 10751
 harden.hpp:1212
 tokens keep is whatever it likes the refusal happens at before any copy bound consulted
+
+### c278
+source fibmalloc-core/src/arena_test.rs line 10757
+fibmalloc-core/src/arena_test.rs:1213
+tokens the refusal leaves owned by caller
 
 ### arena_test-resize-grow-past-the-har-2
 source fibmalloc-core/src/arena_test.rs line 10768
@@ -10378,6 +11765,11 @@ gate.rs:7172
 gate.rs:7152
 tokens In place at smaller size the arm keeps token from to its own return
 
+### c279
+source fibmalloc-core/src/arena_test.rs line 10826
+fibmalloc-core/src/arena_test.rs:7152
+tokens assert gate is_active the in place arm unwinds token it took at
+
 ### arena_test-resize-leaves-no-owner-o-4
 source fibmalloc-core/src/arena_test.rs line 10827
 gate.rs:1193-1194
@@ -10398,15 +11790,35 @@ source fibmalloc-core/src/arena_test.rs line 10878
 arena.rs:765
 tokens retiring direct fall through to the drop instead The mutant drops that conjunct so frozen
 
+### c280
+source fibmalloc-core/src/arena_test.rs line 10892
+fibmalloc-core/src/arena_test.rs:760
+tokens frozen conjunct must keep direct out of the retired slot
+
 ### arena_test-release-drops-a-frozen-r-1
 source fibmalloc-core/src/arena_test.rs line 10901
 arena.rs:5303
 tokens Kills cap bound dropped direct larger than MiB is released to the tree rather
 
+### c281
+source fibmalloc-core/src/arena_test.rs line 10912
+fibmalloc-core/src/arena_test.rs:766
+tokens let over usize _048_576 MiB above the cap bin DIRECT_CACHE_BINS
+
+### c282
+source fibmalloc-core/src/arena_test.rs line 10929
+fibmalloc-core/src/arena_test.rs:766
+tokens size cap dropped it rather than caching MiB direct
+
 ### arena_test-release-drops-an-over-ca-1
 source fibmalloc-core/src/arena_test.rs line 10938
 arena.rs:5370
 tokens Kills temporal key always class For classed run the memo is keyed by
+
+### c283
+source fibmalloc-core/src/arena_test.rs line 10964
+fibmalloc-core/src/arena_test.rs:777
+tokens keyed the unclassed run memo by rank and cleared it
 
 ### arena_test-release-clears-an-unclas-1
 source fibmalloc-core/src/arena_test.rs line 10975
@@ -10417,6 +11829,16 @@ tokens Kills quarantine frozen gate dropped The tombstone only runs for an
 source fibmalloc-core/src/arena_test.rs line 10991
 arena.rs:1739-1741
 tokens real freeze untracks first discard_window at calls untrack_window
+
+### c284
+source fibmalloc-core/src/arena_test.rs line 11003
+fibmalloc-core/src/arena_test.rs:816
+tokens frozen conjunct must keep run out of quarantine
+
+### c285
+source fibmalloc-core/src/arena_test.rs line 11005
+fibmalloc-core/src/arena_test.rs:807
+tokens assert st parked rank is_none frozen conjunct skipped parking too
 
 ### arena_test-release-does-not-quarant-2
 source fibmalloc-core/src/arena_test.rs line 11010
@@ -10433,7 +11855,10 @@ source fibmalloc-core/src/arena_test.rs line 11012
 arena.rs:815
 tokens would divert the grant to quarantined Reaching fork needs whole allocate only
 
-## fibmalloc-core/src/config.rs
+### c286
+source fibmalloc-core/src/arena_test.rs line 11031
+fibmalloc-core/src/arena_test.rs:807
+tokens pop retire false must take the park branch
 
 ### arena_test-pop-parks-a-whole-grant--1
 source fibmalloc-core/src/arena_test.rs line 11041
@@ -10444,6 +11869,13 @@ tokens Kills ts_pop retire flag flipped arena_test pop parks whole grant the mir
 source fibmalloc-core/src/arena_test.rs line 11042
 arena.rs:815
 tokens release retire true so the same whole grant must be quarantined arena_test pop parks not parked The
+
+## fibmalloc-core/src/config.rs
+
+### c287
+source fibmalloc-core/src/arena_test.rs line 11060
+fibmalloc-core/src/arena_test.rs:815
+tokens ts_pop retire true must take the quarantine branch
 
 ### config-top-1
 source fibmalloc-core/src/config.rs line 21
@@ -10708,7 +12140,7 @@ tokens config_amd64 hpp which selects both for __ABC_AMD64 and the generic else 
 ### config-top-51
 source fibmalloc-core/src/config.rs line 195
 fib_tree.hpp:17
-tokens SHEET_ALIGN The two differ by one guard page subtracts __fib_guard before dividing and
+tokens SHEET_ALIGN The two differ by one guard page subtracts __fib_guard before dividing
 
 ### config-top-52
 source fibmalloc-core/src/config.rs line 200
@@ -10772,7 +12204,7 @@ tokens upstream asserts exactly that at and the const block below reproduces ass
 source fibmalloc-core/src/config.rs line 221
 config_fib.hpp:87
 config_fib.hpp:70-74
-tokens __fib_class_demand from FIBMALLOC_CLASS_DEMAND slots to
+tokens __fib_class_demand from FIBMALLOC_CLASS_DEMAND slots
 
 ### config-top-64
 source fibmalloc-core/src/config.rs line 222
@@ -10788,7 +12220,7 @@ tokens __fib_provisioned whether this build pre provisions anything which upstre
 source fibmalloc-core/src/config.rs line 230
 arena.hpp:30
 arena.hpp:235-236
-tokens at instead of the reclaim exclusion for provisioned class and
+tokens at instead of the reclaim exclusion for provisioned class
 
 ### config-top-67
 source fibmalloc-core/src/config.rs line 231
@@ -10869,7 +12301,7 @@ tokens Zero fill grants on allocation __default_zero_on_alloc defaulting to fals
 ### config-const-any-nonzero-14
 source fibmalloc-core/src/config.rs line 272
 config_amd64.hpp:193
-tokens MICRON_ABC_ZERO_ON_ALLOC at hot grant must not be scrubbed because the point of path is to
+tokens MICRON_ABC_ZERO_ON_ALLOC at hot grant must not be scrubbed because the point of path is
 
 ### config-const-any-nonzero-15
 source fibmalloc-core/src/config.rs line 276
@@ -10900,7 +12332,7 @@ tokens Poison fill on release __default_poison_on_free defaulting to false via
 source fibmalloc-core/src/config.rs line 284
 config_amd64.hpp:221
 config_amd64.hpp:224
-tokens MICRON_ABC_POISON_ON_FREE at fill released bytes to expose stale reads with
+tokens MICRON_ABC_POISON_ON_FREE at fill released bytes to expose stale reads
 
 ### config-const-any-nonzero-21
 source fibmalloc-core/src/config.rs line 285
@@ -10991,7 +12423,7 @@ tokens the way upstream as FIBMALLOC_SUBTREE_RECLAIM off keeps reclaim_for whole
 ### config-const-any-nonzero-38
 source fibmalloc-core/src/config.rs line 323
 config_amd64.hpp:173
-tokens Tombstone large runs __tombstone_large true Together with
+tokens Tombstone large runs __tombstone_large true Together
 
 ### config-const-any-nonzero-39
 source fibmalloc-core/src/config.rs line 325
@@ -11082,11 +12514,31 @@ source fibmalloc-core/src/config.rs line 390
 config_fib.hpp:30-32
 tokens Upstream static_asserts on the reservation as compile time checks These are facts
 
+### c288
+source fibmalloc-core/src/config.rs line 411
+fib_tree.hpp:19
+tokens assert FIB_UNITS bounds node ids and per run slot arrays
+
+### c289
+source fibmalloc-core/src/config.rs line 413
+fib_tree.hpp:19
+tokens assert SHEET_ALIGN FIB_GUARD the guard must not consume window
+
 ### config-const-any-nonzero-53
 source fibmalloc-core/src/config.rs line 421
 config_fib.hpp:68-69
 arena.hpp:68
 tokens on the hint table hint_index masks with hint_count so value that
+
+### c290
+source fibmalloc-core/src/config.rs line 423
+config_fib.hpp:68
+tokens const assert HINT_COUNT the hint table cannot be empty
+
+### c291
+source fibmalloc-core/src/config.rs line 426
+config_fib.hpp:69
+tokens hint count must be power of two
 
 ### config-const-any-nonzero-54
 source fibmalloc-core/src/config.rs line 428
@@ -11114,12 +12566,32 @@ source fibmalloc-core/src/config.rs line 434
 fib_runs.hpp:52-59
 tokens the shape check on demand table The whole array is zero in default profile so both
 
+### c292
+source fibmalloc-core/src/config.rs line 438
+config_fib.hpp:87
+tokens assert CLASS_DEMAND len FIB_CLASSES one demand entry per class
+
+### c293
+source fibmalloc-core/src/config.rs line 440
+fib_runs.hpp:54
+tokens assert CLASS_DEMAND class is the sentinel it has no slots
+
 ### config-const-any-nonzero-59
 source fibmalloc-core/src/config.rs line 441
 config_amd64.hpp:185
 config_amd64.hpp:189
 config_amd64.hpp:187
 tokens and the two persistent mode incompatibilities that bear on arena
+
+### c294
+source fibmalloc-core/src/config.rs line 447
+config_amd64.hpp:185
+tokens persistent mode cannot launder addresses
+
+### c295
+source fibmalloc-core/src/config.rs line 451
+config_amd64.hpp:189
+tokens persistent mode requires the per class free cache off
 
 ### config-const-any-nonzero-60
 source fibmalloc-core/src/config.rs line 466
@@ -11137,10 +12609,40 @@ source fibmalloc-core/src/config.rs line 474
 fib_runs.hpp:97
 tokens __fib_claims template argument and turning on two of them would not compose
 
+### c296
+source fibmalloc-core/src/config.rs line 477
+harden.hpp:253
+tokens zero on alloc and sanitize both fill pick one
+
+### c297
+source fibmalloc-core/src/config.rs line 481
+harden.hpp:257
+tokens zero full poison on free are mutually exclusive
+
 ### config-const-any-nonzero-63
 source fibmalloc-core/src/config.rs line 483
 config_fib.hpp:46-48
 tokens Defaults not assertions of intent BYTES_PER_WORKER is upstream so the arena starts
+
+### c298
+source fibmalloc-core/src/config.rs line 486
+config_fib.hpp:47
+tokens assert BYTES_PER_WORKER no byte budget in the default profile
+
+### c299
+source fibmalloc-core/src/config.rs line 489
+config_fib.hpp:89-94
+tokens nothing is provisioned with zero budget and no demand
+
+### c300
+source fibmalloc-core/src/config.rs line 492
+arena.hpp:39
+tokens assert INITIAL_WINDOWS with no budget an arena starts at one window
+
+### c301
+source fibmalloc-core/src/config.rs line 497
+arena.hpp:83
+tokens no retention so the limit is just headroom
 
 ### config-va-reservation-granules--1
 source fibmalloc-core/src/config.rs line 521
@@ -11177,6 +12679,26 @@ source fibmalloc-core/src/config.rs line 573
 arena.hpp:82
 tokens is __default_sanitize __default_oom_enable
 
+### c302
+source fibmalloc-core/src/config.rs line 587
+arena.hpp:79-82
+tokens assert_eq HOT_ENABLED upstream the named const must be exactly
+
+### c303
+source fibmalloc-core/src/config.rs line 607
+arena.hpp:79-82
+tokens assert_eq terms len conjoins twelve switches
+
+### c304
+source fibmalloc-core/src/config.rs line 609
+arena.hpp:79-82
+tokens assert_eq positive len negates eleven of its twelve terms
+
+### c305
+source fibmalloc-core/src/config.rs line 612
+arena.hpp:79
+tokens __default_per_class_free_cache is the only term at taken positively
+
 ### config-provisioning-is-off-in-t-1
 source fibmalloc-core/src/config.rs line 622
 config_fib.hpp:89-94
@@ -11187,22 +12709,35 @@ source fibmalloc-core/src/config.rs line 629
 config_fib.hpp:90-93
 tokens Recomputed independently of the const so test checks rule at rather than
 
+### c306
+source fibmalloc-core/src/config.rs line 636
+config_fib.hpp:89-94
+tokens is disjunction over the two inputs
+
 ### config-provisioning-is-off-in-t-3
 source fibmalloc-core/src/config.rs line 638
 arena.hpp:30
 tokens next_layout would start at rather than if provisioning were on
+
+### c307
+source fibmalloc-core/src/config.rs line 639
+arena.hpp:39
+tokens assert_eq INITIAL_WINDOWS with zero budget
 
 ### config-retention-budget-collaps-1
 source fibmalloc-core/src/config.rs line 644
 arena.hpp:83
 tokens RETAIN_BYTES is because upstream MiB arm gated on __micron_arch_amd64
 
-## fibmalloc-core/src/gate.rs
-
 ### config-retention-budget-collaps-2
 source fibmalloc-core/src/config.rs line 645
 config_fib.hpp:50-54
 tokens so the hot_enabled term of window_limit contributes nothing here If Q1 in
+
+### c308
+source fibmalloc-core/src/config.rs line 653
+arena.hpp:68
+tokens assert_eq HINT_COUNT masks with hint_count
 
 ### config-window-limit-denominator-1
 source fibmalloc-core/src/config.rs line 659
@@ -11210,6 +12745,13 @@ arena.hpp:83
 arena.hpp:39
 fib_tree.hpp:17
 tokens and both divide by __fib_units __fib_unit which makes the
+
+## fibmalloc-core/src/gate.rs
+
+### c309
+source fibmalloc-core/src/config.rs line 666
+fib_tree.hpp:17
+tokens the guard is difference
 
 ### gate-top-1
 source fibmalloc-core/src/gate.rs line 4
@@ -11253,6 +12795,16 @@ tokens Upstream whole body is if constexpr __default_multithread_safe which mean
 source fibmalloc-core/src/gate.rs line 54
 fib_gate.hpp:18
 tokens upstream own names for the two commands it uses libc exposes MEMBARRIER_CMD_ in its
+
+### c310
+source fibmalloc-core/src/gate.rs line 60
+fib_gate.hpp:18
+tokens const assert PRIVATE_EXPEDITED private_expedited is
+
+### c311
+source fibmalloc-core/src/gate.rs line 61
+fib_gate.hpp:18
+tokens const assert REGISTER_EXPEDITED register_expedited is
 
 ### gate-top-8
 source fibmalloc-core/src/gate.rs line 82
@@ -11514,8 +13066,6 @@ source fibmalloc-core/src/gate.rs line 442
 fib_gate.hpp:78
 tokens __cpu_pause same reasoning as in the owner spin
 
-## fibmalloc-core/src/mpsc.rs
-
 ### gate-new-10
 source fibmalloc-core/src/gate.rs line 450
 fib_gate.hpp:88
@@ -11525,6 +13075,23 @@ tokens exclusive an unconditional release store clearing requested
 source fibmalloc-core/src/gate.rs line 453
 fib_gate.hpp:44
 tokens that gives up must still leave the flag clear or every later owner spins forever at on requested
+
+### c312
+source fibmalloc-core/src/gate.rs line 489
+fibmalloc-core/src/gate.rs:33
+tokens assert inner is_outer the re entry case must leave outer false
+
+### c313
+source fibmalloc-core/src/gate.rs line 489
+fibmalloc-core/src/gate.rs:27
+tokens assert inner is_outer the re entry case must leave outer false
+
+## fibmalloc-core/src/mpsc.rs
+
+### c314
+source fibmalloc-core/src/gate.rs line 503
+fibmalloc-core/src/gate.rs:88
+tokens assert gate is_requested exclusive runs even on the failed path
 
 ### mpsc-top-1
 source fibmalloc-core/src/mpsc.rs line 1
@@ -11756,7 +13323,7 @@ tokens exists for producer can reserve slot and then be descheduled while
 ### mpsc-drain-3
 source fibmalloc-core/src/mpsc.rs line 378
 arena.hpp:1427
-tokens So this snapshots tail with acquire and then waits for each slot in turn to
+tokens So this snapshots tail with acquire and then waits for each slot in turn
 
 ### mpsc-drain-4
 source fibmalloc-core/src/mpsc.rs line 388
@@ -11799,13 +13366,18 @@ source fibmalloc-core/src/mpsc.rs line 537
 mpsc_free.hpp:54
 tokens Width fidelity with upstream seq is atomic_token usize __tail
 
-## fibmalloc-core/src/region.rs
-
 ### mpsc-three-fields-three-cache-2
 source fibmalloc-core/src/mpsc.rs line 538
 mpsc_free.hpp:60
 mpsc_free.hpp:61
 tokens atomic_token u64 __head is plain usize and the payload two native words
+
+### c315
+source fibmalloc-core/src/mpsc.rs line 555
+mpsc_free.hpp:67
+tokens assert_eq cell seq load Ordering Relaxed stores not
+
+## fibmalloc-core/src/region.rs
 
 ### mpsc-ctor-tags-are-the-slot-i-1
 source fibmalloc-core/src/mpsc.rs line 560
@@ -11921,12 +13493,12 @@ source fibmalloc-core/src/region.rs line 409
 arena.hpp:119-147
 tokens Back region with memory reserve the range then make bytes of it writable __fib_back
 
-## fibmalloc-core/src/runs.rs
-
 ### region-lookup-2
 source fibmalloc-core/src/region.rs line 414
 arena.hpp:145
 tokens Writes out only on success matching upstream aggregate assignment at failed call leaves
+
+## fibmalloc-core/src/runs.rs
 
 ### region-default-1
 source fibmalloc-core/src/region.rs line 511
@@ -12315,24 +13887,24 @@ source fibmalloc-core/src/runs.rs line 832
 arena.hpp:16
 tokens Redzone bytes __fib_rz Zero in this profile
 
-## fibmalloc-core/src/runs_test.rs
-
 ### runs-default-17
 source fibmalloc-core/src/runs.rs line 835
 arena.hpp:435
 tokens Slot stride for class from new_small
+
+## fibmalloc-core/src/runs_test.rs
 
 ### runs-stride-for-1
 source fibmalloc-core/src/runs.rs line 845
 arena.hpp:445
 tokens Reciprocal multiplier for division free slot indexing from
 
-## fibmalloc-core/src/topology.rs
-
 ### runs_test-index-finds-every-slot-a-1
 source fibmalloc-core/src/runs_test.rs line 214
 fib_runs.hpp:168
 tokens usize uintptr_t address so below wraps to huge
+
+## fibmalloc-core/src/topology.rs
 
 ### runs_test-the-batch-switch-agrees--1
 source fibmalloc-core/src/runs_test.rs line 574
@@ -12405,7 +13977,7 @@ tokens From the recurrence build encodes with which
 ### topology-subtree-nodes-1
 source fibmalloc-core/src/topology.rs line 96
 fib_tree.hpp:26-58
-tokens Mirrors __fib_shape rank node splits into ranks not halves and
+tokens Mirrors __fib_shape rank node splits into ranks not halves
 
 ### topology-subtree-nodes-2
 source fibmalloc-core/src/topology.rs line 98
@@ -12458,7 +14030,7 @@ tokens Row major Diagonal is the recurrence mirrors split
 ### topology-fib-right-2
 source fibmalloc-core/src/topology.rs line 240
 arena.hpp:357
-tokens This is only supply estimate for prefetch pacing take walks the real tree and
+tokens This is only supply estimate for prefetch pacing take walks the real tree
 
 ### topology-build-yields-1
 source fibmalloc-core/src/topology.rs line 264
@@ -12533,17 +14105,27 @@ fib_tree.hpp:62
 fib_tree.hpp:63
 tokens count __fib_units root_count plus max_rank the structural
 
-## fibmalloc-core/src/topology_test.rs
-
 ### topology-popcount-3
 source fibmalloc-core/src/topology.rs line 453
 fib_tree.hpp:74-83
 tokens identities of verified for every node
 
+### c316
+source fibmalloc-core/src/topology.rs line 466
+fib_tree.hpp:62
+tokens node count identity
+
+### c317
+source fibmalloc-core/src/topology.rs line 468
+fib_tree.hpp:63
+tokens assert max_rank MAX_RANK_LIMIT max rank bound
+
+## fibmalloc-core/src/topology_test.rs
+
 ### topology-popcount-4
 source fibmalloc-core/src/topology.rs line 561
 fib_tree.hpp:120-132
-tokens for all four layouts exactly one head per rank and the recorded roots tile prefix with
+tokens for all four layouts exactly one head per rank and the recorded roots tile prefix
 
 ### topology_test-subtree-node-identity-ma-1
 source fibmalloc-core/src/topology_test.rs line 88
@@ -12575,12 +14157,12 @@ source fibmalloc-core/src/topology_test.rs line 401
 fib_tree.hpp:89
 tokens the roots declaration mask heads count pages
 
-## fibmalloc-core/src/tree.rs
-
 ### topology_test-shape-size-is-dominated--1
 source fibmalloc-core/src/topology_test.rs line 424
 fib_tree.hpp:26-31
 tokens __fib_shape is byte compatible with the topology_test shape size dominated u16 sizes roots
+
+## fibmalloc-core/src/tree.rs
 
 ### topology_test-shape-size-is-dominated--2
 source fibmalloc-core/src/topology_test.rs line 428
@@ -12725,19 +14307,19 @@ tokens rank above the topology max can never be served
 ### tree-take-2
 source fibmalloc-core/src/tree.rs line 340
 arena.hpp:241
-tokens lists at or above rank The is mask the complement taken FIRST and
+tokens lists at or above rank The is mask the complement taken FIRST
 
 ### tree-take-3
 source fibmalloc-core/src/tree.rs line 360
 arena.hpp:255
 tokens take the smaller child first including right leaf at rank one
 
-## fibmalloc-core/src/tree_test.rs
-
 ### tree-take-4
 source fibmalloc-core/src/tree.rs line 376
 arena.hpp:266-279
 tokens release free id coalescing upward while its buddy is
+
+## fibmalloc-core/src/tree_test.rs
 
 ### tree-release-1
 source fibmalloc-core/src/tree.rs line 397
@@ -12765,12 +14347,12 @@ source fibmalloc-core/src/tree_test.rs line 335
 arena.hpp:270-278
 tokens two children of rank node have ranks and Both branches release get exercised
 
-## fibmalloc-core/src/va.rs
-
 ### tree_test-erase-buddy-from-the-mid-1
 source fibmalloc-core/src/tree_test.rs line 439
 arena.hpp:210-215
 tokens The mid list branch of erase_buddy relinks neighbours and decrements the count without
+
+## fibmalloc-core/src/va.rs
 
 ### tree_test-tree-field-offsets-match-1
 source fibmalloc-core/src/tree_test.rs line 689
@@ -12782,12 +14364,12 @@ source fibmalloc-core/src/va.rs line 4
 fib_region.hpp:112
 tokens __fib_lookup reads __va_base on every pointer it is given so the flat region
 
-## fibmalloc/src/lib.rs
-
 ### va-top-2
 source fibmalloc-core/src/va.rs line 35
 va_reserve.hpp:35
 tokens __map_noreserve_flag Linux value asserted against libc below rather than
+
+## fibmalloc/src/lib.rs
 
 ### va-carve-1
 source fibmalloc-core/src/va.rs line 242

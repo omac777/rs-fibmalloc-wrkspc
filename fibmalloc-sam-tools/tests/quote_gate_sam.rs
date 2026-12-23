@@ -116,18 +116,100 @@ fn ordered_subsequence(need: &[String], have: &[String]) -> Option<String> {
     None
 }
 
-/// The span-count floor, taken from the capture's own summary line.
+/// The post-migration reach baseline and the floors derived from it, as `KEY: value` records.
+///
+/// A separate artefact from the frozen shell capture on purpose: `oracle()` reads the last `check-citations:`
+/// summary in that file, so appending a second summary would have re-pointed every expectation derived from it,
+/// including the verdict floor, while looking like a harmless annotation.
+fn floor_records() -> std::collections::HashMap<String, usize> {
+    let path = data("quote-floor-sam.md");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read the quote floor artefact {}: {e}", path.display()));
+    let mut out = std::collections::HashMap::new();
+    for line in text.lines() {
+        // Only column-0 records count; every explanatory line is indented or starts with a hash.
+        if line.starts_with('#') || !line.contains(": ") {
+            continue;
+        }
+        let (k, v) = line.split_once(": ").expect("split above guaranteed");
+        if k.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+            match v.trim().parse::<usize>() {
+                Ok(n) => {
+                    out.insert(k.to_string(), n);
+                }
+                Err(e) => panic!("floor record {k:?} is not a number: {e}"),
+            }
+        }
+    }
+    for key in [
+        "LIVE_QUOTE_SPANS",
+        "LIVE_CITATIONS",
+        "PREMIGRATION_QUOTE_SPANS_TOTAL",
+        "PREMIGRATION_QUOTE_SPANS_DOCS",
+        "PREMIGRATION_QUOTE_SPANS_CORE",
+        "MIGRATED_QUOTE_SPANS_CORE",
+        "QUOTE_SPAN_FLOOR",
+        "CITATION_FLOOR",
+    ] {
+        assert!(
+            out.contains_key(key),
+            "the quote floor artefact lost its {key} record, so the floor would silently fall back to nothing"
+        );
+    }
+    // The artefact claims the drop is fully accounted for. Re-check that claim instead of trusting the prose,
+    // because a one-sided edit (someone raises one counter) is exactly how a frozen total became a lie once
+    // already, and here the arithmetic is the whole reason the migration is not a screen regression.
+    assert_eq!(
+        out["PREMIGRATION_QUOTE_SPANS_DOCS"] + out["PREMIGRATION_QUOTE_SPANS_CORE"],
+        out["PREMIGRATION_QUOTE_SPANS_TOTAL"],
+        "the recorded pre-migration parts must sum to the recorded pre-migration total"
+    );
+    assert_eq!(
+        out["LIVE_QUOTE_SPANS"], out["PREMIGRATION_QUOTE_SPANS_DOCS"],
+        "the live total must equal the doc-corpus contribution, which is the claim that core sources now add none"
+    );
+    assert_eq!(
+        out["MIGRATED_QUOTE_SPANS_CORE"], 0,
+        "the migration's own success condition, recorded: no backticked span left in fibmalloc-core/src"
+    );
+    // And re-derive the floor from the two captures, so the margin is a computation the gate performs rather
+    // than a number nobody can rebuild.
+    let derived =
+        out["LIVE_QUOTE_SPANS"] * oracle().1.spans / out["PREMIGRATION_QUOTE_SPANS_TOTAL"];
+    assert_eq!(
+        out["QUOTE_SPAN_FLOOR"], derived,
+        "QUOTE_SPAN_FLOOR is the capture's own floor-as-fraction-of-total applied to the live total; the two \
+         captures moved and this record did not"
+    );
+    assert!(
+        out["CITATION_FLOOR"] <= out["LIVE_CITATIONS"],
+        "a citation floor above the live inventory is a pin, not a canary"
+    );
+    out
+}
+
+/// The span-count floor, derived in [`floor_records`] from both captures.
 ///
 /// A floor rather than an equality, for the reason the retired script's comment gave and this suite kept: a span
 /// is any backticked run that resembles a symbol, so writing prose adds them and deleting a cited file removes
 /// them. It moves for reasons that are not the screen's behaviour.
+///
+/// It no longer comes from the shell capture alone, because the capture was taken before the owner directed that
+/// core, facade, and ABI sources carry no citations and no inert citation tokens. That policy removes the
+/// backticks this counter used to see in `fibmalloc-core/src`, measured: 294 spans there before, none after, and
+/// the doc corpus unchanged at 262. A floor carried across from a 556-span world would have gone red for
+/// obeying the policy, which is the same defect this suite already removed once from its verdict pin (see
+/// `full_tree_parity_sam`: an expectation that punishes repair). The vacuity check, the structural relations
+/// below, and claim-by-claim parity are what keep a blind screen from passing; this floor is reach insurance,
+/// not the primary guard.
 fn min_spans() -> usize {
-    oracle().1.spans
+    floor_records()["QUOTE_SPAN_FLOOR"]
 }
 
-/// The citation-count floor, from the same line.
+/// The citation-count floor, kept at the capture's own inventory number rather than raised to today's total; see
+/// `floor_records`, which asserts the record stays a lower bound instead of becoming a pin.
 fn min_citations() -> usize {
-    oracle().1.citations
+    floor_records()["CITATION_FLOOR"]
 }
 
 /// The three fixture verdicts, verbatim from the shell. Pinned as text because the message shape is what a
@@ -4089,5 +4171,72 @@ fn cli_advisory_mode_exits_0_but_reports_sam() {
     assert_eq!(
         src, 1,
         "under the opt-in a finding outranks the skip, so rc is 1 not 2: out {s2_out} / err {s2_err}"
+    );
+}
+
+/// The owner policy, asserted as a positive obligation rather than surviving as a side effect of a lowered floor.
+///
+/// The citation migration directed that core, facade, and ABI sources carry neither citations nor inert citation
+/// tokens: coordinates live in `citation-register-sam/register-sam.md` and the generated macro file. That policy
+/// is why `min_spans()` had to be rederived (see `tests/data/quote-floor-sam.md`), and a floor alone cannot express
+/// it - a floor permits the very backticks the policy forbids. So this test screens the migrated surface directly
+/// and requires zero spans, which also means a screen that went blind on these files could not hide behind the
+/// floor: the floor would still pass while this fails.
+///
+/// Measured 2026-12-23, same binary and screen logic as the baseline above: `fibmalloc-core/src` contributed 294
+/// spans before the migration and 0 after it, `docs-sam` 262 on both trees, so the assertion below holds on the
+/// migrated tree and would have failed on `d2f70bc`.
+#[test]
+fn core_facade_and_abi_sources_add_no_spans() {
+    let r = Repo::discover().expect("repository not found: set FIBMALLOC_REPO");
+    let mut srcs: Vec<PathBuf> = Vec::new();
+    for dir in [
+        r.root().join("fibmalloc-core").join("src"),
+        r.root().join("fibmalloc").join("src"),
+        r.root().join("fibmalloc-abi").join("src"),
+    ] {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                srcs.push(p);
+            }
+        }
+    }
+    assert!(
+        srcs.len() >= 18,
+        "expected the whole migrated surface, found only {} .rs files under {}",
+        srcs.len(),
+        r.root().display()
+    );
+    // Includes the generated register module on purpose. It is skipped when the corpus is built by
+    // `quote::default_docs`, because its coordinates are inert by contract, but the policy claim is about the
+    // files themselves, and read explicitly it contributes citations and no spans.
+    let rep = quote::screen_at(&r, &srcs, r.root());
+    assert_eq!(
+        rep.spans, 0,
+        "core/facade/ABI sources must hold no backticked span after the citation migration; the register and its \
+         macros are the only place inert tokens belong"
+    );
+    assert_eq!(
+        rep.mismatch, 0,
+        "no span means no quote verdict can be raised against these files"
+    );
+    // The counters still move, so the run is not vacuous-by-nothing-read: coordinates are gone but plain filename
+    // mentions survive by design, and a report of zero citations here would mean the screen never opened the files.
+    assert!(
+        rep.citations > 0,
+        "the migrated sources still name files in prose, so a zero-citation report means nothing was read: {:?}",
+        rep.summary()
+    );
+    // Scope claim, checked last so the policy assertion above is the first thing a regression trips on. Measured:
+    // the same test run against `d2f70bc` content fails here or at the spans assert depending on whether the
+    // generated module is present, so the spans assert is the one with teeth on a migrated surface.
+    assert!(
+        srcs.iter().any(|p| p.file_name().and_then(|n| n.to_str())
+            == Some(fibmalloc_sam_tools::register::MACRO_FILE_NAME)),
+        "the generated register module is missing from the tree this gate screens"
     );
 }

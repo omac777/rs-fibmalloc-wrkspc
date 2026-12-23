@@ -395,10 +395,12 @@ fn orphans_against_the_real_tree_sam() {
         return;
     };
     let report = find_orphans(&root);
-    // Eighteen top-level files under fibmalloc-core/src, and the shell reported `orphan-modules -> ok`.
+    // Nineteen top-level files under fibmalloc-core/src since the citation migration added the tracked,
+    // mod-declared `citation_register_sam.rs`; before it the shell recorded eighteen with `orphan-modules -> ok`.
+    // The load-bearing assertion is the next one (nothing undeclared); this count is the scan-scope canary.
     assert_eq!(
-        report.files, 18,
-        "fibmalloc-core/src has 18 top-level .rs files"
+        report.files, 19,
+        "fibmalloc-core/src has 19 top-level .rs files (18 pre-migration plus the generated register module)"
     );
     assert!(
         report.orphan.is_empty(),

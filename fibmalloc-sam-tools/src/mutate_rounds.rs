@@ -239,8 +239,8 @@ const BIN_NEUTER: Neuter = Neuter {
         ),
         (
             "    const _: [u8; ArenaState::bin(1024) as usize + 1] = [0; 11];",
-            r#"    let probe: usize = ArenaState::bin(1024) as usize + 1;
-    assert_eq!(probe, 11);"#,
+            r###"    let probe: usize = ArenaState::bin(1024) as usize + 1;
+    assert_eq!(probe, 11);"###,
         ),
     ],
 };
@@ -2551,24 +2551,24 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M01: drop the !listed idempotence guard",
         "unlink_run",
-        r#"        if !r.listed {
-            // `:209`.
+        r###"        if !r.listed {
+            // [arena-unlink-run-1].
             return false;
         }
-"#,
+"###,
         "",
     ),
     Mutant::new(
         "M02: guard exists but reports true when it did nothing",
         "unlink_run",
-        r#"        if !r.listed {
-            // `:209`.
+        r###"        if !r.listed {
+            // [arena-unlink-run-1].
             return false;
-        }"#,
-        r#"        if !r.listed {
-            // `:209`.
+        }"###,
+        r###"        if !r.listed {
+            // [arena-unlink-run-1].
             return true;
-        }"#,
+        }"###,
     ),
     Mutant::new(
         "M03: head case writes prev instead of next",
@@ -2585,37 +2585,37 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M05: leave r.next stale after unlink",
         "unlink_run",
-        r#"        r.prev = None;
+        r###"        r.prev = None;
         r.next = None;
         r.listed = false;
-        true"#,
-        r#"        r.prev = None;
+        true"###,
+        r###"        r.prev = None;
         r.listed = false;
-        true"#,
+        true"###,
     ),
     Mutant::new(
         "M06: head case takes successor from prev instead of next",
         "unlink_run",
-        r#"            None => self.active[usize::from(r.cls)] = next,
-        }"#,
-        r#"            None => self.active[usize::from(r.cls)] = r.prev,
-        }"#,
+        r###"            None => self.active[usize::from(r.cls)] = next,
+        }"###,
+        r###"            None => self.active[usize::from(r.cls)] = r.prev,
+        }"###,
     ),
     Mutant::new(
         "M07: skip the old head's back-pointer",
         "list_run",
-        r#"        if let Some(mut n) = r.next {
+        r###"        if let Some(mut n) = r.next {
             unsafe { n.as_mut().prev = Some(NonNull::from(&mut *r)) };
-        }"#,
-        r#"        if false {
+        }"###,
+        r###"        if false {
             let _ = r.next;
-        }"#,
+        }"###,
     ),
     Mutant::new(
         "M08: do not set the head anchor",
         "list_run",
-        r#"        self.active[usize::from(r.cls)] = Some(NonNull::from(&mut *r));
-        r.listed = true;"#,
+        r###"        self.active[usize::from(r.cls)] = Some(NonNull::from(&mut *r));
+        r.listed = true;"###,
         "        r.listed = true;",
     ),
     Mutant::new(
@@ -2627,8 +2627,8 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M10: forget the listed bit",
         "list_run",
-        r#"        self.active[usize::from(r.cls)] = Some(NonNull::from(&mut *r));
-        r.listed = true;"#,
+        r###"        self.active[usize::from(r.cls)] = Some(NonNull::from(&mut *r));
+        r.listed = true;"###,
         "        self.active[usize::from(r.cls)] = Some(NonNull::from(&mut *r));",
     ),
     Mutant::new(
@@ -2640,28 +2640,28 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M12: drop the cls bound so a corrupt class indexes out of range",
         "list_run",
-        r#"        if usize::from(r.cls) >= FIB_CLASSES {
+        r###"        if usize::from(r.cls) >= FIB_CLASSES {
             return;
-        }"#,
+        }"###,
         "",
     ),
     Mutant::new(
         "M13: drop the node == 0 skip",
         "can_reclaim",
-        r#"            if r.node == 0 {
+        r###"            if r.node == 0 {
                 continue;
-            }"#,
+            }"###,
         "",
     ),
     Mutant::new(
         "M14: inverte the node skip into a block",
         "can_reclaim",
-        r#"            if r.node == 0 {
+        r###"            if r.node == 0 {
                 continue;
-            }"#,
-        r#"            if r.node == 0 {
+            }"###,
+        r###"            if r.node == 0 {
                 return false;
-            }"#,
+            }"###,
     ),
     Mutant::new(
         "M15: quarantine becomes a rank-level flag, not identity",
@@ -2690,17 +2690,17 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M19: replace the per-slot scan with a used == 0 test",
         "can_reclaim",
-        r#"            if r.used != 0 {
+        r###"            if r.used != 0 {
                 let slots = usize::from(r.slots).min(crate::config::RUN_SLOTS);
                 for slot in 0..slots {
                     if r.has(slot) {
                         return false;
                     }
                 }
-            }"#,
-        r#"            if r.used != 0 {
+            }"###,
+        r###"            if r.used != 0 {
                 return false;
-            }"#,
+            }"###,
     ),
     Mutant::new(
         "M20: scan one slot too few",
@@ -2712,21 +2712,21 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M21: empty range becomes not-reclaimable",
         "can_reclaim",
-        r#"        }
+        r###"        }
         true
     }
-"#,
-        r#"        }
+"###,
+        r###"        }
         false
     }
-"#,
+"###,
     ),
     Mutant::new(
         "M22: write prev as well as next",
         "park",
         "        r.next = self.parked[rank];",
-        r#"        r.next = self.parked[rank];
-        r.prev = self.parked[rank];"#,
+        r###"        r.next = self.parked[rank];
+        r.prev = self.parked[rank];"###,
     ),
     Mutant::new(
         "M23: skip the count increment",
@@ -2743,38 +2743,38 @@ const U3A_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "M25: forget the parked bit",
         "park",
-        r#"        r.parked = true;
-        true"#,
+        r###"        r.parked = true;
+        true"###,
         "        true",
     ),
     Mutant::new(
         "M26: set listed instead of parked",
         "park",
-        r#"        r.parked = true;
-        true"#,
-        r#"        r.listed = true;
-        true"#,
+        r###"        r.parked = true;
+        true"###,
+        r###"        r.listed = true;
+        true"###,
     ),
     Mutant::new(
         "M27: drop the rank bound",
         "park",
-        r#"        if rank >= RANK_COUNT {
+        r###"        if rank >= RANK_COUNT {
             debug_assert!(
                 false,
                 "park: rank {} is outside the {RANK_COUNT}-entry parked arrays",
                 r.rank
             );
             return false;
-        }"#,
+        }"###,
         "",
     ),
     Mutant::new(
         "M28: report success but refuse (return false after linking)",
         "park",
-        r#"        r.parked = true;
-        true"#,
-        r#"        r.parked = true;
-        false"#,
+        r###"        r.parked = true;
+        true"###,
+        r###"        r.parked = true;
+        false"###,
     ),
     Mutant::new(
         "E01: EQUIVALENT: wrapping_add vs saturating (256-entry list cannot reach u32::MAX)",

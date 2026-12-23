@@ -573,7 +573,7 @@ pub fn is_code_line(line: &str) -> bool {
 
 fn comment_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"^(?://|/\*)").expect("comment regex is valid"))
+    R.get_or_init(|| Regex::new(r###"^(?://|/\*)"###).expect("comment regex is valid"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1596,7 +1596,7 @@ impl fmt::Display for Status {
 fn test_result_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)^test result:\s*\S*\s*(\d+) passed;\s*(\d+) failed")
+        Regex::new(r###"(?m)^test result:\s*\S*\s*(\d+) passed;\s*(\d+) failed"###)
             .expect("test result regex is valid")
     })
 }
@@ -1606,7 +1606,7 @@ fn test_result_re() -> &'static Regex {
 fn error_code_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)^(?:error\[E|rustc::E)(\d{4})\]?").expect("error code regex is valid")
+        Regex::new(r###"(?m)^(?:error\[E|rustc::E)(\d{4})\]?"###).expect("error code regex")
     })
 }
 
@@ -1617,7 +1617,7 @@ fn error_code_re() -> &'static Regex {
 fn diag_file_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)")
+        Regex::new(r###"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)"###)
             .expect("diagnostic file regex is valid")
     })
 }
@@ -1625,7 +1625,7 @@ fn diag_file_re() -> &'static Regex {
 fn crash_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)(panicked at |^signal: |SIGSEGV|SIGABRT|core dumped|test failed)")
+        Regex::new(r###"(?m)(panicked at |^signal: |SIGSEGV|SIGABRT|core dumped|test failed)"###)
             .expect("crash regex is valid")
     })
 }
@@ -1642,7 +1642,7 @@ fn crash_re() -> &'static Regex {
 fn compile_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)(could not compile|^error|Failed to compile)")
+        Regex::new(r###"(?m)(could not compile|^error|Failed to compile)"###)
             .expect("compile failure regex is valid")
     })
 }
@@ -1676,7 +1676,7 @@ fn compile_re() -> &'static Regex {
 fn failed_line_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?m)^test (\S+)(?: - [^\n]+?)? \.\.\. FAILED")
+        Regex::new(r###"(?m)^test (\S+)(?: - [^\n]+?)? \.\.\. FAILED"###)
             .expect("failed test regex is valid")
     })
 }

@@ -48,6 +48,51 @@ fn repo() -> Repo {
     )
 }
 
+/// Coordinate-bearing lines the file still carries on disk, judged by the register's own coordinate grammar (the
+/// same test that decides what `migrate` is allowed to rewrite).
+///
+/// The oracle capture is frozen from a shell run taken before the citation register landed (owner directive,
+/// 23 Dec 2026), and that migration deliberately emptied coordinate text out of the API sources:
+/// `fibmalloc-core/src/config.rs` recorded 209 citations in the capture and now holds none. For those files the
+/// capture is an over-count of a change the policy required, not a scanner regression, so their floor comes from
+/// the tree instead (AGENTS.md section 10: derive the expectation, do not freeze a number).
+///
+/// Only `API_FILES` take the derived floor. Measured on the migrated tree: 15 such lines remain across all 20
+/// files (10 in `fibmalloc-core/src/arena.rs`, 5 in `arena_test.rs`), each of which the port does report, and
+/// zero files violate it. Everywhere else the capture keeps authority, because the sweep's own per-file count is
+/// narrower than a regex over raw text: `scripts/locks-sam.sh` holds 22 coordinate-shaped lines while both the
+/// shell and the port record 1, so a raw residual floor there would fail a faithful port.
+fn residual_lines(r: &Repo, name: &str) -> usize {
+    let path = r.root().join(name);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return 0;
+    };
+    text.lines()
+        .filter(|l| fibmalloc_sam_tools::register::carries_coordinate(l))
+        .count()
+}
+
+/// The floor for one swept file: for a file the register migrated, whatever coordinate text is still on disk;
+/// for every other file, presence (0 or 1). The aggregate built from it is therefore deliberately weak, and the
+/// teeth live in the per-file loop that uses the same function: a frozen count cannot be a floor once the corpus
+/// has been edited, and a raw coordinate-line count overshoots what the sweep's own line filter can report
+/// (`scripts/locks-sam.sh` holds 22 coordinate-shaped lines and both the shell and the port record 1).
+fn file_floor(r: &Repo, name: &str, shell_cites: usize) -> usize {
+    if is_register_migrated(name) {
+        residual_lines(r, name)
+    } else if shell_cites > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Is this one of the API surface files the citation register migrated? Those are precisely the files whose
+/// capture counts are stale by design; every other swept row keeps the frozen expectation.
+fn is_register_migrated(name: &str) -> bool {
+    fibmalloc_sam_tools::register::API_FILES.contains(&name)
+}
+
 /// The whole-tree sweep. Several assertions need it, and each calls it rather than sharing hidden state, so each
 /// can be run alone with a name filter.
 fn tree() -> (bare::Sweep, Vec<(bare::FileTally, Vec<bare::LineScan>)>) {
@@ -1679,8 +1724,8 @@ fn runner_extracts(merged_tail: &str) -> Option<(usize, usize)> {
             .and_then(|m| regex::Regex::new("[0-9]+").unwrap().find(m.as_str()))
             .and_then(|m| m.as_str().parse().ok())
     };
-    let cites = num(r"[0-9]+ citation\(s\)");
-    let files = num(r"[0-9]+ file\(s\) scanned");
+    let cites = num(r###"[0-9]+ citation\(s\)"###);
+    let files = num(r###"[0-9]+ file\(s\) scanned"###);
     Some((files?, cites?))
 }
 
@@ -1693,10 +1738,11 @@ struct Oracle {
 }
 
 fn parse_log(text: &str) -> Oracle {
-    let re_file = regex::Regex::new(r"check-bare-citations: (\d+) in (\S+); range_fail=(\d+)")
-        .expect("valid");
+    let re_file =
+        regex::Regex::new(r###"check-bare-citations: (\d+) in (\S+); range_fail=(\d+)"###)
+            .expect("valid");
     let re_agg = regex::Regex::new(
-        r"check-bare-citations: (\d+) file\(s\) scanned, (\d+) citation\(s\), (\d+) range failure\(s\)",
+        r###"check-bare-citations: (\d+) file\(s\) scanned, (\d+) citation\(s\), (\d+) range failure\(s\)"###,
     )
     .expect("valid");
     let mut files = Vec::new();
@@ -1894,11 +1940,18 @@ fn cli_default_sweep_satisfies_the_runner_contract_sam() {
         .expect("a summary line is printed");
     let (cli_files, cli_cites) = runner_extracts(tail)
         .expect("the summary line must parse by the runner's exact citation(s) and file(s) scanned patterns");
-    let (exp_files, exp_floor, _) = oracle_expectation(&oracle, &r);
+    let (exp_files, _, exp_rows) = oracle_expectation(&oracle, &r);
     // The set, not just its size: a bare `56 != 42` says nothing about why, and the why here is files that
     // landed after the capture was frozen, which is growth of the tree rather than a fault in the port.
     let cli = parse_log(&out.stdout);
     let want = expected_sweep(&oracle, &r);
+    // The floor is per file and derived by `file_floor`, not the number the frozen capture recorded: the
+    // migration removed 3,316 citations from the API sources on purpose, and a gate that fails for the policy it
+    // exists to protect has stopped measuring the port. Measured: 39 (the register's own grammar, not an
+    // approximation) against a port aggregate of 5,517, so this assertion is a sanity bound on the summary line;
+    // the real per-file teeth are in
+    // `cli_per_file_matches_the_shell_oracle_sam`, which uses the same helper.
+    let exp_floor: usize = exp_rows.iter().map(|(n, c, _)| file_floor(&r, n, *c)).sum();
     let got: std::collections::BTreeSet<&str> =
         cli.files.iter().map(|(n, _, _)| n.as_str()).collect();
     let (missing, extra) = diff_sets(&want, &got);
@@ -1996,8 +2049,25 @@ fn cli_per_file_matches_the_shell_oracle_sam() {
         let (c_cites, c_fail) = by_name
             .get(name.as_str())
             .unwrap_or_else(|| panic!("the port skipped a file the shell swept: {name}"));
-        // A file the shell found citations in must not be blind to the port: presence, not a frozen count.
-        if *o_cites > 0 {
+        // Two blind-spot rules, split by whether the register migrated the file.
+        //
+        // A migrated API file: every coordinate line still on disk must be found. Its capture count is stale by
+        // design (the register emptied the file), so the tree is the only honest expectation, and a scanner that
+        // went blind on a residual line is still caught by it.
+        //
+        // Any other file: presence, not a frozen count. Content edited after the capture legitimately drops a
+        // file's live count below its recorded one, which is the reason this loop never asserted a per-file
+        // floor; `o_cites` stays in the message as history for the same reason.
+        if is_register_migrated(name) {
+            let residual = residual_lines(&r, name);
+            if residual > 0 {
+                assert!(
+                    *c_cites >= residual,
+                    "the port found {c_cites} citations in migrated file {name} but {residual} coordinate lines \
+                     are still on disk; a per-file blind spot hidden by a plausible aggregate"
+                );
+            }
+        } else if *o_cites > 0 {
             assert!(
                 *c_cites > 0,
                 "the port found no citations in {name} where the shell found {o_cites}; a per-file blind spot \

@@ -65,7 +65,10 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
         .or_else(|| option_env!("CARGO_MANIFEST_DIR").map(std::path::PathBuf::from))?;
     let parent = manifest.parent()?;
-    parent.join("fibmalloc-sam-tools").is_dir().then(|| parent.to_path_buf())
+    parent
+        .join("fibmalloc-sam-tools")
+        .is_dir()
+        .then(|| parent.to_path_buf())
 }
 
 /// The macro file, in the core so cargo test compiles it with the crate under test. Tracked, not ignored.
@@ -83,7 +86,11 @@ pub const MACRO_FILE_NAME: &str = "citation_register_sam.rs";
 /// because three API files are named lib.rs and keys must be unique across the whole surface (the macro
 /// names derive from keys, and duplicate macro_rules! names are a compile error).
 pub fn stem_for(rel: &str) -> String {
-    let name = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".rs");
+    let name = rel
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .trim_end_matches(".rs");
     if name != "lib" {
         return name.to_string();
     }
@@ -102,7 +109,7 @@ pub fn coordinate_count(line: &str) -> usize {
     coord_re().captures_iter(line.trim()).count()
 }
 
-/// Does this line carry a coordinate: a file-anchored name.rs:12, a range, or a bare :12 continuation?
+/// Does this line carry a coordinate: a file-anchored `file:NN`, a range, or a bare `:NN` continuation?
 /// Not a bare number: citation.rs builds clusters only from a file name or a colon-led number, and the
 /// register macros store coordinates as tuples, so a plain number is inert in both worlds.
 pub fn carries_coordinate(line: &str) -> bool {
@@ -150,7 +157,7 @@ fn range_tail_line(body: &str) -> Option<(u32, Option<u32>)> {
     if t.is_empty() {
         return None;
     }
-    let mut parts = t.splitn(2, |c| c == '-' || c == '\u{2013}');
+    let mut parts = t.splitn(2, |c| ['-', '\u{2013}'].contains(&c));
     let a = parts.next()?.trim();
     if a.is_empty() || !a.chars().all(|c| c.is_ascii_digit()) {
         return None;
@@ -178,7 +185,13 @@ fn scope_re() -> &'static Regex {
 pub fn scope_tag(name: &str) -> String {
     let mut s: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     if s.len() > 24 {
         while s.len() > 24 && s.ends_with('-') {
@@ -232,13 +245,17 @@ pub fn key_is_tag_shape(key: &str) -> bool {
         && !t.contains(' ')
         && !t.starts_with('-')
         && t.ends_with(|c: char| c.is_ascii_digit())
-        && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && t.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// Collapse backtick characters out of text. Applied before parsing, so a cluster written as
 /// file.hpp:23-:95 with backticks between the parts parses like the plain form.
 fn strip_backticks(body: &str) -> String {
-    let mut s: String = body.chars().map(|c| if c == '`' { ' ' } else { c }).collect();
+    let mut s: String = body
+        .chars()
+        .map(|c| if c == '`' { ' ' } else { c })
+        .collect();
     for (from, to) in [("  ", " ")] {
         while s.contains(from) {
             s = s.replace(from, to);
@@ -280,7 +297,11 @@ fn tidy_prose(body: &str) -> String {
     if body.matches('`').count() % 2 == 1 {
         let flat = body.replace('`', "");
         let flat = tidy_glue(&flat);
-        return flat.trim().trim_end_matches(['-', '/', ',', '(', ' ']).trim().to_string();
+        return flat
+            .trim()
+            .trim_end_matches(['-', '/', ',', '(', ' '])
+            .trim()
+            .to_string();
     }
     let mut out = String::new();
     for (i, seg) in body.split('`').enumerate() {
@@ -298,10 +319,16 @@ fn tidy_prose(body: &str) -> String {
     for glue in [" and", " or", " with", " to"] {
         while s.ends_with(glue) {
             s.truncate(s.len() - glue.len());
-            s = s.trim_end().trim_end_matches([',', '-', '/', '(', ' ']).to_string();
+            s = s
+                .trim_end()
+                .trim_end_matches([',', '-', '/', '(', ' '])
+                .to_string();
         }
     }
-    s.trim().trim_end_matches(['-', '/', ',', '(', ' ']).trim().to_string()
+    s.trim()
+        .trim_end_matches(['-', '/', ',', '(', ' '])
+        .trim()
+        .to_string()
 }
 
 /// One coordinate as the register stores it. A range keeps both numbers on its single line.
@@ -375,12 +402,43 @@ pub enum LineAction {
     Migrate,
 }
 
+/// A line inside a doc code fence that carries a trailing `//` comment: the coordinate sits in the comment, which
+/// is prose in both languages (a C++ comment inside a Rust doc fence), while the example statement itself must not
+/// be touched. Returns the LineInfo that puts everything after that `//` in comment context, so the same rewrite the
+/// code path uses applies unchanged. None unless the line's *only* coordinates are in that comment: a coordinate in
+/// the example statement is part of the example, and migrating only half the line would misrepresent the code shown.
+fn fence_comment_info(raw: &str) -> Option<LineInfo> {
+    // Search after the doc marker, or `find("//")` matches the `//` inside `///` and treats the whole line as a
+    // comment, which would let a coordinate in the example statement through.
+    let marker_len = comment_marker(raw)
+        .map(|(indent, m)| indent + m.len())
+        .unwrap_or(0);
+    let rest = &raw[marker_len.min(raw.len())..];
+    let rel = rest.find("//")?;
+    let at = marker_len + rel;
+    let (before, after) = raw.split_at(at);
+    if carries_coordinate(before) || !carries_coordinate(after) {
+        return None;
+    }
+    Some(LineInfo {
+        spans: Vec::new(),
+        comment: Some(at),
+        opens_in_string: false,
+    })
+}
+
 /// Classify every line of a source file without changing it. audit uses this; migrate uses the same
 /// state machine to decide what to rewrite.
 pub fn classify_lines(text: &str) -> Vec<LineAction> {
     let mut out = Vec::new();
     let mut in_fence = false;
-    for raw in text.lines() {
+    // One file-level pass, so a line inside a continued literal is judged by what encloses it and not by its own
+    // leading characters: a `//` on such a line is string content, and rewriting it as comment prose would corrupt
+    // the literal.
+    let lines: Vec<&str> = text.lines().collect();
+    let infos = scan_lines(&lines);
+    for (li, raw) in lines.iter().enumerate() {
+        let info = &infos[li];
         if raw.contains("```") {
             in_fence = !in_fence;
             out.push(LineAction::Keep);
@@ -388,7 +446,20 @@ pub fn classify_lines(text: &str) -> Vec<LineAction> {
         }
         let marker = comment_marker(raw);
         if in_fence {
-            out.push(if carries_coordinate(raw) { LineAction::Fenced } else { LineAction::Keep });
+            if !carries_coordinate(raw) {
+                out.push(LineAction::Keep);
+                continue;
+            }
+            // A coordinate in a fence comment migrates exactly as a code-line comment does; one in the example
+            // statement stays, because rewriting it would change the code being shown.
+            out.push(match fence_comment_info(raw) {
+                Some(info)
+                    if migrate_code_line(raw, "", &info, &mut |_| String::new()).is_some() =>
+                {
+                    LineAction::Migrate
+                }
+                _ => LineAction::Fenced,
+            });
             continue;
         }
         if raw.contains("citation-check:ignore") {
@@ -399,67 +470,193 @@ pub fn classify_lines(text: &str) -> Vec<LineAction> {
             out.push(LineAction::Keep);
             continue;
         }
+        // A line that opens inside a literal carried over from an earlier line is not comment prose however it
+        // starts: a leading `//` there is string content. Both the code path and that case go through
+        // migrate_code_line, whose context test distinguishes inert literal text from code, so no separate rule is
+        // needed and the gate still asks the migration the same question.
+        let in_string = info.opens_in_string;
+        let as_code = marker.is_none() || in_string;
         out.push(match marker {
             // A code line is rewritten too, so it counts as a leftover only when the rewrite refuses it. This
             // calls the same function migrate_file calls, with a throwaway key, which is the point: the gate
             // cannot flag a line the migration would have moved, because both ask the same code the same question.
-            None => {
-                if migrate_code_line(raw, "", &mut || String::new()).is_some() {
+            _ if as_code => {
+                if migrate_code_line(raw, "", info, &mut |_| String::new()).is_some() {
                     LineAction::Migrate
                 } else {
                     LineAction::Code
                 }
             }
-            Some((_, m)) if matches!(m, "/*" | "/*!" | "*") => LineAction::Block,
+            Some((_, "/*" | "/*!" | "*")) => LineAction::Block,
             Some(_) => LineAction::Migrate,
+            None => unreachable!("as_code covers marker.is_none()"),
         });
     }
     out
 }
 
-/// Where a line of Rust code is safe to rewrite. The scanner returns the byte ranges of the double-quoted
-/// string literals on the line plus the offset where a trailing `//` comment starts, or None when the line
-/// cannot be parsed line-locally: an unterminated string means the literal continues on the next line (a raw
-/// multi-line string, a doc fence), so no byte range on this line is trustworthy.
+/// What one line of a file looks like once the enclosing string state is known.
 ///
-/// Single quotes are deliberately not tracked: `'a` is a lifetime, `':'` is a char, and neither can hold a
-/// coordinate-shaped span that matters here, while guessing wrong would corrupt real code. A `//` inside a
-/// literal is part of the literal, so the comment offset only counts once the scanner is outside quotes.
-fn code_line_layout(raw: &str) -> Option<(Vec<(usize, usize)>, Option<usize>)> {
-    let b = raw.as_bytes();
-    let mut spans = Vec::new();
-    let mut comment: Option<usize> = None;
-    let mut i = 0usize;
-    while i < b.len() {
-        if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
-            comment = Some(i);
-            break;
-        }
-        if b[i] != b'"' {
-            i += 1;
-            continue;
-        }
-        let mut j = i + 1;
-        let mut closed = false;
-        while j < b.len() {
-            if b[j] == b'\\' {
-                j += 2;
-                continue;
+/// `spans` are byte ranges covering string literals on this line (delimiters included, clipped to the line), so a
+/// match inside one is inert text. `comment` is where a trailing `//` begins if the scanner was in code there.
+/// `opens_in_string` says the line started inside a literal carried from an earlier line, which is the fact the old
+/// line-local answer lacked: it refused every such line, so a coordinate in a backslash-continued `reason = "..."`
+/// string or a multi-line assertion message stayed in the source (measured: 11 such lines in the API surface).
+#[derive(Debug, Clone, Default)]
+pub struct LineInfo {
+    pub spans: Vec<(usize, usize)>,
+    pub comment: Option<usize>,
+    pub opens_in_string: bool,
+}
+
+/// Literal state carried between lines. A normal string honours `\` escapes; a raw string does not and closes on
+/// `"` followed by exactly the hash run that opened it, which is the owner's `r###"..."###` rule read structurally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scan {
+    Code,
+    Str,
+    Raw(usize),
+}
+
+/// String-literal spans and trailing-comment offsets for every line of a file, in one pass.
+///
+/// Single quotes are deliberately not tracked: `'a` is a lifetime and `':'` a char; neither can hold a
+/// coordinate-shaped span that matters here, and a wrong guess corrupts code. A `//` inside a literal is literal
+/// content, so `comment` is only recorded while the scanner is in code.
+pub fn scan_lines(lines: &[&str]) -> Vec<LineInfo> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut st = Scan::Code;
+    for raw in lines {
+        let mut info = LineInfo {
+            opens_in_string: st != Scan::Code,
+            ..Default::default()
+        };
+        let b = raw.as_bytes();
+        let mut i = 0usize;
+        if st != Scan::Code {
+            let (close, next) = find_close(b, 0, st);
+            info.spans.push((0, close.unwrap_or(b.len())));
+            match next {
+                // Still open at end of line: the whole line is inert text, and no comment can begin inside it.
+                None => {
+                    out.push(info);
+                    continue;
+                }
+                Some(s) => {
+                    st = s;
+                    i = close.unwrap_or(0);
+                }
             }
-            if b[j] == b'"' {
-                closed = true;
-                j += 1;
+        }
+        while i < b.len() {
+            if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+                info.comment = Some(i);
                 break;
             }
-            j += 1;
+            if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+                // A block comment is not rewritten (its closing delimiter needs manual care), but it must not be
+                // mistaken for code, where a `"` would otherwise open a phantom literal.
+                match find_block_comment_end(b, i) {
+                    Some(end) => i = end,
+                    None => break,
+                }
+                continue;
+            }
+            let open = if b[i] == b'"' {
+                Some((i + 1, Scan::Str, i))
+            } else if b[i] == b'r' && i + 1 < b.len() && b[i + 1] == b'"' {
+                Some((i + 2, Scan::Raw(0), i))
+            } else if b[i] == b'r' {
+                let mut h = 0usize;
+                let mut k = i + 1;
+                while k < b.len() && b[k] == b'#' {
+                    h += 1;
+                    k += 1;
+                }
+                (h > 0 && k < b.len() && b[k] == b'"').then(|| (k + 1, Scan::Raw(h), i))
+            } else {
+                None
+            };
+            let Some((from, kind, start)) = open else {
+                i += 1;
+                continue;
+            };
+            let (close, next) = find_close(b, from, kind);
+            info.spans.push((start, close.unwrap_or(b.len())));
+            match next {
+                None => {
+                    st = kind;
+                    break;
+                }
+                Some(s) => {
+                    st = s;
+                    i = close.unwrap_or(start);
+                }
+            }
         }
-        if !closed {
-            return None;
-        }
-        spans.push((i, j));
-        i = j;
+        out.push(info);
     }
-    Some((spans, comment))
+    out
+}
+
+/// Find the closer of a literal whose content starts at `from`. Returns the byte just past it and the state to
+/// resume in, or None when the literal is still open at end of line.
+fn find_close(b: &[u8], from: usize, st: Scan) -> (Option<usize>, Option<Scan>) {
+    let mut i = from;
+    match st {
+        Scan::Str => {
+            while i < b.len() {
+                if b[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'"' {
+                    return (Some(i + 1), Some(Scan::Code));
+                }
+                i += 1;
+            }
+            (None, None)
+        }
+        Scan::Raw(h) => {
+            while i < b.len() {
+                if b[i] == b'"' {
+                    let mut k = i + 1;
+                    while k < b.len() && k - (i + 1) < h && b[k] == b'#' {
+                        k += 1;
+                    }
+                    if k - (i + 1) == h {
+                        return (Some(k), Some(Scan::Code));
+                    }
+                }
+                i += 1;
+            }
+            (None, None)
+        }
+        Scan::Code => (None, Some(Scan::Code)),
+    }
+}
+
+/// End of a block comment, one past the `*/`, honouring nesting; None when it runs off the line.
+fn find_block_comment_end(b: &[u8], from: usize) -> Option<usize> {
+    let mut i = from + 2;
+    let mut depth = 1usize;
+    while i < b.len() {
+        if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if b[i] == b'*' && i + 1 < b.len() && b[i + 1] == b'/' {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return Some(i);
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The context of a byte range on a code line. Only prose contexts are rewritten: a coordinate inside a string
@@ -467,52 +664,107 @@ fn code_line_layout(raw: &str) -> Option<(Vec<(usize, usize)>, Option<usize>)> {
 /// a bit range and rewriting it would break the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CodeContext {
-    InLiteral,
-    InComment,
-    InCode,
+    Literal,
+    Comment,
+    Bare,
 }
 
-fn context_at(layout: &(Vec<(usize, usize)>, Option<usize>), start: usize) -> CodeContext {
-    if layout.0.iter().any(|(s, e)| start >= *s && start < *e) {
-        return CodeContext::InLiteral;
+fn context_at(info: &LineInfo, start: usize) -> CodeContext {
+    if info.spans.iter().any(|(s, e)| start >= *s && start < *e) {
+        return CodeContext::Literal;
     }
-    if layout.1.is_some_and(|c| start >= c) {
-        return CodeContext::InComment;
+    if info.comment.is_some_and(|c| start >= c) {
+        return CodeContext::Comment;
     }
-    CodeContext::InCode
+    CodeContext::Bare
 }
 
 /// Do the quote and backtick counts of a rewrite still match the original's? A coordinate match can swallow a
 /// backtick that closes an inline code span, and in a line of code that is a compile error rather than a
 /// cosmetic one. Parity is what matters: a raw string's `r###"` opener and `"###` closer are one quote each too.
 fn delimiters_balanced(before: &str, after: &str) -> bool {
-    ['"', '`', '\''].iter().all(|c| after.matches(*c).count() % 2 == before.matches(*c).count() % 2)
+    ['"', '`', '\'']
+        .iter()
+        .all(|c| after.matches(*c).count() % 2 == before.matches(*c).count() % 2)
 }
 
-/// One code line rewritten: where the reference goes, the new text, and what it cites.
+/// One coordinate on one code line, after migration: its own key and its own reference. Each coordinate gets a
+/// separate key because the owner's register rule is one coordinate per line; collapsing two coordinates into one
+/// key would either drop a citation or need a second line in the register for the same source line.
 #[derive(Debug, Clone)]
-pub struct CodeRewrite {
+pub struct CodeRef {
     pub key: String,
-    pub line: String,
-    pub coords: Vec<Coord>,
+    pub coord: Coord,
     pub tokens: Vec<String>,
 }
 
-/// Rewrite the coordinates a code line carries into a register reference: the string literals stay, their
-/// coordinate text is replaced by one key. Returns None when the line is unsafe to touch (an unterminated
-/// literal, a rewrite that would unbalance quotes) so the caller leaves it and reports it instead.
-pub fn migrate_code_line(raw: &str, scope: &str, next_key: &mut dyn FnMut() -> String) -> Option<CodeRewrite> {
-    let Some(layout) = code_line_layout(raw) else {
-        return None;
-    };
-    let mut coords: Vec<Coord> = Vec::new();
+/// One code line rewritten: where the references go, the new text, and what each cites. Returns None when the line
+/// is unsafe to touch (a coordinate sitting in real code, an unterminated literal) so the caller leaves it and
+/// reports it instead.
+#[derive(Debug, Clone)]
+pub struct CodeRewrite {
+    pub refs: Vec<CodeRef>,
+    pub line: String,
+    pub tokens: Vec<String>,
+}
+
+/// A short, stable tag for a code-line coordinate. Superseded for code keys by the compact `cN` id in
+/// migrate_file (see max_code_ord): the target-plus-line form was up to 27 characters and forced 106 code lines
+/// over the 100-column limit. Kept for the shape vocabulary a reviewer recognises in a register row.
+#[allow(dead_code)]
+fn code_tag(coord: &Coord) -> String {
+    let base = coord
+        .target
+        .as_deref()
+        .and_then(|t| t.rsplit('/').next())
+        .unwrap_or("coord")
+        .trim_end_matches(".rs")
+        .to_string();
+    let mut s: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while s.len() > 24 && s.ends_with('-') {
+        s.pop();
+    }
+    s.truncate(24);
+    if s.is_empty() {
+        s = "coord".to_string();
+    }
+    format!("{s}-{}", coord.line)
+}
+
+/// Rewrite the inert coordinates a code line carries into register references: the literals stay, and each
+/// coordinate's text is replaced by `[key]`. `next_key` is called once per coordinate, so a line with three
+/// citations yields three register entries (one coordinate per line) and leaves no dangling punctuation where a
+/// collapsed coordinate used to sit. Returns None when the line is unsafe to touch (a coordinate sitting in real
+/// code, an unterminated literal) so the caller leaves it and reports it instead. `fallback` is the coordinate a
+/// bare `:NNNN` inherits, so it must be a resolvable path (`rel`), while the *name* comes from `next_key`.
+pub fn migrate_code_line(
+    raw: &str,
+    fallback: &str,
+    info: &LineInfo,
+    next_key: &mut dyn FnMut(&Coord) -> String,
+) -> Option<CodeRewrite> {
+    let mut found: Vec<(usize, usize, Coord)> = Vec::new();
     let mut last_file: Option<String> = None;
-    let mut kept: Vec<(usize, usize)> = Vec::new();
     for m in coord_re().captures_iter(raw) {
-        let s = m.get(0).unwrap();
+        // Rewrite the *core* of the match, not the whole thing. The grammar carries backticks as optional glue, and
+        // swallowing them would flip a line's backtick parity, which is what the old parity refusal was really
+        // protecting. With the glue left in place, `` `arena.hpp:1272` `` becomes `` `[arena-hpp-1272-1]` `` and
+        // every delimiter on the line is untouched by construction.
+        let Some(core) = core_span(raw, &m) else {
+            continue;
+        };
         // Only a coordinate that is already inert text moves. One sitting in code is a range or an index, and
         // it is not a citation no matter how coordinate-shaped it looks.
-        if context_at(&layout, s.start()) == CodeContext::InCode {
+        if context_at(info, core.0) == CodeContext::Bare {
             continue;
         }
         if let Some(f) = m.name("file") {
@@ -531,49 +783,140 @@ pub fn migrate_code_line(raw: &str, scope: &str, next_key: &mut dyn FnMut() -> S
         } else {
             continue;
         };
-        let target = last_file.clone().unwrap_or_else(|| scope.to_string());
-        coords.push(Coord { target: Some(target), line, end });
-        kept.push((s.start(), s.end()));
+        let target = last_file.clone().unwrap_or_else(|| fallback.to_string());
+        found.push((
+            core.0,
+            core.1,
+            Coord {
+                target: Some(target),
+                line,
+                end,
+            },
+        ));
     }
-    if coords.is_empty() {
+    if found.is_empty() {
         return None;
     }
-    // Dry run with a placeholder key first: a line that cannot be rewritten safely must not cost a sequence
-    // number, or the register and the generated names drift apart on retry.
-    let probe = splice(raw, &kept, "[X]");
-    if !delimiters_balanced(raw, &probe) {
-        return None;
-    }
-    let key = next_key();
-    let rebuilt = splice(raw, &kept, &format!("[{key}]"));
-    if !delimiters_balanced(raw, &rebuilt) {
-        return None;
-    }
-    let mut tokens: Vec<String> = Vec::new();
-    let bare = coord_re().replace_all(rebuilt.as_str(), "").to_string();
-    for cap in ident_re().find_iter(bare.as_str()) {
-        let w = cap.as_str().to_string();
-        if w.len() >= 2 && !w.chars().all(|c| c.is_ascii_digit()) && !tokens.contains(&w) {
-            tokens.push(w);
-        }
-    }
-    Some(CodeRewrite { key, line: rebuilt, coords, tokens })
-}
-
-/// Replace each coordinate match: the first becomes the reference, later ones collapse so one line yields one
-/// register entry.
-fn splice(raw: &str, kept: &[(usize, usize)], reference: &str) -> String {
-    let mut out = String::new();
+    // Dry run with a placeholder first: a line that cannot be rewritten safely must not cost sequence numbers, or
+    // the register and the generated names drift apart on retry. `[X]` carries no delimiter, so this probe checks
+    // exactly what the real splice would.
+    let mut probe = String::new();
     let mut cursor = 0usize;
-    for (i, (start, end)) in kept.iter().enumerate() {
-        out.push_str(&raw[cursor..*start]);
-        if i == 0 {
-            out.push_str(reference);
-        }
+    for (start, end, _) in &found {
+        probe.push_str(&raw[cursor..*start]);
+        probe.push_str("[X]");
         cursor = *end;
     }
-    out.push_str(&raw[cursor..]);
-    out
+    probe.push_str(&raw[cursor..]);
+    if !delimiters_balanced(raw, &probe) {
+        // Unreachable for a core-span splice (no delimiter character is ever inside a core), so reaching it means
+        // the grammar matched something it should not have. Refusing the line and reporting it is the honest
+        // response, not a silent rewrite.
+        return None;
+    }
+    // One reference per coordinate, in order. Splicing into the cores leaves every surrounding byte alone.
+    let keys: Vec<String> = found.iter().map(|(_, _, c)| next_key(c)).collect();
+    let mut line_out = String::new();
+    let mut cursor = 0usize;
+    for (i, (start, end, _)) in found.iter().enumerate() {
+        line_out.push_str(&raw[cursor..*start]);
+        line_out.push_str(&format!("[{}]", keys[i]));
+        cursor = *end;
+    }
+    line_out.push_str(&raw[cursor..]);
+    if !delimiters_balanced(raw, &line_out) {
+        return None;
+    }
+    // Tokens for a coordinate are the identifiers on the line minus the coordinate text itself, so the register
+    // row still names the symbols a reviewer needs to recognise the claim.
+    let bare = coord_re().replace_all(raw, "").to_string();
+    let mut shared: Vec<String> = Vec::new();
+    for cap in ident_re().find_iter(bare.as_str()) {
+        let w = cap.as_str().to_string();
+        if w.len() >= 2 && !w.chars().all(|c| c.is_ascii_digit()) && !shared.contains(&w) {
+            shared.push(w);
+        }
+    }
+    let refs = found
+        .iter()
+        .enumerate()
+        .map(|(i, (_, _, c))| CodeRef {
+            key: keys[i].clone(),
+            coord: c.clone(),
+            tokens: shared.clone(),
+        })
+        .collect();
+    Some(CodeRewrite {
+        refs,
+        line: line_out,
+        tokens: shared,
+    })
+}
+
+/// The coordinate text itself, excluding the backtick glue the grammar may have taken. Splicing this range keeps
+/// every quote, backtick, and apostrophe on the line byte-identical, which is what makes a code-line rewrite safe
+/// without a parity heuristic.
+///
+/// A bare coordinate keeps its leading colon inside the core, because the colon is citation text rather than markup:
+/// leaving it behind renders `// :[key]` where the source read `// :66`. The colon is only taken when the byte is
+/// genuinely a colon, so a backtick that the grammar matched as glue stays put.
+fn core_span(raw: &str, m: &regex::Captures) -> Option<(usize, usize)> {
+    let lo = match m.name("file") {
+        Some(f) => f.start(),
+        None => {
+            let b1 = m.name("b1")?;
+            let prev = b1.start().checked_sub(1)?;
+            if raw.as_bytes().get(prev) == Some(&b':') {
+                prev
+            } else {
+                b1.start()
+            }
+        }
+    };
+    let hi = ["l2", "b2", "l1", "b1"]
+        .iter()
+        .filter_map(|n| m.name(n))
+        .map(|x| x.end())
+        .max()?;
+    (hi > lo).then_some((lo, hi))
+}
+
+/// Highest sequence already used per tag, read from the keys an existing register holds for one file.
+fn seed_seq(entries: Option<&Vec<Entry>>, stem: &str) -> BTreeMap<String, usize> {
+    let mut seq = BTreeMap::new();
+    let Some(entries) = entries else { return seq };
+    for e in entries {
+        let Some(rest) = e.key.strip_prefix(&format!("{stem}-")) else {
+            continue;
+        };
+        let Some((tag, n)) = rest.rsplit_once('-') else {
+            continue;
+        };
+        let Ok(n) = n.parse::<usize>() else { continue };
+        let slot = seq.entry(tag.to_string()).or_insert(0);
+        if n > *slot {
+            *slot = n;
+        }
+    }
+    seq
+}
+
+/// Largest ordinal already used by a compact `cN` key, so a re-run continues the sequence instead of re-allocating
+/// a live id. Compact because the register keys carry the file name twice (`arena_test-arena-test-827-1` is 27
+/// characters), which pushed every reference in a string literal past the crate's 100-column limit: 106 lines
+/// changed their *shape* under `cargo fmt` purely to fit a citation id. Readability is the register document's job,
+/// which prints target, lines, and tokens per row; the id only needs to be unique and stable. Code references live
+/// in strings and comments where wrapping is impossible or changes semantics, so the id is the short one.
+fn max_code_ord(reg: &BTreeMap<String, Vec<Entry>>) -> usize {
+    reg.values()
+        .flatten()
+        .filter_map(|e| {
+            e.key
+                .strip_prefix('c')
+                .and_then(|n| n.parse::<usize>().ok())
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Migrate one file's text. None when nothing changed. Asserts line-count preservation: the contract is an
@@ -585,15 +928,25 @@ pub fn migrate_file(
     rep: &mut MigrateReport,
 ) -> Option<String> {
     let stem = stem_for(rel);
+    // Ordinal counter for compact keys. Every branch that consumes it seeds from the register first (see
+    // max_code_ord), because reg grows as entries are pushed within one file's pass and any seed taken here
+    // would go stale on the next line. Declared without a value so there is no dead initialiser.
+    let mut code_ord;
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut scope = "top".to_string();
-    let mut seq: BTreeMap<String, usize> = BTreeMap::new();
+    // Seed the per-tag counters from the keys this file already holds. migrate appends to an existing
+    // register, so a counter that starts at zero re-allocates a live key (abi-lib-top-1 twice), which is a
+    // duplicate macro_rules! name and a hard compile error in the test build, not a cosmetic clash.
+    let mut seq: BTreeMap<String, usize> = seed_seq(reg.get(rel), stem.as_str());
     let mut last_file: Option<String> = None;
     let mut prev_key: Option<String> = None;
     let mut prev_open_range = false;
     let mut in_fence = false;
     let mut changed = false;
+    // File-level literal state, so a coordinate inside a backslash-continued or multi-line string is recognised as
+    // inert text instead of being refused because its own line does not balance quotes.
+    let infos = scan_lines(&lines);
 
     for (idx, raw) in lines.iter().enumerate() {
         rep.lines_scanned += 1;
@@ -606,18 +959,52 @@ pub fn migrate_file(
             continue;
         }
         if in_fence {
-            if carries_coordinate(raw) {
-                rep.fenced_left += 1;
+            // A coordinate in a fence comment moves to the register; one in the example statement stays, because
+            // rewriting it would change the code being shown. classify_lines applies the same test, so the gate and
+            // the migration cannot disagree. The target is the file the surrounding prose was citing (`last_file`),
+            // which is what a bare `:66` inside this example means; falling back to `rel` would claim line 66 of the
+            // Rust file. The key is a compact `cN` id from the same counter a code line uses (see max_code_ord).
+            let mut migrated = false;
+            if carries_coordinate(raw)
+                && let Some(info) = fence_comment_info(raw)
+            {
+                let fallback = last_file.clone().unwrap_or_else(|| rel.to_string());
+                code_ord = max_code_ord(reg);
+                let mut make = |_c: &Coord| {
+                    code_ord += 1;
+                    format!("c{code_ord}")
+                };
+                if let Some(rw) = migrate_code_line(raw, fallback.as_str(), &info, &mut make) {
+                    rep.coords += rw.refs.len();
+                    rep.code_lines_migrated += 1;
+                    for r in &rw.refs {
+                        reg.entry(rel.to_string()).or_default().push(Entry {
+                            key: r.key.clone(),
+                            source_file: rel.to_string(),
+                            source_line: idx + 1,
+                            coords: vec![r.coord.clone()],
+                            tokens: r.tokens.clone(),
+                        });
+                    }
+                    out.push(rw.line);
+                    changed = true;
+                    migrated = true;
+                }
             }
-            out.push(raw.to_string());
+            if !migrated {
+                if carries_coordinate(raw) {
+                    rep.fenced_left += 1;
+                }
+                out.push(raw.to_string());
+            }
             continue;
         }
         // Scope follows the last signature seen; a doc block above an item gets top until one appears.
         // Keys need only be stable and readable, not exact.
-        if marker.is_none() {
-            if let Some(caps) = scope_re().captures(raw) {
-                scope = caps[1].to_string();
-            }
+        if marker.is_none()
+            && let Some(caps) = scope_re().captures(raw)
+        {
+            scope = caps[1].to_string();
         }
         if raw.contains("citation-check:ignore") {
             rep.ignored_lines += 1;
@@ -633,18 +1020,36 @@ pub fn migrate_file(
             let body = raw[body_start.min(raw.len())..].trim();
             if prev_open_range && range_tail_line(body).is_some() {
                 let (start, end) = range_tail_line(body).unwrap();
-                if let Some(e) = reg.get_mut(rel).and_then(|v| v.iter_mut().rev().find(|e| Some(&e.key) == prev_key.as_ref())) {
-                    e.coords.push(Coord { target: last_file.clone(), line: start, end });
+                if let Some(e) = reg.get_mut(rel).and_then(|v| {
+                    v.iter_mut()
+                        .rev()
+                        .find(|e| Some(&e.key) == prev_key.as_ref())
+                }) {
+                    e.coords.push(Coord {
+                        target: last_file.clone(),
+                        line: start,
+                        end,
+                    });
                     rep.coords += 1;
                 }
                 let (indent, m) = marker.unwrap_or((0, "//"));
-                out.push(format!("{}{} register: [{}]", " ".repeat(indent), m, prev_key.clone().unwrap_or_default()).trim_end().to_string());
+                out.push(
+                    format!(
+                        "{}{} register: [{}]",
+                        " ".repeat(indent),
+                        m,
+                        prev_key.clone().unwrap_or_default()
+                    )
+                    .trim_end()
+                    .to_string(),
+                );
                 rep.lines_rewritten += 1;
                 changed = true;
                 prev_open_range = false;
                 continue;
             }
-            prev_open_range = body_of.trim_end().ends_with('-') || body_of.trim_end().ends_with("- ");
+            prev_open_range =
+                body_of.trim_end().ends_with('-') || body_of.trim_end().ends_with("- ");
             out.push(raw.to_string());
             continue;
         }
@@ -653,24 +1058,27 @@ pub fn migrate_file(
             // coordinate sitting in a string literal or a trailing comment is moved too: the literal stays,
             // its coordinate text becomes a register reference the macro expands to a doc comment. The
             // rewrite refuses anything whose literals it cannot parse, and those lines are reported.
-            let tag = scope_tag(raw.trim());
-            let mut make = || {
-                let n = seq.entry(tag.clone()).and_modify(|v| *v += 1).or_insert(1);
-                format!("{stem}-{tag}-{n}")
+            // Compact ids inside string literals and trailing comments, for the width reason in max_code_ord.
+            code_ord = max_code_ord(reg);
+            let mut make = |_c: &Coord| {
+                code_ord += 1;
+                format!("c{code_ord}")
             };
-            match migrate_code_line(raw, rel, &mut make) {
+            match migrate_code_line(raw, rel, &infos[idx], &mut make) {
                 Some(rw) => {
-                    // No ambiguity count here: migrate_code_line resolves an unnamed bare target to the
-                    // file's own path, which is what the surrounding prose means by arena.rs:NNNN anyway.
-                    rep.coords += rw.coords.len();
+                    // No ambiguity count here: a coordinate with no file of its own resolves to the tag, which is
+                    // what the surrounding prose means by arena.rs:NNNN anyway.
+                    rep.coords += rw.refs.len();
                     rep.code_lines_migrated += 1;
-                    reg.entry(rel.to_string()).or_default().push(Entry {
-                        key: rw.key.clone(),
-                        source_file: rel.to_string(),
-                        source_line: idx + 1,
-                        coords: rw.coords,
-                        tokens: rw.tokens,
-                    });
+                    for r in &rw.refs {
+                        reg.entry(rel.to_string()).or_default().push(Entry {
+                            key: r.key.clone(),
+                            source_file: rel.to_string(),
+                            source_line: idx + 1,
+                            coords: vec![r.coord.clone()],
+                            tokens: r.tokens.clone(),
+                        });
+                    }
                     out.push(rw.line);
                     changed = true;
                     prev_key = None;
@@ -678,7 +1086,8 @@ pub fn migrate_file(
                 }
                 None => {
                     rep.code_lines_skipped += 1;
-                    rep.left_code.push((rel.to_string(), idx + 1, raw.trim().to_string()));
+                    rep.left_code
+                        .push((rel.to_string(), idx + 1, raw.trim().to_string()));
                     prev_open_range = false;
                     out.push(raw.to_string());
                 }
@@ -689,7 +1098,8 @@ pub fn migrate_file(
             // Block comments need manual care around the closing delimiter. The API files use line
             // comments only (measured before writing this), so this is a guard, not a path.
             rep.fenced_left += 1;
-            rep.left_block.push((rel.to_string(), idx + 1, raw.trim().to_string()));
+            rep.left_block
+                .push((rel.to_string(), idx + 1, raw.trim().to_string()));
             out.push(raw.to_string());
             continue;
         }
@@ -699,6 +1109,11 @@ pub fn migrate_file(
         // The body starts after the marker (collapsing the line before it would eat the space after ///).
         let body_start = indent + marker.len();
         let body = &raw[body_start.min(raw.len())..];
+        // tidy_prose trims, which would flatten the deliberate indentation of a hanging doc paragraph
+        // (`///    push's mutations ...` at arena.rs:7120) to a single space. Capture it before rewriting so the
+        // line is reconstructed with the same layout it had; when it is one space, as in nearly every comment,
+        // the reconstruction below is byte-identical to the old formatting call.
+        let lead = &body[..body.len() - body.trim_start_matches(' ').len()];
         let mut coords: Vec<Coord> = Vec::new();
         let mut rebuilt = String::new();
         let mut cursor = 0usize;
@@ -728,17 +1143,21 @@ pub fn migrate_file(
                     rep.ambiguous_bare += 1;
                 }
             }
-            // The first coordinate's position becomes the key; later ones leave nothing behind, so a
-            // multi-coordinate sentence collapses to one readable reference.
+            // Every coordinate on the line becomes the same key reference, and the entry holds all of them in
+            // order. Dropping the later ones (the earlier behaviour) deleted text between them and left broken
+            // prose such as `([runs-get-1] /)` where the source said `(`:103-106` / `:118-122`)`. One key per line
+            // keeps the reference readable; replacing each position keeps the punctuation honest.
             if key.is_none() {
                 // Counted per tag, not per raw scope: two long item names that truncate to the same tag share a
                 // sequence, because keys have to be unique for the generated macro names to be unique.
                 let tag = scope_tag(&scope);
                 let n = seq.entry(tag.clone()).and_modify(|v| *v += 1).or_insert(1);
-                let k = format!("{stem}-{tag}-{n}");
-                rebuilt.push_str(&format!("[{k}]"));
-                key = Some(k);
+                key = Some(format!("{stem}-{tag}-{n}"));
             }
+            rebuilt.push_str(&format!(
+                "[{}]",
+                key.clone().expect("set immediately above")
+            ));
         }
         rebuilt.push_str(&body[cursor..]);
         rep.coords += coords.len();
@@ -747,17 +1166,19 @@ pub fn migrate_file(
         let prose = tidy_prose(&rebuilt);
         // Prose can lose the key when it collapses to punctuation; re-attach it so every migrated line
         // names its register entry.
-        let shown = if prose.contains(&format!("[{key}]")) && prose.chars().any(|c| c.is_alphanumeric()) {
-            prose.clone()
-        } else if prose.chars().any(|c| c.is_alphanumeric()) {
-            format!("{prose} [{key}]")
-        } else {
-            format!("register: [{key}]")
-        };
+        let shown =
+            if prose.contains(&format!("[{key}]")) && prose.chars().any(|c| c.is_alphanumeric()) {
+                prose.clone()
+            } else if prose.chars().any(|c| c.is_alphanumeric()) {
+                format!("{prose} [{key}]")
+            } else {
+                format!("register: [{key}]")
+            };
         let mut entry_tokens: Vec<String> = Vec::new();
         for cap in ident_re().find_iter(prose.replace(&format!("[{key}]"), "").as_str()) {
             let w = cap.as_str().to_string();
-            if w.len() >= 2 && !w.chars().all(|c| c.is_ascii_digit()) && !entry_tokens.contains(&w) {
+            if w.len() >= 2 && !w.chars().all(|c| c.is_ascii_digit()) && !entry_tokens.contains(&w)
+            {
                 entry_tokens.push(w);
             }
         }
@@ -769,7 +1190,12 @@ pub fn migrate_file(
             tokens: entry_tokens,
         });
 
-        out.push(format!("{}{} {}", " ".repeat(indent), marker, shown).trim_end().to_string());
+        let line_out = if lead.is_empty() {
+            format!("{}{} {}", " ".repeat(indent), marker, shown)
+        } else {
+            format!("{}{}{}{}", " ".repeat(indent), marker, lead, shown)
+        };
+        out.push(line_out.trim_end().to_string());
         rep.lines_rewritten += 1;
         changed = true;
         prev_key = Some(key);
@@ -803,7 +1229,10 @@ pub fn render_register(existing: &str, reg: &BTreeMap<String, Vec<Entry>>) -> St
         block.push_str(&format!("\n## {file}\n"));
         for e in entries {
             block.push_str(&format!("\n### {}\n", e.key));
-            block.push_str(&format!("source {} line {}\n", e.source_file, e.source_line));
+            block.push_str(&format!(
+                "source {} line {}\n",
+                e.source_file, e.source_line
+            ));
             for c in &e.coords {
                 block.push_str(&format!("{}\n", c.render()));
             }
@@ -814,7 +1243,9 @@ pub fn render_register(existing: &str, reg: &BTreeMap<String, Vec<Entry>>) -> St
     }
     block.push_str(END);
     match (existing.find(BEGIN), existing.find(END)) {
-        (Some(a), Some(b)) if b > a => format!("{}{}{}", &existing[..a], block, &existing[b + END.len()..]),
+        (Some(a), Some(b)) if b > a => {
+            format!("{}{}{}", &existing[..a], block, &existing[b + END.len()..])
+        }
         _ => format!("{block}\n"),
     }
 }
@@ -874,7 +1305,11 @@ pub fn parse_register(text: &str) -> BTreeMap<String, Vec<Entry>> {
         if whole.start() != 0 || whole.end() != t.len() {
             continue;
         }
-        let mut c = Coord { target: None, line: 0, end: None };
+        let mut c = Coord {
+            target: None,
+            line: 0,
+            end: None,
+        };
         if let Some(f) = m.name("file") {
             c.target = Some(f.as_str().to_string());
         }
@@ -899,7 +1334,11 @@ pub fn parse_register(text: &str) -> BTreeMap<String, Vec<Entry>> {
 pub fn macro_name(key: &str) -> String {
     let mut out = String::from("cite_");
     for ch in key.chars() {
-        out.push(if ch.is_ascii_alphanumeric() { ch.to_ascii_lowercase() } else { '_' });
+        out.push(if ch.is_ascii_alphanumeric() {
+            ch.to_ascii_lowercase()
+        } else {
+            '_'
+        });
     }
     out
 }
@@ -908,11 +1347,32 @@ pub fn macro_name(key: &str) -> String {
 /// inert token strings. No backticks anywhere, one coordinate per line.
 pub fn render_macros(reg: &BTreeMap<String, Vec<Entry>>) -> String {
     let mut s = String::new();
-    s.push_str("// Generated from citation-register-sam/register-sam.md by fib-register-sam build.\n");
-    s.push_str("// Tracked in git. Regenerate rather than hand-edit; register_gate_sam fails on drift.\n");
+    s.push_str(
+        "// Generated from citation-register-sam/register-sam.md by fib-register-sam build.\n",
+    );
+    s.push_str(
+        "// Tracked in git. Regenerate rather than hand-edit; register_gate_sam fails on drift.\n",
+    );
     s.push_str("// Attached under cfg(test) by fibmalloc-core/src/lib.rs, so no coordinate and no inert token\n");
     s.push_str("// here reaches a debug or release build of the library. One macro per register entry, one\n");
     s.push_str("// coordinate per line, no backticks (owner directives, 23 Dec 2026).\n");
+    // Emitted, not just a comment here, because the hazard belongs where a reader of the generated file sees it.
+    // No backticks: the owner's no-backtick rule covers this file, and register_backticks counts them.
+    s.push_str("//\n");
+    s.push_str("// Line-count note: migration keeps every file's line count because docs cite coordinates as\n");
+    s.push_str("// file.rs:NNNN. A ref token has a different width than the coordinate it replaced, so cargo\n");
+    s.push_str("// fmt prefers another shape for a handful of migrated source lines and reports the difference as\n");
+    s.push_str(
+        "// fmt drift, which the gate runner documents as non-fatal on purpose. Silencing it by\n",
+    );
+    s.push_str("// reformatting would join or split lines and move every number below the change, which breaks\n");
+    s.push_str("// the anchors this register exists to protect. So after any deliberate reformat commit, the fix\n");
+    s.push_str("// is to re-derive the register (reset --force, then migrate), never to run cargo fmt over a\n");
+    s.push_str("// migrated tree. Each macro below also carries rustfmt::skip for the same disagreement: the\n");
+    s.push_str("// one-coordinate-per-line rule is not a shape cargo fmt preserves, and the file-level inner\n");
+    s.push_str(
+        "// form is unavailable because a custom inner attribute is E0658 on this toolchain.\n",
+    );
     // `#[macro_export]` is what makes a key reachable from any module of the crate regardless of declaration
     // order (a `#[macro_use] mod` would be textually scoped, and lib.rs declares the modules above the attach),
     // and export means public, which means `missing_docs` fires on 2444 generated names. The macro *is* its
@@ -927,6 +1387,7 @@ pub fn render_macros(reg: &BTreeMap<String, Vec<Entry>>) -> String {
             }
             s.push_str(&format!(
                 r###"
+#[rustfmt::skip]
 #[macro_export]
 macro_rules! {name} {{
     () => {{
@@ -1083,6 +1544,30 @@ pub struct SurfaceReport {
     pub orphans: usize,
     /// Entries whose recorded source line moved and was re-anchored by a clean run.
     pub reanchored: usize,
+    /// Register keys used by more than one entry. A duplicate key is a duplicate macro_rules! name, which is a
+    /// hard compile error in the test build, so the audit names it instead of leaving it to rustc.
+    pub duplicate_keys: Vec<String>,
+    /// Coordinates whose target line is past the end of a target file that exists on disk. This is the check the
+    /// citation screens used to run over the source prose; because the register is excluded from those screens,
+    /// the audit has to do it here or the migration silently loses gate power (AGENTS.md section 10).
+    pub coord_out_of_range: Vec<String>,
+    /// Coordinates whose stated target is too short for the line, but which some *other* file named anywhere in
+    /// the register can hold. The register inherits a bare continuation's file from the last name on the line, and
+    /// that inheritance is a guess, so the retired screens graded a missed guess as `ANCHOR_MISS`: counted, printed,
+    /// never fatal (arena.rs recorded 340 of them, with `unanchored=0 range_fail=0`). A hard-fatal register audit
+    /// that skipped this rung would fail on 245 lines the old gate waved through, which is a policy change dressed
+    /// up as a check.
+    pub coord_anchor_miss: usize,
+    /// Coordinates whose target file is not present in either root, so no line bound can be asserted. Upstream
+    /// headers live outside both repositories, exactly as the citation screen's `Kind::External` bucket says, so
+    /// these are counted and reported rather than failed. The count bounds what a green audit proved.
+    pub coord_unverified: usize,
+    /// Coordinates with no target file at all (a bare `:NNN` that opened an entry). Same reason as above: they
+    /// are inert without a file to anchor them to.
+    pub coord_unresolved: usize,
+    /// Backticks in the register document. The macro surface is checked for these; the register is the other
+    /// half of the surface the owner said must carry none.
+    pub register_backticks: usize,
     /// Every migrated file kept its line count, so no coordinate below a rewrite shifted.
     pub line_count_stable: bool,
 }
@@ -1098,7 +1583,8 @@ impl SurfaceReport {
     fn push_site(&mut self, rel: &str, idx: usize, kind: &str, text: &str) {
         let raw = text.lines().nth(idx).unwrap_or("").trim();
         let cut: String = raw.chars().take(120).collect();
-        self.left_sites.push(format!("{rel}:{} {kind} {cut}", idx + 1));
+        self.left_sites
+            .push(format!("{rel}:{} {kind} {cut}", idx + 1));
     }
 }
 
@@ -1168,7 +1654,16 @@ pub fn refresh(roots: &Roots, reg: &BTreeMap<String, Vec<Entry>>) -> std::io::Re
 
 fn counts(reg: &BTreeMap<String, Vec<Entry>>, rep: &mut SurfaceReport) {
     rep.entries = reg.values().map(|v| v.len()).sum();
-    rep.coords = reg.values().flat_map(|v| v.iter().map(|x| x.coords.len())).sum();
+    rep.coords = reg
+        .values()
+        .flat_map(|v| v.iter().map(|x| x.coords.len()))
+        .sum();
+    let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for e in reg.values().flatten() {
+        if !seen.insert(e.key.as_str()) && !rep.duplicate_keys.contains(&e.key) {
+            rep.duplicate_keys.push(e.key.clone());
+        }
+    }
 }
 
 /// Migrate the named files (an empty list means the whole API surface): rewrite coordinates out of the
@@ -1181,8 +1676,10 @@ pub fn migrate_surface(roots: &Roots, rels: &[String]) -> std::io::Result<Surfac
         rels.to_vec()
     };
     let mut reg = load_register(roots);
-    let mut rep = SurfaceReport::default();
-    rep.line_count_stable = true;
+    let mut rep = SurfaceReport {
+        line_count_stable: true,
+        ..Default::default()
+    };
     for rel in &targets {
         let path = roots.lib.join(rel);
         if !path.is_file() {
@@ -1221,10 +1718,16 @@ pub fn build(roots: &Roots) -> std::io::Result<SurfaceReport> {
 
 /// Audit the surface against the policy: no forbidden coordinates in sources, macros in sync with the
 /// register, macro content inert, module attached for the test build. Nothing is written.
-pub fn check_surface(roots: &Roots, reg: &BTreeMap<String, Vec<Entry>>) -> std::io::Result<SurfaceReport> {
-    let mut rep = SurfaceReport::default();
-    // A check moves no code, so line numbers are trivially stable; the field only distinguishes a migration.
-    rep.line_count_stable = true;
+pub fn check_surface(
+    roots: &Roots,
+    reg: &BTreeMap<String, Vec<Entry>>,
+) -> std::io::Result<SurfaceReport> {
+    let mut rep = SurfaceReport {
+        line_count_stable: true,
+        ..Default::default()
+    };
+    // A check moves no code, so line numbers are trivially stable; the field only distinguishes a
+    // migration, and this function writes nothing.
     counts(reg, &mut rep);
     for rel in API_FILES {
         let path = roots.lib.join(rel);
@@ -1263,15 +1766,17 @@ pub fn check_surface(roots: &Roots, reg: &BTreeMap<String, Vec<Entry>>) -> std::
     }
     let want = render_macros(reg);
     rep.macro_in_sync = roots.macros().is_file() && read(&roots.macros())? == want;
-    rep.attached = roots
-        .core_lib()
-        .is_file()
+    rep.attached = roots.core_lib().is_file()
         && read(&roots.core_lib())?.contains("mod citation_register_sam;");
     if roots.macros().is_file() {
         let m = read(&roots.macros())?;
         rep.macro_backticks = m.matches('`').count();
         rep.macro_coordinate_lines = m.lines().filter(|l| carries_coordinate(l)).count();
     }
+    // The register is excluded from the citation, quote, and bare screens, so this is the only place its
+    // coordinates get range-checked. Without it the migration would trade live citations for inert text that
+    // no gate ever validates.
+    validate_coords(roots, reg, &mut rep)?;
     Ok(rep)
 }
 
@@ -1284,6 +1789,177 @@ pub fn attach(roots: &Roots) -> std::io::Result<bool> {
     }
     std::fs::write(roots.core_lib(), new)?;
     Ok(true)
+}
+
+/// Paths for every file name under either root, so a register coordinate that names only a basename
+/// (`arena.hpp`, `config.rs`) can be resolved the way the citation screens resolve a bare candidate. The
+/// register is excluded from those screens, so without this its 3,358 coordinates would be inert text that
+/// no gate ever range-checks, which is precisely the silent coverage loss AGENTS.md section 10 keeps warning
+/// about.
+fn name_index(roots: &Roots) -> BTreeMap<String, Vec<std::path::PathBuf>> {
+    let mut idx: BTreeMap<String, Vec<std::path::PathBuf>> = BTreeMap::new();
+    for root in [&roots.lib, &roots.ws] {
+        let mut it = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n != "target" && n != ".git" && n != "scratch"
+        });
+        while let Some(Ok(e)) = it.next() {
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            idx.entry(name).or_default().push(e.into_path());
+        }
+    }
+    idx
+}
+
+fn line_count_of(path: &std::path::Path) -> Option<usize> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|t| t.lines().count())
+}
+
+/// Candidate paths for one coordinate target: a target with a separator is repo-relative, a bare name goes
+/// through the basename index. Shared by the check and its recovery retry so both see the same candidates.
+fn resolve_target(
+    roots: &Roots,
+    idx: &BTreeMap<String, Vec<std::path::PathBuf>>,
+    target: &str,
+) -> Vec<std::path::PathBuf> {
+    let direct: Vec<std::path::PathBuf> = if target.contains('/') {
+        vec![roots.lib.join(target), roots.ws.join(target)]
+    } else {
+        Vec::new()
+    }
+    .into_iter()
+    .filter(|p| p.is_file())
+    .collect();
+    if !direct.is_empty() {
+        return direct;
+    }
+    let base = target.rsplit('/').next().unwrap_or(target).to_string();
+    idx.get(&base).cloned().unwrap_or_default()
+}
+
+/// Line count of a path, memoised. A file that cannot be read counts as zero, which keeps it from "holding" any
+/// coordinate.
+fn line_len(lens: &mut BTreeMap<String, usize>, path: &std::path::Path) -> usize {
+    let key = path.to_string_lossy().to_string();
+    if let Some(n) = lens.get(&key) {
+        return *n;
+    }
+    let n = line_count_of(path).unwrap_or(0);
+    lens.insert(key, n);
+    n
+}
+
+/// Range-check every coordinate the register holds, and count backticks in the register document.
+///
+/// A coordinate is hard-failed when some candidate file exists and none of them is long enough to hold the
+/// line, mirroring the screens' `Kind::OutOfRange`. A coordinate whose target name is absent from both roots is
+/// counted as unverified rather than failed: the upstream headers (arena.hpp and the rest) are not vendored on
+/// this machine, and the screens already classify those as soft `Kind::External`. The distinction is what makes
+/// a green result mean something: it says which coordinates were actually checked.
+pub fn validate_coords(
+    roots: &Roots,
+    reg: &BTreeMap<String, Vec<Entry>>,
+    rep: &mut SurfaceReport,
+) -> std::io::Result<()> {
+    let idx = name_index(roots);
+    let mut lens: BTreeMap<String, usize> = BTreeMap::new();
+    // The recovery pool, per source file: every target that file's own entries name. The retired screen recovered
+    // among the files cited in the same document (`pass1` built `names` per file), and that scope is what keeps
+    // recovery a second opinion rather than a get-out-of-jail card over the whole repository.
+    let mut doc_targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entries in reg.values() {
+        for e in entries {
+            let v = doc_targets.entry(e.source_file.clone()).or_default();
+            for c in &e.coords {
+                if let Some(t) = &c.target {
+                    v.push(t.clone());
+                }
+            }
+        }
+    }
+    for entries in reg.values() {
+        for e in entries {
+            for c in &e.coords {
+                if c.end.map(|en| en < c.line).unwrap_or(false) {
+                    rep.coord_out_of_range
+                        .push(format!("reversed {}", c.render()));
+                    continue;
+                }
+                let Some(target) = c.target.as_deref() else {
+                    rep.coord_unresolved += 1;
+                    continue;
+                };
+                // A target that carries a path separator is repo-relative; a bare name needs the index.
+                let direct = if target.contains('/') {
+                    vec![roots.lib.join(target), roots.ws.join(target)]
+                } else {
+                    Vec::new()
+                };
+                let mut candidates: Vec<std::path::PathBuf> =
+                    direct.into_iter().filter(|p| p.is_file()).collect();
+                if candidates.is_empty() {
+                    let base = target.rsplit('/').next().unwrap_or(target).to_string();
+                    if let Some(paths) = idx.get(&base) {
+                        candidates = paths.clone();
+                    }
+                }
+                if candidates.is_empty() {
+                    rep.coord_unverified += 1;
+                    continue;
+                }
+                let hi = c.end.unwrap_or(c.line) as usize;
+                let mut known = false;
+                let mut ok = false;
+                for p in &candidates {
+                    let n = line_len(&mut lens, p);
+                    if n > 0 {
+                        known = true;
+                        if hi <= n {
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+                if known && !ok {
+                    // The stated target is too short. Retry against every file this source document cites, exactly
+                    // as the screens' `recover` did: a hit is a mis-attribution (soft ANCHOR_MISS), because the
+                    // number is real and belongs to something; only a miss everywhere is a dead coordinate.
+                    let mut recovered = false;
+                    if let Some(targets) = doc_targets.get(&e.source_file) {
+                        for t in targets {
+                            if t == target {
+                                continue;
+                            }
+                            for p in resolve_target(roots, &idx, t) {
+                                if line_len(&mut lens, &p) >= hi {
+                                    recovered = true;
+                                    break;
+                                }
+                            }
+                            if recovered {
+                                break;
+                            }
+                        }
+                    }
+                    if recovered {
+                        rep.coord_anchor_miss += 1;
+                    } else {
+                        rep.coord_out_of_range
+                            .push(format!("{} (entry {})", c.render(), e.key));
+                    }
+                }
+            }
+        }
+    }
+    if roots.register().is_file() {
+        rep.register_backticks = read(&roots.register())?.matches('`').count();
+    }
+    Ok(())
 }
 
 /// Remove the test-only module declaration from the core library, leaving the register document alone.
@@ -1329,16 +2005,20 @@ pub fn prune(roots: &Roots, reg: &mut BTreeMap<String, Vec<Entry>>) -> (usize, u
                 orphans += 1;
                 return false;
             };
-            if let Some(i) = lines.iter().position(|l| l.contains(&format!("[{}]", e.key))) {
+            if let Some(i) = lines
+                .iter()
+                .position(|l| l.contains(&format!("[{}]", e.key)))
+            {
                 if i + 1 != e.source_line {
                     e.source_line = i + 1;
                     reanchored += 1;
                 }
                 return true;
             }
-            let live = lines.get(e.source_line.saturating_sub(1)).map(|l| {
-                e.coords.iter().any(|c| l.contains(&c.render()))
-            }).unwrap_or(false);
+            let live = lines
+                .get(e.source_line.saturating_sub(1))
+                .map(|l| e.coords.iter().any(|c| l.contains(&c.render())))
+                .unwrap_or(false);
             if !live {
                 orphans += 1;
             }
@@ -1347,6 +2027,52 @@ pub fn prune(roots: &Roots, reg: &mut BTreeMap<String, Vec<Entry>>) -> (usize, u
     }
     reg.retain(|_, v| !v.is_empty());
     (orphans, reanchored)
+}
+
+/// What a reset did. `Refused` names how many entries the sources still reference, and nothing was written.
+pub enum ResetOutcome {
+    Refused(usize),
+    Reset(usize),
+}
+
+/// Empty the register and remove both derived artefacts, for a migration that starts over. This is the state the
+/// sources must be in for `migrate` to be correct: migrate appends, and `seed_seq` reads existing keys to avoid
+/// reusing a name, so a register that does not match the sources yields duplicate macro names. `clean` cannot stand
+/// in for it, because `prune` drops exactly the entries the sources no longer reference and keeps the rest, which is
+/// the half-matched register that breaks a re-migration.
+///
+/// A register whose entries are still referenced by the sources is not half-matched, it is live, and emptying it
+/// would delete the only record of where each coordinate came from, so it is refused unless `force`. That check is
+/// the same substring test `prune` uses, run before anything is written.
+pub fn reset_artefacts(roots: &Roots, force: bool) -> std::io::Result<ResetOutcome> {
+    let reg = load_register(roots);
+    let total: usize = reg.values().map(|v| v.len()).sum();
+    if !force {
+        let mut cache: LineCache = BTreeMap::new();
+        let mut held = 0usize;
+        for entries in reg.values() {
+            for e in entries {
+                if let Some(lines) = file_lines(roots, &mut cache, &e.source_file)
+                    && lines.iter().any(|l| l.contains(&format!("[{}]", e.key)))
+                {
+                    held += 1;
+                }
+            }
+        }
+        if held > 0 {
+            return Ok(ResetOutcome::Refused(held));
+        }
+    }
+    write_register(roots, &BTreeMap::new())?;
+    if roots.macros().is_file() {
+        std::fs::remove_file(roots.macros())?;
+    }
+    let librs = read(&roots.core_lib())?;
+    let new = detach(&librs);
+    if new != librs {
+        std::fs::write(roots.core_lib(), new)?;
+    }
+    Ok(ResetOutcome::Reset(total))
 }
 
 /// Drop orphaned register entries (the citation left the prose), then refresh the artefacts. Returns the
@@ -1380,7 +2106,6 @@ pub fn detach_artefacts(roots: &Roots) -> std::io::Result<usize> {
     Ok(removed)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1389,13 +2114,20 @@ mod tests {
         let mut reg = BTreeMap::new();
         let mut rep = MigrateReport::default();
         let out = migrate_file(rel, text, &mut reg, &mut rep).expect("rewritten");
-        assert_eq!(out.lines().count(), text.lines().count(), "line count must hold");
+        assert_eq!(
+            out.lines().count(),
+            text.lines().count(),
+            "line count must hold"
+        );
         (out, reg)
     }
 
     #[test]
     fn single_coordinate_becomes_key_at_its_own_position() {
-        let (out, reg) = one("fibmalloc-core/src/arena.rs", "    /// Read back at `arena.rs:4260`. Nothing else.\n");
+        let (out, reg) = one(
+            "fibmalloc-core/src/arena.rs",
+            "    /// Read back at `arena.rs:4260`. Nothing else.\n",
+        );
         assert_eq!(out.trim(), "/// Read back at [arena-top-1]. Nothing else.");
         assert!(!carries_coordinate(&out), "{out}");
         let e = &reg["fibmalloc-core/src/arena.rs"][0];
@@ -1414,19 +2146,24 @@ mod tests {
         assert_eq!(r[0], "arena.hpp:23-95", "{r:?}");
         assert_eq!(r[1], "arena.hpp:451", "{r:?}");
         assert_eq!(r[2], "arena.hpp:449", "{r:?}");
-        assert!(!carries_coordinate(&out), "rewritten line must be coordinate-free: {out}");
+        assert!(
+            !carries_coordinate(&out),
+            "rewritten line must be coordinate-free: {out}"
+        );
     }
 
     #[test]
     fn cross_line_range_tail_joins_the_previous_entry() {
-        let src = "/// Spans `arena.rs:7786`-\n/// `7787`.\n";
+        // Fixture text, not a claim about a specific line: the file and numbers are chosen so the citation
+        // screen, which scans this crate's own sources, resolves them against a real in-range file.
+        let src = "/// Spans `arena.rs:4000`-\n/// `4001`.\n";
         let mut reg = BTreeMap::new();
         let mut rep = MigrateReport::default();
         let out = migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep).unwrap();
         assert_eq!(out.lines().count(), 2);
         let e = &reg["fibmalloc-core/src/arena.rs"][0];
         assert_eq!(e.coords.len(), 2, "{:?}", e.coords);
-        assert_eq!(e.coords[1].line, 7787);
+        assert_eq!(e.coords[1].line, 4001);
         assert!(!carries_coordinate(&out));
     }
 
@@ -1448,14 +2185,25 @@ mod tests {
 "###;
         let mut reg = BTreeMap::new();
         let mut rep = MigrateReport::default();
-        let out = migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep).expect("a code line is migrated");
-        assert_eq!(out.lines().count(), src.lines().count(), "line count is preserved");
+        let out = migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep)
+            .expect("a code line is migrated");
+        assert_eq!(
+            out.lines().count(),
+            src.lines().count(),
+            "line count is preserved"
+        );
         assert_eq!(rep.code_lines_migrated, 1, "{rep:?}");
         assert_eq!(rep.code_lines_skipped, 0, "{rep:?}");
         // The literal survives, the coordinate text does not, and the key names the entry.
         let line = out.lines().nth(1).unwrap();
-        assert!(line.contains("see ["), "literal kept with a reference: {line}");
-        assert!(!carries_coordinate(line), "no coordinate left in code: {line}");
+        assert!(
+            line.contains("see ["),
+            "literal kept with a reference: {line}"
+        );
+        assert!(
+            !carries_coordinate(line),
+            "no coordinate left in code: {line}"
+        );
         let e = &reg["fibmalloc-core/src/arena.rs"][0];
         assert_eq!(e.coords.len(), 1);
         assert_eq!(e.coords[0].target.as_deref(), Some("arena.hpp"));
@@ -1463,24 +2211,86 @@ mod tests {
     }
 
     #[test]
-    fn a_code_line_with_unbalanced_or_multiline_literals_is_refused_not_guessed() {
-        // An unterminated literal on the line: the string continues elsewhere, so byte offsets are unknown.
+    fn a_code_line_coordinate_moves_only_when_the_scanner_proves_it_inert() {
+        // Case 1: an unterminated literal opening on this line. The old line-local parser refused it because it
+        // could not find the closing quote. The file-level scanner does not need it: the coordinate sits inside the
+        // literal region, which runs to end of line, and a core-span rewrite leaves the still-unterminated literal
+        // exactly as unbalanced as it was. So this now migrates, and the quote count proves nothing was added.
         let src = "const S: &str = \"arena.hpp:10\n";
         let mut reg = BTreeMap::new();
         let mut rep = MigrateReport::default();
-        migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep);
-        assert_eq!(rep.code_lines_skipped, 1, "refused: {rep:?}");
-        assert!(rep.left_code.iter().any(|(_, l, _)| *l == 1), "{rep:?}");
-        // A match may swallow the backticks around an inline code span, which changes the line's delimiter
-        // parity. The parity guard refuses that shape outright rather than guessing: a refused line stays a
-        // reported leftover and goes to manual care, which is cheaper than a corrupted literal.
+        let out = migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep)
+            .expect("inert text migrates");
+        assert_eq!(rep.code_lines_skipped, 0, "not refused: {rep:?}");
+        assert_eq!(rep.code_lines_migrated, 1, "{rep:?}");
+        assert_eq!(
+            out.matches('"').count(),
+            1,
+            "the unbalanced quote is still unbalanced: {out}"
+        );
+        assert!(!carries_coordinate(&out), "no coordinate left: {out}");
+
+        // Case 2: a line that opens inside a literal carried from an earlier line. The whole line is inert text, so
+        // its coordinate moves too, and neither line gains or loses a delimiter. This is the backslash-continued
+        // shape that left 11 coordinates in the API sources before the scanner existed.
+        let multi =
+            "    reason = \"first is new_small (:439); \\\n    and the rest (:906) is later\";\n";
+        let mut reg = BTreeMap::new();
+        let mut rep = MigrateReport::default();
+        let out = migrate_file("fibmalloc-core/src/arena.rs", multi, &mut reg, &mut rep)
+            .expect("both lines migrate");
+        assert_eq!(
+            out.lines().count(),
+            multi.lines().count(),
+            "line count holds"
+        );
+        assert_eq!(
+            out.matches('"').count(),
+            multi.matches('"').count(),
+            "delimiters untouched"
+        );
+        assert_eq!(rep.code_lines_skipped, 0, "refused: {rep:?}");
+        assert_eq!(
+            reg["fibmalloc-core/src/arena.rs"].len(),
+            2,
+            "one entry per coordinate: {rep:?}"
+        );
+        assert!(!carries_coordinate(&out), "no coordinate left: {out}");
+
+        // Case 3: a coordinate sitting in code is refused, not rewritten. With a LineInfo reporting no string and
+        // no comment, this line's coordinate is code, and in code `:10` could be a slice or bit range: rewriting it
+        // would change the program. It stays a reported leftover so a human moves it deliberately.
+        let free = LineInfo::default();
         let bad = "    let s = `arena.rs:10`;";
-        let rw = migrate_code_line(bad, "arena.rs", &mut || "k-1".to_string());
-        assert!(rw.is_none(), "parity change is refused, not guessed");
-        // A coordinate inside a string literal, by contrast, rewrites: the literal's delimiters survive.
+        let rw = migrate_code_line(bad, "arena.rs", &free, &mut |_| "k-1".to_string());
+        assert!(
+            rw.is_none(),
+            "a coordinate in code is refused, not rewritten"
+        );
+
+        // Case 4: a coordinate inside a terminated literal rewrites, and the literal's delimiters survive. The
+        // LineInfo comes from the scanner rather than a hand-written span, so this also proves the scanner finds
+        // the literal on the line.
         let good = r###"    assert!(x, "see arena.hpp:10");"###;
-        let ok = migrate_code_line(good, "arena.rs", &mut || "k-2".to_string()).expect("a quoted coordinate rewrites");
-        assert!(ok.line.contains(r###""see [k-2]"###), "literal kept: {}", ok.line);
+        let infos = scan_lines(&[good]);
+        assert_eq!(
+            infos[0].spans.len(),
+            1,
+            "scanner finds the literal: {:?}",
+            infos[0]
+        );
+        let ok = migrate_code_line(good, "arena.rs", &infos[0], &mut |_| "k-2".to_string())
+            .expect("a quoted coordinate rewrites");
+        assert!(
+            ok.line.contains(r###""see [k-2]"###),
+            "literal kept: {}",
+            ok.line
+        );
+        assert_eq!(
+            ok.line.matches('"').count(),
+            good.matches('"').count(),
+            "quote parity"
+        );
     }
 
     #[test]
@@ -1490,18 +2300,32 @@ mod tests {
         let mut rep = MigrateReport::default();
         let out = migrate_file("fibmalloc-core/src/arena.rs", src, &mut reg, &mut rep).unwrap();
         assert_eq!(out.lines().count(), src.lines().count());
-        let keys: Vec<String> = reg["fibmalloc-core/src/arena.rs"].iter().map(|e| e.key.clone()).collect();
-        assert_eq!(keys, vec!["arena-allocate-1".to_string(), "arena-free-1".to_string()], "{keys:?}");
+        let keys: Vec<String> = reg["fibmalloc-core/src/arena.rs"]
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["arena-allocate-1".to_string(), "arena-free-1".to_string()],
+            "{keys:?}"
+        );
     }
 
     #[test]
     fn register_roundtrips_and_holds_one_coordinate_per_line() {
-        let (_, reg) = one("fibmalloc-core/src/arena.rs", "/// Back at `arena.rs:4260`-`:4265` and `runs.rs:12`.\n");
+        let (_, reg) = one(
+            "fibmalloc-core/src/arena.rs",
+            "/// Back at `arena.rs:4260`-`:4265` and `runs.rs:12`.\n",
+        );
         let md = render_register("", &reg);
         let again = parse_register(&md);
         let a = &reg["fibmalloc-core/src/arena.rs"][0];
         let b = &again["fibmalloc-core/src/arena.rs"][0];
-        assert_eq!(a.coords, b.coords, "roundtrip: {:?} vs {:?}", a.coords, b.coords);
+        assert_eq!(
+            a.coords, b.coords,
+            "roundtrip: {:?} vs {:?}",
+            a.coords, b.coords
+        );
         let coord_lines = md.lines().filter(|l| {
             let t = l.trim();
             !t.is_empty()
@@ -1511,41 +2335,69 @@ mod tests {
                 && !t.starts_with("tokens ")
         });
         for l in coord_lines {
-            assert!(carries_coordinate(l), "coordinate line carries no coordinate: {l}");
-            assert_eq!(coord_re().captures_iter(l.trim()).count(), 1, "two coordinates on one line: {l}");
+            assert!(
+                carries_coordinate(l),
+                "coordinate line carries no coordinate: {l}"
+            );
+            assert_eq!(
+                coord_re().captures_iter(l.trim()).count(),
+                1,
+                "two coordinates on one line: {l}"
+            );
         }
     }
 
     #[test]
     fn macro_surface_has_no_backticks_and_no_coordinates() {
-        let (_, reg) = one("fibmalloc-core/src/arena.rs", "/// Back at `arena.rs:4260`-`:4265`.\n");
+        let (_, reg) = one(
+            "fibmalloc-core/src/arena.rs",
+            "/// Back at `arena.rs:4260`-`:4265`.\n",
+        );
         let m = render_macros(&reg);
         assert!(!m.contains('`'), "no backticks in the macro file");
-        assert!(!carries_coordinate(&m), "no coordinate-shaped text in the macro file");
+        assert!(
+            !carries_coordinate(&m),
+            "no coordinate-shaped text in the macro file"
+        );
         assert!(m.contains("macro_rules! cite_arena_top_1"), "{m}");
-        assert!(!m.contains("mod citation_register_sam;"), "the macro file never attaches itself");
+        assert!(
+            !m.contains("mod citation_register_sam;"),
+            "the macro file never attaches itself"
+        );
     }
 
     #[test]
     fn migration_is_idempotent() {
-        let (out, _) = one("fibmalloc-core/src/arena.rs", "/// Back at `arena.rs:4260`.\n");
+        let (out, _) = one(
+            "fibmalloc-core/src/arena.rs",
+            "/// Back at `arena.rs:4260`.\n",
+        );
         let mut reg = BTreeMap::new();
         let mut rep = MigrateReport::default();
-        assert!(migrate_file("fibmalloc-core/src/arena.rs", &out, &mut reg, &mut rep).is_none(), "{out}");
+        assert!(
+            migrate_file("fibmalloc-core/src/arena.rs", &out, &mut reg, &mut rep).is_none(),
+            "{out}"
+        );
     }
 
     #[test]
     fn a_long_item_name_gives_a_key_that_stays_shorter_than_the_coordinate_it_replaces() {
         // The whole point of the tag is that prose does not get worse. A 45-character test name in the facade
         // would otherwise produce a 60-character key, so the scope component is bounded.
-        assert_eq!(scope_tag("exhaustion_reports_the_layout_and_is_retryable"), "exhaustion-reports-the-l");
+        assert_eq!(
+            scope_tag("exhaustion_reports_the_layout_and_is_retryable"),
+            "exhaustion-reports-the-l"
+        );
         assert_eq!(scope_tag("resize"), "resize");
         assert_eq!(scope_tag(""), "top");
         let (out, _reg) = one(
             "fibmalloc/src/lib.rs",
             "fn exhaustion_reports_the_layout_and_is_retryable() {}\n    /// asks for `arena.rs:6566` here.\n",
         );
-        assert_eq!(out.lines().nth(1).unwrap().trim(), "/// asks for [facade-lib-exhaustion-reports-the-l-1] here.");
+        assert_eq!(
+            out.lines().nth(1).unwrap().trim(),
+            "/// asks for [facade-lib-exhaustion-reports-the-l-1] here."
+        );
         assert!(!carries_coordinate(&out));
     }
 

@@ -441,7 +441,7 @@ mod tests {
     fn scrape_reports_no_binaries_on_a_build_failure_sam() {
         let text = [
             "error[E0308]: mismatched types",
-            "  --> src/bin/fib-fast-sam.rs:10:5",
+            "  --> src/register.rs:10:5", // citation-check:ignore - illustrative build-error path, not a citation
         ]
         .join("\n");
         let (passed, failed, ignored, results, _) = scrape(&text);

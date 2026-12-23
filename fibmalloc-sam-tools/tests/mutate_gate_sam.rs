@@ -1152,7 +1152,7 @@ fn captured_dev_logs_now_name_every_test_they_count_sam() {
         ("mutate-persistent-dev-sam.log", 9),
     ];
     let dropped = "arena::arena_test::release_refuses_a_cache_bin_outside_the_array";
-    let old_anchor = regex::Regex::new(r"(?m)^test (\S+) \.\.\. FAILED").unwrap();
+    let old_anchor = regex::Regex::new(r###"(?m)^test (\S+) \.\.\. FAILED"###).unwrap();
 
     for (name, counted) in cases {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

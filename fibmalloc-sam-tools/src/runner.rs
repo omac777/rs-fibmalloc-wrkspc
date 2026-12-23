@@ -352,14 +352,14 @@ fn declared_module(stem: &str, sources: &[(String, String)]) -> bool {
 /// defence against a file named something like `x(.rs`, not a live case.
 fn module_pattern(stem: &str) -> String {
     format!(
-        r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+{}[[:space:]]*;",
+        r###"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+{}[[:space:]]*;"###,
         regex::escape(stem)
     )
 }
 
 /// Whether any source attaches `stem.rs` with a path attribute.
 fn declared_by_path(stem: &str, sources: &[(String, String)]) -> bool {
-    let re = regex::Regex::new(r#"path[[:space:]]*=[[:space:]]*"[^"]*\.rs""#)
+    let re = regex::Regex::new(r###"path[[:space:]]*=[[:space:]]*"[^"]*\.rs""###)
         .expect("path attribute pattern is valid");
     let needle = format!("{stem}.rs");
     sources.iter().any(|(_, text)| {

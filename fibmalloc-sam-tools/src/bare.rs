@@ -507,9 +507,7 @@ impl Repo {
             // `fibmalloc-core/src`, which this sweep covers. Excluded rather than marked per line, so the
             // exemption is one named rule instead of a growing list of annotated coordinates (owner
             // directive, 23 Dec 2026: the gates adapt to the register, the register does not answer to them).
-            .filter(|rel| {
-                rel.rsplit('/').next().unwrap_or(rel) != crate::register::MACRO_FILE_NAME
-            })
+            .filter(|rel| rel.rsplit('/').next().unwrap_or(rel) != crate::register::MACRO_FILE_NAME)
             .map(|rel| self.root.join(rel))
             .collect();
         files.sort();
@@ -722,7 +720,7 @@ fn ext_alternation() -> String {
 /// list has one source of truth.
 fn atom_pattern() -> &'static str {
     // citation-check:ignore - this line contains the pattern itself, not a citation.
-    r"[A-Za-z0-9_+./-]*[A-Za-z0-9_]\.(?:{ext})(?::[0-9]+(?:-[0-9]+)?)?\b|:[0-9]+"
+    r###"[A-Za-z0-9_+./-]*[A-Za-z0-9_]\.(?:{ext})(?::[0-9]+(?:-[0-9]+)?)?\b|:[0-9]+"###
 }
 
 /// The retired tokenizer transcribed, so the coverage comparison measures the coordinate limit rather than
@@ -739,11 +737,11 @@ fn atom_pattern() -> &'static str {
 /// therefore never range-checked.
 fn script_pattern() -> &'static str {
     // citation-check:ignore - this line contains the pattern itself, not a citation.
-    r"[A-Za-z0-9_+-]*[A-Za-z0-9_]\.(?:{ext})(?::[0-9]+)?\b|:[0-9]+"
+    r###"[A-Za-z0-9_+-]*[A-Za-z0-9_]\.(?:{ext})(?::[0-9]+)?\b|:[0-9]+"###
 }
 
 /// `HH:MM`, `H:MM`, `HH:MM:SS`. Blanked before matching so a clock reading is not a citation.
-const TIME_RE: &str = r"\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\b";
+const TIME_RE: &str = r###"\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\b"###;
 
 /// Finds every citation-shaped thing on a line.
 pub struct Scanner {

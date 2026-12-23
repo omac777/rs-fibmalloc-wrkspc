@@ -1070,8 +1070,8 @@ because it is a good gate, not a brittle one.
 
 **What actually fired.** The bare sweep's set is `git ls-files --cached --others --exclude-standard`, which
 covers `fibmalloc-core/tests/*.rs`. The gate does not pin a number, it pins a *set*: `expected_sweep()`
-(`bare_gate_sam.rs:1776`) = the frozen capture, kept to files still on disk, plus a declared
-`POST_CAPTURE_FILES` list (`:1753`, already holding three `uc*_test.rs`). `diff_sets` then reports files the
+(`bare_gate_sam.rs:1833`) = the frozen capture, kept to files still on disk, plus a declared
+`POST_CAPTURE_FILES` list (`:1805`, already holding three `uc*_test.rs`). `diff_sets` then reports files the
 port skipped and files it swept *beyond* the capture-plus-declaration; `extra.is_empty()` is what failed. The
 assert message even said "add the file to that list if the addition was intended". So the prior cycle checked
 the wrong property: it looked for a literal `== 457`-style count and found a floor, but the parity that
