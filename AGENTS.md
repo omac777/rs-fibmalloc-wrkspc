@@ -82,6 +82,13 @@ build failures because libtest prints `error: test failed, to rerun pass` on fai
 
 ## 3. `scripts/mutate-*.py` are live inputs, not dead files
 
+**Status changed 23 Dec 2026: the user has ruled that no gate may use a Python or Bash harness any more.**
+That is forward-looking, not a licence to rewrite `scripts/run-gates-sam.sh` on this instruction alone: the
+existing shell runners stay in place until their logic is ported, and new gate logic goes into
+`fibmalloc-sam-tools` as Rust tests (which is also how the advisory, ceiling, and multi-hunk `--shift`
+checks were landed). Do not add a gate step that shells out to `grep`/`sed`/`awk` or to a `.py` file.
+The rest of this section is still true about the *existing* files, which the generator reads as inputs.
+
 `rs-fibmalloc/scripts/gen-mutate-rounds-sam.py` regenerates `fibmalloc-sam-tools/src/mutate_rounds.rs`.
 It names each input explicitly - `read_script(SCRIPTS / "mutate-bin-sam.py")` - **11** from `scripts/` plus
 **1** from `probes-sam/mutate-u3a-sam.py`: 12 inputs. It does **not** glob `scripts/`. Verified: running it
