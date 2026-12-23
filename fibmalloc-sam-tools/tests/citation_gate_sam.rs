@@ -1434,7 +1434,12 @@ fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
     let plan =
         citation::shift(&repo, target, "HEAD", false).expect("pure insertion should be accepted");
     // The cut and the delta are measured off the two contents, never supplied by the caller.
-    assert_eq!((plan.cut, plan.delta), (10, 5), "{}", plan.describe());
+    assert_eq!(
+        (plan.cut, plan.delta, plan.hunks, plan.replaced_lines),
+        (10, 5, 1, 0),
+        "{}",
+        plan.describe()
+    );
     assert_eq!(
         moved(&plan),
         vec![
@@ -1491,22 +1496,93 @@ fn shift_moves_preexisting_citations_and_spares_new_lines_sam() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// A uniform shift exists only for a pure insertion, and an untracked citing file is refused rather than guessed.
+/// Several hunks each carry their own offset, a rewritten line is refused per coordinate, and an untracked
+/// citing file is refused rather than guessed.
 #[test]
-fn shift_refuses_non_insertions_and_untracked_sites_sam() {
+fn shift_handles_multiple_hunks_and_refuses_replaced_lines_sam() {
+    let root = shift_repo_sam("multi");
+    let target = std::path::Path::new("fibmalloc-core/src/shift-target-sam.rs");
+    let p = root.join(target);
+    let mut lines: Vec<String> = std::fs::read_to_string(&p)
+        .expect("read")
+        .lines()
+        .map(str::to_string)
+        .collect();
+
+    // Insert 5 lines after target 10, insert 4 more after target 20, then rewrite target 27 in place. That is
+    // the shape a real gate-runner edit has, and the old single-cut code refused it outright. Target 28 is
+    // rewritten alongside 27 and is never cited, which is what separates the two counts below.
+    lines.splice(10..10, (0..5).map(|i| format!("inserted {i}")));
+    lines.splice(25..25, (0..4).map(|i| format!("second {i}")));
+    // Both splices above are accounted for here: old 27 lands at index 35 and old 28 at index 36, once 5 and 4
+    // lines precede them. Keeping 28 adjacent to 27 makes them one hunk, and six unchanged lines still separate
+    // that hunk from the insertion at 20, so the shape stays three hunks.
+    lines[35] = "THIS LINE WAS REWRITTEN".to_string();
+    lines[36] = "THIS LINE WAS REWRITTEN TOO".to_string();
+    std::fs::write(&p, lines.join("\n") + "\n").expect("write");
+
+    let repo = Repo::open(&root);
+    let plan =
+        citation::shift(&repo, target, "HEAD", false).expect("multi-hunk edit should be accepted");
+    // The mapping is piecewise, not one offset. `old-sam.md` cites the range 20-22: 20 falls between the two
+    // insertions so it moves by 5 alone, while 22 is past both and moves by 9. `always-sam.md` cites 27, which
+    // the third hunk rewrote, so it is refused instead of being pointed at a line whose content changed.
+    let mut moved: Vec<(String, u32, u32)> = plan
+        .edits
+        .iter()
+        .map(|e| {
+            (
+                e.path.file_name().unwrap().to_string_lossy().into_owned(),
+                e.old,
+                e.new,
+            )
+        })
+        .collect();
+    moved.sort();
+    assert_eq!(
+        moved,
+        vec![
+            ("old-sam.md".to_string(), 20, 25),
+            ("old-sam.md".to_string(), 22, 31),
+        ],
+        "piecewise offsets are wrong: {moved:?}"
+    );
+    let deltas: Vec<u32> = plan.edits.iter().map(|e| e.new - e.old).collect();
+    assert!(
+        deltas.contains(&5) && deltas.contains(&9),
+        "a uniform delta was applied to a multi-hunk change: {deltas:?}"
+    );
+    assert_eq!(plan.hunks, 3, "{}", plan.describe());
+    // Two target lines were rewritten but only one coordinate sat on one of them, since old 28 is uncited and
+    // old 20 moved. A single number could not report both facts, which is why they are two fields.
+    assert_eq!(plan.replaced_lines, 2, "{}", plan.describe());
+    assert_eq!(plan.blocked(), 1, "{}", plan.describe());
+    assert!(
+        plan.skips
+            .iter()
+            .any(|(_, _, l, w)| *w == citation::Skip::LineReplaced && *l == 27),
+        "a rewritten cited line was not reported as refused: {:?}",
+        plan.skips
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An unchanged target has nothing to repair, and an untracked citing file is refused rather than guessed.
+#[test]
+fn shift_refuses_no_change_and_untracked_sites_sam() {
     let root = shift_repo_sam("refuse");
     let target = std::path::Path::new("fibmalloc-core/src/shift-target-sam.rs");
     let repo = Repo::open(&root);
 
-    // No change at all.
+    // No change at all: an empty hunk list means no numbering moved, so a plan with edits would be fabricated.
     let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
     assert!(
-        err.contains("did not grow"),
-        "an empty diff was accepted: {err}"
+        err.contains("no diff hunks"),
+        "an unchanged target was accepted: {err}"
     );
 
-    // A rewrite of a baseline line alongside an insertion: prefix and suffix cannot cover the baseline, so no
-    // constant mapping exists, and the tool says so instead of approximating one.
+    // A rewrite of a baseline line alongside an insertion is no longer a refusal, which is the point of reading
+    // both hunk ranges: the moved lines get their own offset and the rewritten one is refused per coordinate.
     let p = root.join(target);
     let mut lines: Vec<String> = std::fs::read_to_string(&p)
         .expect("read")
@@ -1516,10 +1592,19 @@ fn shift_refuses_non_insertions_and_untracked_sites_sam() {
     lines[4] = "THIS LINE WAS REWRITTEN".to_string();
     lines.insert(10, "inserted".to_string());
     std::fs::write(&p, lines.join("\n") + "\n").expect("write");
-    let err = citation::shift(&repo, target, "HEAD", false).unwrap_err();
+    let plan =
+        citation::shift(&repo, target, "HEAD", false).expect("mixed edit should be accepted");
+    assert_eq!(
+        (plan.delta, plan.hunks, plan.replaced_lines, plan.blocked()),
+        (1, 2, 1, 0),
+        "{}",
+        plan.describe()
+    );
+    // Nothing above the rewrite is edited blindly: coordinates that still name their own line stay put.
     assert!(
-        err.contains("not purely inserted"),
-        "a rewrite passed as an insertion: {err}"
+        plan.edits.iter().all(|e| e.new > e.old),
+        "a rewrite produced a backwards move: {:?}",
+        plan.edits
     );
 
     // Restore a clean insertion, then add a citing document the baseline has never seen: it has no old

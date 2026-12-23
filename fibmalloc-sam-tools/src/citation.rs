@@ -2429,6 +2429,92 @@ pub fn drift(repo: &Repo, baseline: &str) -> (Tally, Vec<Finding>) {
     (tally, findings)
 }
 
+/// One `@@` header from `git diff --unified=0`, both sides.
+///
+/// Both ranges are kept because the two jobs need different halves. The "is this citing line new?" question is
+/// about the *new* file, so it uses `new_start`/`new_count`. The "where did my old line number go?" question is
+/// about the *old* file, so it uses `old_start`/`old_count` plus the per-hunk growth. Reading only the new side
+/// is what confined the first version of `shift` to one uniform insertion, and made it refuse the six-hunk
+/// shell edit that this tool now has to repair.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct DiffHunk {
+    /// First old line the hunk covers (1-based).
+    pub old_start: u32,
+    /// Old lines the hunk covers; zero means a pure insertion after `old_start`.
+    pub old_count: u32,
+    /// First new line the hunk covers (1-based).
+    pub new_start: u32,
+    /// New lines the hunk covers; zero means a pure deletion.
+    pub new_count: u32,
+}
+
+impl DiffHunk {
+    /// Lines the hunk added to, or removed from, the file: the step in the old-to-new numbering at this point.
+    pub fn growth(&self) -> i64 {
+        self.new_count as i64 - self.old_count as i64
+    }
+
+    /// Whether the hunk rewrites this old line. An insertion (`old_count == 0`) names no old line at all: it
+    /// lands *after* `old_start`, so a coordinate for `old_start` still denotes the same line of source.
+    fn replaces_old(&self, old: u32) -> bool {
+        self.old_count > 0 && old >= self.old_start && old < self.old_start + self.old_count
+    }
+
+    /// The last baseline line this hunk consumes, past which the numbering moves.
+    ///
+    /// A zero-count header names no old line: `@@ -39,0 +40,6 @@` means six lines land *after* old line 39, which
+    /// is why the boundary for an insertion is `old_start` itself and not `old_start - 1`. Getting this off by one
+    /// shifts the line the insertion was anchored after, which the content check in `Numbering::verify` catches
+    /// as a mismatch on a line the diff never touched. Measured that way on the six-hunk shell edit.
+    fn boundary(&self) -> u32 {
+        if self.old_count == 0 {
+            self.old_start
+        } else {
+            self.old_start + self.old_count - 1
+        }
+    }
+}
+
+/// `L,C`, or a bare `L`, which git uses as shorthand for a one-line range.
+fn parse_range(spec: &str) -> Option<(u32, u32)> {
+    let spec = spec.trim_end_matches(" @@");
+    match spec.split_once(',') {
+        Some((s, c)) => Some((s.parse::<u32>().ok()?, c.parse::<u32>().ok()?)),
+        None => Some((spec.parse::<u32>().ok()?, 1)),
+    }
+}
+
+/// The hunks of a `git diff --unified=0`, parsed from both headers.
+///
+/// `None` when any header will not parse. A half-read diff would map some coordinates with the old numbering and
+/// some with the new one, so callers resolve "unknown" to refusing to edit, which is the recoverable direction:
+/// an unrepaired citation is visible in the drift report, a wrongly renumbered one reads as correct.
+fn diff_hunks(text: &str) -> Option<Vec<DiffHunk>> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        // Only hunk headers matter, so non-header lines `continue`: every diff starts with `diff --git` and
+        // `index` lines, and bailing out on those would report "no information" for exactly the files that were
+        // modified. Observed as 105 coordinates excused as `NoBaseline` while only unmodified files had edits.
+        let Some(rest) = line.strip_prefix("@@ -") else {
+            continue;
+        };
+        let Some(at) = rest.find(" +") else {
+            continue;
+        };
+        let old_spec = &rest[..at];
+        let new_spec = rest[at + 2..].split(' ').next().unwrap_or("");
+        let (old_start, old_count) = parse_range(old_spec)?;
+        let (new_start, new_count) = parse_range(new_spec)?;
+        out.push(DiffHunk {
+            old_start,
+            old_count,
+            new_start,
+            new_count,
+        });
+    }
+    Some(out)
+}
+
 /// The end of a hunk, in new-file coordinates, from `git diff --unified=0`.
 #[derive(Copy, Clone, Debug)]
 struct Hunk {
@@ -2447,9 +2533,27 @@ struct Hunk {
 /// `None` means the state cannot be established, and callers must treat that as "assume every line is new":
 /// refusing to repair one citation is recoverable, renumbering a correct one is not.
 fn changed_lines(root: &Path, rel: &Path, baseline: &str) -> Option<Vec<Hunk>> {
-    // A file the baseline does not contain yields an empty diff, which otherwise reads as "nothing changed"
-    // and would shift a whole document written against the new numbering. Absence is proven by `cat-file -e`,
-    // since `diff` reports it no differently from an unmodified file.
+    let hunks = diff_file(root, rel, baseline)?;
+    // Zero-count hunks are pure deletions: they add no new line, so no citing line can sit inside one.
+    Some(
+        hunks
+            .into_iter()
+            .filter(|h| h.new_count > 0)
+            .map(|h| Hunk {
+                start: h.new_start,
+                count: h.new_count,
+            })
+            .collect(),
+    )
+}
+
+/// The hunks between a baseline blob and the working tree for one path, or `None` when the state cannot be
+/// established.
+///
+/// Absence is proven by `cat-file -e`, because `diff` reports a file the baseline does not contain no differently
+/// from an unmodified one, and an empty diff read as "nothing changed" would let a whole new document be
+/// renumbered against a numbering it never used.
+fn diff_file(root: &Path, rel: &Path, baseline: &str) -> Option<Vec<DiffHunk>> {
     let present = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -2471,29 +2575,7 @@ fn changed_lines(root: &Path, rel: &Path, baseline: &str) -> Option<Vec<Hunk>> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut hunks = Vec::new();
-    for line in text.lines() {
-        // Only hunk headers matter. `continue`, not `?`: every diff starts with `diff --git` and `index` lines,
-        // so bailing out here would report "no information" for exactly the files that were modified, which is
-        // the inverse of what this function is for. Observed as 105 coordinates excused as `NoBaseline` while
-        // only unmodified files produced edits.
-        let Some(rest) = line.strip_prefix("@@ ") else {
-            continue;
-        };
-        let Some(at) = rest.find(" +") else { continue };
-        let spec = rest[at + 2..].split(' ').next().unwrap_or("");
-        // A header that will not parse makes the whole file's state unknown, and unknown resolves to "assume
-        // changed": refusing to edit one citation is recoverable, silently renumbering a correct one is not.
-        let (start, count) = match spec.split_once(',') {
-            Some((s, c)) => (s.parse::<u32>().ok()?, c.parse::<u32>().ok().unwrap_or(1)),
-            None => (spec.parse::<u32>().ok()?, 1),
-        };
-        if count > 0 {
-            hunks.push(Hunk { start, count });
-        }
-    }
-    Some(hunks)
+    diff_hunks(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// The repository a path belongs to, found by walking up to the nearest directory holding `.git`.
@@ -2521,6 +2603,8 @@ pub enum Skip {
     NoBaseline,
     /// The number named no line even before the insertion, so it was never a position to move.
     OutOfRange,
+    /// A diff hunk rewrote or deleted this very line, so it has no unchanged counterpart to point at.
+    LineReplaced,
 }
 
 /// One number to rewrite, in place.
@@ -2541,36 +2625,137 @@ pub struct Edit {
 pub struct Shift {
     /// Lines of the target that existed at the baseline; a coordinate above this denoted nothing.
     pub baseline_lines: u32,
-    /// Target lines at or below this are unaffected; above it every coordinate moves by `delta`.
+    /// Target coordinates at or below this still name the same line; above it the numbering has moved.
     pub cut: u32,
+    /// Net lines the target gained between the baseline and the working tree; may be negative.
     pub delta: i64,
+    /// Diff hunks the mapping was built from, so a report cannot read as one insertion when it was several.
+    pub hunks: usize,
+    /// Target lines the hunks rewrote or deleted. This counts lines, not coordinates: several coordinates can
+    /// sit on one rewritten line, and one coordinate naming a range can span several such lines. It is not the
+    /// number of citations refused, which is [`Shift::blocked`].
+    pub replaced_lines: usize,
     pub edits: Vec<Edit>,
     pub skips: Vec<(PathBuf, u32, u32, Skip)>,
 }
 
 impl Shift {
+    /// Coordinates the plan refused because the line they name was itself rewritten or deleted. Read off the
+    /// skips rather than stored in a second field, so the two cannot drift apart when a skip reason is added.
+    pub fn blocked(&self) -> usize {
+        self.skips
+            .iter()
+            .filter(|(_, _, _, skip)| matches!(skip, Skip::LineReplaced))
+            .count()
+    }
+
     pub fn describe(&self) -> String {
         format!(
-            "target inserted after line {}, shift +{}: {} coordinate(s) to rewrite, {} examined and left alone",
-            self.cut,
+            "target changed in {} hunk(s), net {:+} line(s), first moved coordinate {}: {} coordinate(s) to \
+             rewrite, {} examined and left alone ({} of those sat on a rewritten target line, and the diff rewrote \
+             {} target line(s) in all)",
+            self.hunks,
             self.delta,
+            self.cut + 1,
             self.edits.len(),
-            self.skips.len()
+            self.skips.len(),
+            self.blocked(),
+            self.replaced_lines
         )
     }
 }
 
-/// Decide the shift an insertion into one target file causes, and rewrite the citations that name it.
+/// The old-to-new line numbering implied by a diff, checked against both contents.
+///
+/// The hunks propose a mapping and the file bodies confirm it: every old line the diff claims is untouched must
+/// be byte-identical at the number the mapping gives it. That is what makes a multi-hunk edit as safe as the
+/// single insertion the first version allowed, and it removes any reliance on the conventions a zero-count
+/// header carries (an insertion at the top of a file is `-0,0`, an insertion elsewhere is `-N,0` meaning *after*
+/// line N). A hunk that rewrote a line covers that line, and a covered coordinate has no unchanged counterpart
+/// to point at, so it is reported rather than approximated.
+#[derive(Debug)]
+struct Numbering {
+    hunks: Vec<DiffHunk>,
+    head: Vec<String>,
+    now: Vec<String>,
+}
+
+impl Numbering {
+    fn new(hunks: Vec<DiffHunk>, head: Vec<String>, now: Vec<String>) -> Self {
+        Self { hunks, head, now }
+    }
+
+    /// Where this baseline line sits now, or `None` when a hunk rewrote or deleted it.
+    fn map(&self, old: u32) -> Option<u32> {
+        let mut shift: i64 = 0;
+        for h in &self.hunks {
+            if h.replaces_old(old) {
+                return None;
+            }
+            // A hunk only moves numbering for lines after the block it covers.
+            if old > h.boundary() {
+                shift += h.growth();
+            }
+        }
+        u32::try_from(old as i64 + shift).ok()
+    }
+
+    /// The highest coordinate that still names its own line, so callers can report a single boundary.
+    fn cut(&self) -> u32 {
+        self.head
+            .iter()
+            .enumerate()
+            .find(|(i, _)| self.map(*i as u32 + 1) != Some(*i as u32 + 1))
+            .map(|(i, _)| i as u32)
+            .unwrap_or(self.head.len() as u32)
+    }
+
+    /// Confirm every line the diff says is unchanged. A disagreement means the header reading is wrong, and a
+    /// wrong reading renumbered silently is the failure this module was written to avoid.
+    fn verify(&self) -> Result<(), String> {
+        for (i, line) in self.head.iter().enumerate() {
+            let old = i as u32 + 1;
+            match self.map(old) {
+                None => continue,
+                Some(new) => {
+                    let Some(nowline) = self.now.get(new as usize - 1) else {
+                        return Err(format!(
+                            "hunk headers map baseline line {old} past the end of the working copy \
+                             ({new} of {} lines)",
+                            self.now.len()
+                        ));
+                    };
+                    if nowline != line {
+                        return Err(format!(
+                            "hunk headers claim baseline line {old} is unchanged but it is not: \
+                             {line:?} vs {nowline:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Decide the renumbering a multi-hunk edit to one target file implies, and rewrite the citations that name it.
 ///
 /// # Why the mapping is measured, not typed
 ///
 /// A caller could supply "102 lines inserted at 2638", but wrong numbers would silently move every coordinate
-/// in the corpus to a wrong position and the repair would look like it worked. So the cut and the delta are
-/// read off the target's own two contents: the longest common prefix and suffix of the baseline and the
-/// working tree. When the baseline is fully covered by them the change is a pure insertion, and then
-/// `n -> n + delta` is *exact* above the cut - blank lines, duplicate lines and all - which is why this needs
-/// none of `relocate`'s content matching and inherits none of its failure modes. A deletion, a rewrite, or a
-/// moved block leaves baseline lines outside that coverage, and is refused rather than approximated.
+/// in the corpus to a wrong position and the repair would look like it worked. So the mapping is read off the
+/// target's own diff: each `@@` header gives both the old range it consumes and the new range it produces, and
+/// the offset a coordinate takes is the running total of the growth of every hunk *before* it, not one constant.
+/// That is what lets several edits in one file be repaired at once, which the first version refused: a real
+/// gate-runner change touches a dozen places, and refusing it meant hand-editing 28 coordinates, the exact
+/// class of work this crate exists to remove.
+///
+/// Reading headers alone would still be a guess about conventions, so the two file bodies confirm it. Every
+/// baseline line the hunks claim is untouched must be byte-identical at the number the mapping gives it
+/// (`Numbering::verify`). That check is what caught an off-by-one on the insertion boundary during development:
+/// `@@ -39,0 +40,6 @@` inserts *after* old line 39, and treating 39 as consumed moved the anchor line itself.
+/// A coordinate whose own line a hunk rewrote has no unchanged counterpart, so it is skipped and reported as
+/// `LineReplaced` rather than pointed at a line that no longer says what was cited.
 ///
 /// # Attribution comes from this module, not from a pattern
 ///
@@ -2583,15 +2768,43 @@ impl Shift {
 /// # Why a citing line has to be unchanged
 ///
 /// A coordinate moves only if it was written when the target had its old numbering. Prose added after the
-/// insertion already counts the new file, so shifting it would break a correct citation - the same new-versus-
+/// edit already counts the new file, so shifting it would break a correct citation - the same new-versus-
 /// old confusion that once destroyed a file worth days of work. That is decided per line from the site's own
 /// diff, in whichever repository tracks the site, since library and tooling code live in two different ones.
 pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Result<Shift, String> {
-    let abs = repo.root().join(target_rel);
-    let mut batch = BlobBatch::new(repo.root());
-    let head = match batch.lines_at(baseline, target_rel) {
+    // The target may live in a different repository than the corpus root: `Repo::discover` resolves to the
+    // library, while the tooling crate is tracked by the workspace one level up. Resolving only against the
+    // corpus root reports the file absent, which is a refusal rather than a wrong edit, but it silently disables
+    // the repair for exactly the files this crate edits most - measured, all five edited tools files came back
+    // "absent at HEAD" until this was resolved. So look for the file under the root and then under its parent,
+    // and ask whichever repository actually owns it for the baseline.
+    let parent = repo.root().parent();
+    let abs = [
+        repo.root().join(target_rel),
+        parent.map(|p| p.join(target_rel)).unwrap_or_default(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or_else(|| {
+        format!(
+            "no {} under {} or its parent",
+            target_rel.display(),
+            repo.root().display()
+        )
+    })?;
+    let root = owner_repo(&abs)
+        .ok_or_else(|| format!("{} is not inside a git repository", abs.display()))?;
+    let rel = abs.strip_prefix(&root).unwrap_or(target_rel).to_path_buf();
+    let mut batch = BlobBatch::new(&root);
+    let head = match batch.lines_at(baseline, &rel) {
         Blob::Lines(v) => v,
-        Blob::Absent => return Err(format!("{target_rel:?} absent at {baseline}")),
+        Blob::Absent => {
+            return Err(format!(
+                "{} absent at {baseline} in {}",
+                rel.display(),
+                root.display()
+            ));
+        }
         Blob::Dead => {
             return Err("git cat-file stream died; nothing further can be trusted".to_string());
         }
@@ -2599,35 +2812,33 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
     batch.finish();
     let now = read_lines(&abs).map_err(|e| format!("could not read {}: {e}", abs.display()))?;
 
+    let hunks = match diff_file(&root, &rel, baseline) {
+        Some(h) if !h.is_empty() => h,
+        Some(_) => {
+            return Err(format!(
+                "{} has no diff hunks against {baseline}; nothing moved, so there is nothing to repair",
+                rel.display()
+            ));
+        }
+        // The baseline blob could not be read, so there is no old numbering to map from.
+        None => return Err(format!("{rel:?} absent at {baseline}")),
+    };
+
     let delta = now.len() as i64 - head.len() as i64;
-    if delta <= 0 {
-        return Err(format!(
-            "{} did not grow at {baseline} ({} line(s)); shift repairs an insertion, not a deletion",
-            target_rel.display(),
-            delta
-        ));
-    }
-    let mut pfx = 0usize;
-    while pfx < head.len() && head[pfx] == now[pfx] {
-        pfx += 1;
-    }
-    let mut sfx = 0usize;
-    while sfx < head.len() - pfx && head[head.len() - 1 - sfx] == now[now.len() - 1 - sfx] {
-        sfx += 1;
-    }
-    if pfx + sfx != head.len() {
-        return Err(format!(
-            "{} was not purely inserted into: {} baseline line(s) lie outside the common prefix and suffix, \
-             so no uniform shift exists",
-            target_rel.display(),
-            head.len() - pfx - sfx
-        ));
-    }
-    let cut = pfx as u32;
+    let numbering = Numbering::new(hunks, head.clone(), now.clone());
+    // The headers are only a hypothesis about the numbering; the file bodies are the evidence. A reader that
+    // misunderstood a zero-count header would otherwise renumber a corpus with confidence.
+    numbering.verify()?;
+    let cut = numbering.cut();
+    let replaced_lines = (0..head.len())
+        .filter(|i| numbering.map(*i as u32 + 1).is_none())
+        .count();
 
     let mut out = Shift {
         cut,
         delta,
+        hunks: numbering.hunks.len(),
+        replaced_lines,
         baseline_lines: head.len() as u32,
         edits: Vec::new(),
         skips: Vec::new(),
@@ -2688,7 +2899,11 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
                     .push((site.path.clone(), site.line, c.line, Skip::OutOfRange));
                 continue;
             }
-            if c.line <= cut {
+            // Decide from the mapping, not from a single boundary: between two hunks a coordinate can still name
+            // its own line even though it sits above the first moved one, and past the last hunk the offset is
+            // the running total rather than one constant delta.
+            let mapped = numbering.map(c.line);
+            if mapped == Some(c.line) {
                 out.skips
                     .push((site.path.clone(), site.line, c.line, Skip::Unaffected));
                 continue;
@@ -2698,13 +2913,21 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
                     .push((site.path.clone(), site.line, c.line, Skip::SiteIsNew));
                 continue;
             }
+            let Some(new) = mapped else {
+                // The target line itself was rewritten, so the citation names a line that no longer exists in
+                // the form it was written against. A number could be manufactured for it, but it would be a
+                // guess about intent, which is what the range audit is for.
+                out.skips
+                    .push((site.path.clone(), site.line, c.line, Skip::LineReplaced));
+                continue;
+            };
             out.edits.push(Edit {
                 path: site.path.clone(),
                 line: site.line,
                 start,
                 end,
                 old: c.line,
-                new: c.line + delta as u32,
+                new,
             });
         }
     }

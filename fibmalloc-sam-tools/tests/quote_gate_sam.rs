@@ -3804,6 +3804,7 @@ fn citation_dev_switch_is_honoured_sam() {
     let advisory = std::process::Command::new(&exe)
         .args(probe)
         .env("FIBMALLOC_CITATION_DEV", "1")
+        .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
     assert!(
@@ -3832,6 +3833,7 @@ fn citation_dev_switch_is_honoured_sam() {
     let empty = std::process::Command::new(&exe)
         .args(probe)
         .env("FIBMALLOC_CITATION_DEV", "")
+        .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
     let empty_out = format!(
@@ -3851,11 +3853,87 @@ fn citation_dev_switch_is_honoured_sam() {
     let word = std::process::Command::new(&exe)
         .args(probe)
         .env("FIBMALLOC_CITATION_DEV", "yes")
+        .env_remove("FIBMALLOC_CITATION_DEV_LOG")
         .output()
         .expect("spawn probe");
     assert!(
         word.status.success(),
         "any non-empty value enables the mode; it is a switch, not a level"
+    );
+}
+
+#[test]
+fn advisory_sink_records_each_declined_assertion_sam() {
+    // The gate runner reports how many citation assertions it declined by reading
+    // `FIBMALLOC_CITATION_DEV_LOG`, not by grepping the cargo test log, because libtest captures a passing test's
+    // stdout and replays it only for a failure. That makes the sink load-bearing for the shell's honesty, and a sink
+    // nobody verified would be exactly the kind of counter that silently reads zero while declines happen. So this
+    // drives the real probe test with a real sink path and counts what lands.
+    let exe = std::env::current_exe().expect("test binary");
+    let dir = scratch("advisory-sink");
+    let sink = dir.join("declined.log");
+    // A pre-existing file must be appended to, not replaced, so a suite that declines twice reports two.
+    std::fs::write(&sink, "").expect("truncate sink");
+
+    let run = |advisory: bool, remove_sink: bool| {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(["--exact", "--ignored", "dev_mode_probe_sam"])
+            .env_remove("FIBMALLOC_CITATION_DEV")
+            .env_remove("FIBMALLOC_CITATION_DEV_LOG");
+        if advisory {
+            cmd.env("FIBMALLOC_CITATION_DEV", "1");
+        }
+        if !remove_sink {
+            cmd.env("FIBMALLOC_CITATION_DEV_LOG", &sink);
+        }
+        cmd.output().expect("spawn probe")
+    };
+
+    // Advisory with a sink: one record, on its own line, carrying the assertion name.
+    let hit = run(true, false);
+    assert!(
+        hit.status.success(),
+        "the probe should pass advisorarily: {}",
+        String::from_utf8_lossy(&hit.stderr)
+    );
+    let body = std::fs::read_to_string(&sink).expect("read sink");
+    let records = body
+        .lines()
+        .filter(|l| l.starts_with("ADVISORY [probe]"))
+        .count();
+    assert_eq!(
+        records, 1,
+        "exactly one declined assertion should be recorded, got {records:?} in {body:?}"
+    );
+
+    // A second run appends rather than truncates, which is what lets one suite's several declines add up.
+    let again = run(true, false);
+    assert!(again.status.success(), "second advisory run failed");
+    let body = std::fs::read_to_string(&sink).expect("re-read sink");
+    let records = body
+        .lines()
+        .filter(|l| l.starts_with("ADVISORY [probe]"))
+        .count();
+    assert_eq!(records, 2, "the sink must append, not replace: {body:?}");
+
+    // Fatal must not write: an enforced assertion that passed leaves nothing to report, and a record here would
+    // make the shell claim declines that the run never made.
+    let before = std::fs::read_to_string(&sink).expect("read before");
+    let miss = run(false, false);
+    assert!(
+        !miss.status.success(),
+        "the probe must fail when the flag is unset"
+    );
+    let after = std::fs::read_to_string(&sink).expect("read after");
+    assert_eq!(before, after, "a fatal run must not append to the sink");
+
+    // Advisory with no sink configured still passes; the variable is optional, not required, so a plain
+    // `FIBMALLOC_CITATION_DEV=1 cargo test` cannot fail on a missing file.
+    let nosink = run(true, true);
+    assert!(
+        nosink.status.success(),
+        "advisory without a sink must not error: {}",
+        String::from_utf8_lossy(&nosink.stderr)
     );
 }
 

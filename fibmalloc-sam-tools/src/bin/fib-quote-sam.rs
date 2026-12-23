@@ -71,7 +71,7 @@ that drifted reads as one removal plus one addition on the same prose line rathe
 /// The shell's preamble (`check-citations-sam.sh`), written to stderr.
 ///
 /// It belongs on stderr because that is where the shell puts it, and the shell puts it there because a run is
-/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:464` does exactly that. Moving a line between
+/// expected to be captured with `> log 2>&1`: `run-gates-sam.sh:514` does exactly that. Moving a line between
 /// streams therefore changes the merged log while leaving stdout identical, which is a real divergence for any
 /// consumer that greps the log to learn which tree was audited. The value is canonicalised because the shell's
 /// own search does `readlink -f`, so it prints the resolved directory rather than whatever relative spelling the
@@ -95,7 +95,7 @@ fn announce_upstream(repo: &Repo) -> Result<(), String> {
 const SELFTEST_FIXTURE: &str = "scripts/quote-selftest-sam.md";
 
 /// The success line, copied from `check-citations-sam.sh`. It is the whole of the selftest's stdout, and
-/// `run-gates-sam.sh:471` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
+/// `run-gates-sam.sh:481` prints `tail -1` of the merged log, so this text is what a reader of the gate log reads.
 const SELFTEST_OK: &str = "selftest: ok, QUOTE_MISMATCH reports fabrications (bare and inside expressions), \
                            tolerates correct, nearby, and real macros";
 
@@ -275,7 +275,7 @@ fn main() -> ExitCode {
     // Explanations before the summary, and after every verdict. Both halves of that placement are load-bearing:
     // printing inside the event loop would interleave explanations with the shell's output and break the byte
     // diff the parity gate performs, while printing after the summary would push it off the last line, which is
-    // what `run-gates-sam.sh:471` reads with `tail -1`. Asserted in `tests/quote_gate_sam.rs` rather than left
+    // what `run-gates-sam.sh:481` reads with `tail -1`. Asserted in `tests/quote_gate_sam.rs` rather than left
     // to taste, because each mistake fails a different gate silently.
     if triage {
         for t in quote::triage_all(&repo, &rep) {

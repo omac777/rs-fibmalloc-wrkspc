@@ -89,6 +89,14 @@ pub fn citation_advisory() -> bool {
 /// The body is the assertion itself, not a re-derivation of it, so the number an ADVISORY line reports is the
 /// number the fatal path would have enforced. Nothing here restores or mutates global state, which is what makes
 /// catching a panic from the body safe; the wrapped tests read the corpus and build local maps.
+///
+/// When `FIBMALLOC_CITATION_DEV_LOG` names a path, the same line is appended there as well. That exists because
+/// libtest captures a passing test's stdout and stderr and replays them only for a failure: a gate that counts
+/// declined assertions by grepping a `cargo test` log would read zero on every advisory run and report the suite as
+/// plainly green, which is the exact false green the switch is meant to avoid. The file is the channel that survives
+/// capture. A write failure panics rather than being ignored, so the accounting cannot go missing quietly; that
+/// panic makes the test fail and the stage report a violation, which is correct because a declined-but-unrecorded
+/// assertion is a defect in the harness and not a finding about the tree.
 pub fn citation_guard(what: &str, body: impl FnOnce() + std::panic::UnwindSafe) {
     if !citation_advisory() {
         body();
@@ -104,6 +112,36 @@ pub fn citation_guard(what: &str, body: impl FnOnce() + std::panic::UnwindSafe) 
             .cloned()
             .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
             .unwrap_or_else(|| "(no message)".to_string());
-        println!("ADVISORY [{what}]: {text} [FIBMALLOC_CITATION_DEV is set]");
+        let line = format!("ADVISORY [{what}]: {text} [FIBMALLOC_CITATION_DEV is set]");
+        println!("{line}");
+        record_declined(&line);
     }
+}
+
+/// Append a declined assertion to the advisory accounting file, if one was requested.
+pub fn record_declined(line: &str) {
+    let Some(path) = std::env::var_os("FIBMALLOC_CITATION_DEV_LOG") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    use std::io::Write;
+    let path = std::path::PathBuf::from(&path);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap_or_else(|e| {
+            panic!(
+                "cannot append to FIBMALLOC_CITATION_DEV_LOG {}: {e}",
+                path.display()
+            )
+        });
+    writeln!(file, "{line}").unwrap_or_else(|e| {
+        panic!(
+            "cannot record declined assertion in {}: {e}",
+            path.display()
+        )
+    });
 }

@@ -348,6 +348,7 @@ fn shift(repo: &Repo, target: &Path, baseline: &str, apply: bool) -> ExitCode {
             citation::Skip::NoBaseline => "file new since baseline or diff unavailable",
             citation::Skip::NoSpan => "hand-built cluster",
             citation::Skip::OutOfRange => "no such line at baseline",
+            citation::Skip::LineReplaced => "cited line itself was rewritten",
         };
         *counts.entry(name).or_insert(0) += 1;
     }
