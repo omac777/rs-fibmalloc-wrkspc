@@ -27,7 +27,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | 2 | free it | ✓ | ✓ | ✓ | ✓ | **100** |
 | 3 | grow a block, keep its bytes | ✓ | ✓ | ✓ | ✓ | **100** |
 | 4 | shrink a block in place | ✓ | ✓ | ✓ | ✓ | **100** |
-| 5 | zeroed allocation (`calloc`) | ½ | ✓ | ✗ | ½ | **50** |
+| 5 | zeroed allocation (`calloc`) | ✓ | ✓ | ✓ | ½ | **88** |
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✓ | ½ | ½ | **75** |
 | 7 | heap introspection (`musage`-style) | ✓ | ✓ | ½ | ½ | **75** |
 | 8 | pre-warm a worker before a hot loop | ½ | ✓ | ½ | ✗ | **50** |
@@ -51,6 +51,20 @@ three facade functions `balloc_in`, `fetch_in` and `retire_in` now exist and are
 `rs-fibmalloc/fibmalloc/tests/batch_family_sam.rs`. M stays ½ and S stays ✗ on purpose: the whole-span
 handback is asserted at the facade, not at core, and `API-SPEC-sam.md` has no UC for batch allocation, so
 there is no scenario for S to satisfy - the same reason rows 11 and 12 cannot clear S by writing a test.
+B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
+
+Re-scored 16:05Z for row 5 (`7d5f6c3`, `42884ea`, `c1aa505`, `bcb6843` in the library repo; rounds in
+`fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88. `M ½→✓` because zeroing moved into the core as
+`Arena::push_zeroed` (`rs-fibmalloc/fibmalloc-core/src/arena.rs:7516`), which commits the whole grant rather than
+the request, and `alloc_zeroed_in` (`rs-fibmalloc/fibmalloc/src/lib.rs:325`) routes through it; the core witness
+`push_zeroed_commits_the_whole_grant_not_just_the_request` measures a 64-byte grant for a 32-byte request
+(`rs-fibmalloc/fibmalloc-core/src/arena_test.rs:11095`), so the committed extent is twice what was asked. `S ✗→✓` on the
+level-0 scenario `uc10_calloc_sam.rs` plus `uc10_calloc_matrix_sam.rs`, six cases, 6 passed 0 failed. `B stays ½`,
+which is the honest ceiling and not a credit withheld: 11 of 12 mutants die across three Rust rounds (core 4/5,
+facade 5/5, width 2/2) but the survivor is a real one - dropping the null guard makes the zero-length path call
+`core::ptr::write_bytes(null, 0, 0)`, which is UB in the abstract machine though a no-op at runtime, so only the
+miri profile can kill it and `mutate.rs` has no miri wiring. The matrix drives zeroing through `alloc_zeroed_in`,
+so there is no core-level breadth battery, and level-2 (release, asm, miri) is untouched.
 B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
 
 Two things moved out of this table, both on purpose. The evidence columns (*where a capability surfaces*, *what
