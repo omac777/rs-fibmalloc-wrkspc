@@ -97,6 +97,48 @@ session and does not depend on retrieval, and the file was then read back from d
 of each section. The global memory entry was kept as a second copy, not as the record. The verification step is
 itself the lesson: check the store after writing it.
 
+## Error 5: six false survivors, caused by my own battery scope
+
+The first row 5 sweep printed `killed=6 survived=6` and the register would have recorded six gaps. Six were
+false. The facade round ran `Runner::default`, which passes `--lib`, and `--lib` excludes `fibmalloc/tests/`
+entirely - so `uc10_calloc_matrix_sam.rs` never saw a single mutant, and the round's filters (`alloc_zeroed`,
+`zero_size_block`) named none of its cases either. Three facade mutants and two core ones died the moment the
+battery actually included the witnesses that assert those behaviours: facade went 2/5 to **5/5**, and the two
+width mutants went 0/2 to **2/2** once they were judged by a battery holding grants wider than a page.
+
+The core pair failed for a different and more interesting reason: arithmetic, not luck. That witness's grant is
+64 bytes, so `4096usize.min(c.len)` *evaluates to* `c.len` at its input, which makes the one-page mutant the
+identity there; and `c.len + 1` writes one byte no assertion over `g.len` ever reads. A test cannot kill a mutant
+it does not exercise, and neither of those was a defect in the port.
+
+Two rules come out of this, and both belong before the sweep, not after it:
+
+1. **Ask what the runner can see before believing what survived.** `--lib` versus integration binaries, package,
+   and filter list are three separate chances to sweep a battery that cannot reach the witness.
+2. **Check the mutant's discriminator against the witness's input.** If the mutated expression evaluates to the
+   original at every input the test supplies, a survivor is guaranteed and means nothing.
+
+One survivor remains and is real: dropping the null guard makes the zero-length path call
+`core::ptr::write_bytes(null, 0, 0)`. A throwaway miri probe settled it on this toolchain
+(`miri 0.1.0 (bd0fb336e8 2026-12-21)`): *"calling this function with a null pointer is undefined behavior, even if
+the result of the function is unused"*, `#[deny(invalid_null_arguments)]` on by default. The same code runs
+harmlessly at runtime, which is exactly why the runtime sweep cannot kill it. The guard is load-bearing for
+soundness, so it is recorded as a gap and `B` is not credited. Note the harness cannot reach that profile today:
+`mutate.rs:1487` builds argv as `["test", "-p", pkg, ...]`, so the literal `test` is not overridable by
+`Runner::program`, and there is no miri field on `Runner`.
+
+## Error 6: line anchors I wrote before measuring them
+
+In the README I cited `arena.rs:11905` and `arena_test.rs:7603` for the core witness. Both were wrong: `11905` is
+a line in the *register* file, and the witness is actually at `arena_test.rs:11095`. I wrote them from the shape
+of a previous citation rather than from a measurement, which is the failure mode this whole document is about.
+In the same batch I claimed `2048` appeared in the matrix and it does not, and I wrote that upstream's `1<<20` tier
+"was tried" when I had no record of trying it. Every one was caught by going back to the file before committing.
+
+The README also has a policy gate (`gate_readme_policy_holds_in_the_real_tree_sam`, citation gate) that bars line
+coordinates in a README outright, and it failed my first version. So the coordinates belong in the RTM, and the
+README keeps prose. Check that gate after any README edit.
+
 ## What to do differently, in order
 
 1. Before writing any test, gate, or sweep in this workspace, read `AGENTS.md` sections 2 and the harness rule,
@@ -109,11 +151,27 @@ itself the lesson: check the store after writing it.
    durable channel for standing rules on this machine.
 5. Do not count on `memory recall`: the embedding provider is unconfigured, so it errors rather than returning
    nothing useful. `memory search` has also returned no matches for text that is present on disk.
+6. Before a sweep, state which binaries the runner can see and which test would kill each mutant. Report
+   `killed=N` only against that prediction, and treat a survivor as unmeasured until you have confirmed the
+   witness runs in that profile and the mutated expression differs at the witness's input.
+7. Re-measure every line anchor from the file you are citing, and run the citation gate after README edits -
+   coordinates are barred there by policy, not by taste.
 
 ## Related state, so this is not mistaken for finished work
 
 Row 5 as it stands: core `Arena::push_zeroed` (`arena.rs:7516`, commit `7d5f6c3`), facade route through the core
 (commit `42884ea`), level-0 scenario `rs-fibmalloc/fibmalloc/tests/uc10_calloc_sam.rs` (commit `c1aa505`),
 level-1 matrix `uc10_calloc_matrix_sam.rs` with 6 cases passing (commit `bcb6843`). The register row is
-`b9421f4` in the workspace. **Not done:** the Rust mutation round, the dashboard rescore from measured evidence,
-and the documentation rows that depend on that evidence.
+`b9421f4` in the workspace.
+
+Done since that was written: the Rust rounds exist as three `Round` declarations in
+`fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs` (commit `03994c2`, then `3510a94`), measured **killed=11
+survived=1** across 12 mutants (core 4/5, facade 5/5, width 2/2, restored=yes, no asserted equivalences). The
+dashboard is rescored on that evidence: row 5 **50 to 88**, with `B` held at ½ because of the one real survivor
+(workspace `e9863ed`, `6709d01`). RTM rows and the STATE test count were corrected in the same pass
+(submodule `4ffe8cc`, `0048b04`).
+
+**Still open on row 5:** the null-guard mutant needs a miri-profile sweep, which the harness cannot currently
+express (`mutate.rs:1487`); no `CALLOC`-style round touches the ABI crate; the matrix drives zeroing through the
+facade, so core altitude has one witness rather than a breadth battery; and level-2 (release, asm, miri) is
+untouched. Row 13 is unchanged.
