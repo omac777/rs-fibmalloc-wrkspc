@@ -31,7 +31,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** |
 | 7 | heap introspection (`musage`-style) | ✓ | ½ | ½ | ½ | **63** |
 | 8 | pre-warm a worker before a hot loop | ½ | ✗ | ½ | ✗ | **25** |
-| 9 | hand the memory back (teardown) | ✗ | ✗ | ✗ | ✗ | **0** |
+| 9 | hand the memory back (teardown) | ✓ | ✗ | ✓ | ✗ | **50** |
 | 10 | free from another thread | ½ | ✗ | ✗ | ✗ | **13** |
 | 11 | be the process allocator (`GlobalAlloc`) | ✗ | ✗ | ✗ | ✗ | **0** |
 | 12 | replace `libc` symbols for C programs | ✗ | ✗ | ✗ | ✗ | **0** |

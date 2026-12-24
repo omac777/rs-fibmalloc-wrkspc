@@ -355,9 +355,9 @@ His file has three, all in `docs-sam/u10-review-sam.md`:
   `exclusive_with_barrier_result`, and `Exclusive<` all return 0 hits outside that file), and whose only
   in-file users are its own constructors at `gate.rs:225` and `:238` plus `Drop` at `:449`.
 - **U12 is 0 of 8 remote names**, all verified absent from `arena.rs`.
-- **`Drop for Arena` does not exist.** `grep -cE '^impl Drop for Arena' arena.rs` = 0; only prose at
-  `:6366` and `:6630`. Upstream `~__arena()` (`arena.hpp:866`) opens with `while ( __remote_drain() )`
-  (`:868`), so it is U12-blocked. This is the real content of the `arena` entry in the ledger's gap list.
+- **`Drop for Arena` exists as of U7 (`Arena::teardown`, called from the destructor); the same grep = 1** and
+  `:6366` / `:6630` record it. Upstream `~__arena()` (`arena.hpp:866`) opens with `while ( __remote_drain() )`, so
+  drain stays U12: teardown asserts `pending == 0`, and the ledger still counts `arena` as a name-level gap.
 - Permanent skip: `reclaim_subtree` (`SUBTREE_RECLAIM = false`).
 
 ## 5. Documentation state, including errors found and how each was settled
@@ -623,7 +623,7 @@ is unreachable today. That converts "I question everything" into one bounded, re
 | 12 | **NEW**: 3 dead + 3 mispointed citations in `docs-sam/u10-review-sam.md`; 2 in `u10-review-goat-sam.md` | their authors | **not fixed by me** — those are worker-owned files; flag to the user instead |
 | 13 | `lion` holds a board claim on the finished unit-map file; `goat` wrote despite being stopped | coordinator | board says 3 claims; `swarm list` says otherwise. Stop is not a fence (§3.6) |
 | 14 | draft RTM | koala | **EXISTS** — 233 lines, 27 `ARENA-nn` rows, **0 rows sign-off complete**, 10 rows with no two-thread test anywhere (§6.3) |
-| 15 | U11 (`freeze`, `reset_page`), U12 (8 remote names), `Drop for Arena` | — | blocked by design; must not be stub-filled |
+| 15 | U11 (`freeze`, `reset_page`), U12 (8 remote names) | — | blocked by design; must not be stub-filled. `Drop for Arena` left this row at U7 |
 
 ## 9. Process findings about how this session ran
 
@@ -734,8 +734,8 @@ the level of an internal unit. Honest limits, all recorded in the documents them
 
 1. UC-02/UC-03 call `resize`, which exists only in the dirty tree, so the test file and the implementation must
    land in the same commit. The slice cannot precede U10.
-2. UC-09 (teardown) is `#[ignore]`d with its unblocking condition named, not faked with internals. There is no
-   `Drop for Arena`; the suite leaks windows, which is the gap showing up as a harness property.
+2. UC-09 (teardown) was `#[ignore]`d with its unblocking condition named, not faked with internals, and now
+   runs: `Arena::teardown` plus `impl Drop for Arena` exist, so the suite no longer leaks windows on drop.
 3. All 14 rows still have `E = ✗` for the product API. Machinery-level green is not a shipped allocator.
 
 ### 11.4 The README split, and the defect I made and the gate caught
