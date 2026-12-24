@@ -1774,3 +1774,8 @@ dir every gate in this family writes to. It is a tmpfs with no `fstab` entry and
 survive a reboot, and a cold run without it fails in ways that look like test failures rather than like a missing
 mount. Remounted with `mount -t tmpfs -o size=24G,uid=$(id -u),gid=$(id -g),mode=755 rust-ramdisk /mnt/rust-ramdisk`
 and the target dir recreated. The absence of persistence is a real trap for the next lane.
+
+The two stages that ran before the last doc commits were re-run against the tip afterwards, because 13.6's full
+run had its citation stages ahead of `856ec70`. Both are green on the pushed tree, `citations=0` over 4340
+checked citations and `bare_citations=0` over 5509 citations in 60 files, 0 range failures. The `GATES: all
+passed` line therefore describes the revision that is on the remote, not an earlier one.
