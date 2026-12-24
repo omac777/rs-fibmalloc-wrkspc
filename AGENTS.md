@@ -211,6 +211,29 @@ another lane has uncommitted files - format your own paths.
   substitution is worse than no grep, because it invites you to stop checking. Note that this entry first shipped
   with `rg --no-matches`, a flag I invented; `rg --help` says it does not exist. Same failure, one layer down.
 
+## 4b. Commit and push first; a gate never holds a commit hostage (owner ruling, 24 Dec 2026)
+
+The order is: land the work, then verify it. A gate, a screen, a lock-board refusal, or an unresolved finding is
+never a reason to leave changes in the working tree, and the fix for something wrong in a pushed commit is
+**another commit on top**, not a revert. Two reasons, both learned here by paying:
+
+- **Uncommitted work is lost work.** I overwrote my own uncommitted `README.md` while proving a gate non-vacuous
+  and had to rebuild the restructure from scratch. Nothing in the tree, the board, or history could recover it,
+  because it existed only in a working directory. Had it been pushed an hour earlier the probe would have cost
+  nothing: a commit is a backup and a `git checkout` becomes survivable.
+- **Verification after landing is cheaper, not riskier.** Once a change is pushed, a follow-up correction is an
+  ordinary commit with its own message and its own provenance, which is what the history is for. `011970c` and
+  `7bd9adc` exist precisely because I pushed a README line count of 113 that was actually 120 - the wrong number
+  is in the record, the right one is in the next commit, and both are auditable. Batching the correction into some
+  later verified sweep would have hidden the error entirely, which is worse than shipping it visibly.
+
+Corollaries that follow from the ruling rather than from my taste: never `git checkout`, `restore`, or overwrite a
+file that holds work you have not pushed, even as a test fixture, and even to prove a gate works - copy it
+somewhere else first. A non-vacuity probe runs against blobs, not against the working tree. If a screen says a
+landed commit is wrong, you have not failed and do not unwind: you add the commit that fixes it and say what
+changed. `locks-sam.sh` still applies as the edit fence, but being denied a claim is a reason to hand the file
+back, not a reason to leave the rest of your work uncommitted.
+
 ## 5. Runtime budget: you are co-tenant with the koji web server on this RISC-V box
 
 This session was started with `systemd-run --user --scope --slice=jcode.slice nice -n 19 ionice -c 3`,
