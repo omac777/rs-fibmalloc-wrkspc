@@ -25,7 +25,7 @@ letters are the column order in the table; each gate reads ✓ cleared, ½ parti
   rather than asserted once.
 
 **%** is the row's score: gates cleared over four, counting ✓ as 1 and ½ as 0.5, written as a percentage and
-rounded to the nearest integer. Row 5 is 3.5 of 4, which reads **88**; row 11 is 2.5 of 4, which reads **63**. The
+rounded to the nearest integer. Row 5 is 4 of 4, which reads **100**; row 11 is 2.5 of 4, which reads **63**. The
 column carries no information the four letters do not already give, so any row can be recomputed by hand.
 
 > <mark>Highlighted</mark> = new this round (FREE row 2 breadth; then ALLOC row 1, RESIZE row 3). A temporary
@@ -37,7 +37,7 @@ column carries no information the four letters do not already give, so any row c
 | 2 | free it | ✓ | ✓ | ✓ | ✓ | **100** |
 | 3 | grow a block, keep its bytes | ✓ | ✓ | ✓ | ✓ | **100** |
 | 4 | shrink a block in place | ✓ | ✓ | ✓ | ✓ | **100** |
-| 5 | zeroed allocation (`calloc`) | ✓ | ✓ | ✓ | ½ | **88** |
+| 5 | zeroed allocation (`calloc`) | ✓ | ✓ | ✓ | ✓ | **100** |
 | 6 | aligned allocation (the 5 C entry points) | ✓ | ✓ | ½ | ½ | **75** |
 | 7 | heap introspection (`musage`-style) | ✓ | ✓ | ½ | ½ | **75** |
 | 8 | pre-warm a worker before a hot loop | ½ | ✓ | ½ | ✗ | **50** |
@@ -64,7 +64,8 @@ there is no scenario for S to satisfy - the same reason rows 11 and 12 cannot cl
 B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
 
 Re-scored 16:05Z and re-measured 16:47Z for row 5 (`7d5f6c3`, `42884ea`, `c1aa505`, `bcb6843` in the
-library repo; six Rust rounds in `fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88.
+library repo), then closed 19:45Z (`4b6fe80`, seven Rust rounds in
+`fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88 to 100.
 `M ½→✓` because zeroing moved into the core as `Arena::push_zeroed`, which clears the extent the arena
 committed rather than the size the caller asked for, and `alloc_zeroed_in` routes through it. `S ✗→✓` on a
 scenario that enters at the core: `uc10_zeroed_grant_is_cleared_across_its_committed_extent` in
@@ -73,22 +74,27 @@ scenario that enters at the core: `uc10_zeroed_grant_is_cleared_across_its_commi
 dashboard's own rule, so the credit rests on the core test; `uc10_calloc_matrix_sam.rs` is the level-1
 layer at the crust (6 passed 0 failed) and `uc10_zeroed_test.rs` is the level-1 layer at core (7 passed 0 failed).
 
-`B stays ½`, on one narrow reason rather than on absent coverage. Twelve distinct edits are now swept twenty-four
-times across six rounds, because two tables are deliberately judged twice and the core edits a third time, once per
-battery. Per round the measurement is core 4/5, facade 5/5, matrix-width 2/2, scenario 4/5, core-width 2/2, core
-matrix 4/5: twenty-one kills, `bad=0`, `restored=yes` in every round. Eleven of the twelve distinct edits die. The
-twelfth is the same edit in the three rounds that sweep it - the null guard - and what survives is now measured
-rather than argued, because two earlier explanations for it were wrong. With the guard dropped the zero-length
-path calls `core::ptr::write_bytes(null, 0, 0)`. That *is* undefined behaviour, and rustc says so - "calling this
-function with a null pointer is undefined behavior, even if the result of the function is unused" - but the
-rejection is a compile-time lint that needs the null to be statically provable, and here the pointer arrives from
-`push`. A no-boot miri tier was added and the mutant was run against it: it passes. A positive control showed
-why - miri flags a runtime-computed null of length 1, and a null slice base at length 0 - so the blind spot belongs
-to this expression, not to the checker: the same zeroing through a `&mut [u8]` makes the mutant abort. Closing `B`
-is now a code decision with a measured cost, not a missing tool, so the gap stands and stays a recorded gap. The
-level-0 scenario also carries the width claim at core altitude, killing `clear one page` and
-`clear one byte past the grant` on its own, and the core matrix now adds the reuse, neighbour and disjointness
-cases at the same altitude.
+`B ½→✓`, and the reason is a code change rather than a new test. Twelve distinct edits are swept across six
+runtime rounds and one miri round, 25 judgments in all. Measured on the shipped code: dev kills all 24 runtime
+judgments, release kills 20 of 24, and miri kills its 1; `bad=0` and `restored=yes` in every round. The four release
+survivors are two judgments seen through four batteries - the null guard three times, the reversed assertion once -
+and each has a mechanism rather than a test gap: the guard because std only inserts its precondition when debug
+assertions are on, the assertion because a release build does not contain a `debug_assert!` at all.
+
+The guard is what held the row at ½, and it was a soundness hole that no functional oracle could see. With the
+guard dropped, the old zeroing called `core::ptr::write_bytes(null, 0, 0)` - undefined behaviour, and rustc says
+so, but only through a compile-time lint that needs the null to be statically provable, and the pointer arrives
+from `push`. A miri run of the raw form passed. The fix is expression, not logic: the same zeroing now forms a
+`&mut [u8]` over the grant, and a reference carries a non-null obligation that both the debug runtime checks and
+the interpreter enforce. The mutant now aborts in the debug batteries and under miri, and miri runs in the harness
+as a round of its own through a Rust driver rather than by hand. Miri closes the release gap too: the same mutant
+run with `--release` aborts with the identical diagnostic, and the interpreter validates the reference whatever the
+profile, because the check is the interpreter's own and not the compiled assertion. Release runtime survival is
+therefore recorded as a property of that profile, not scored away - no mutant on this row is labelled an
+equivalence. The credit has one honest boundary: the kill was obtained by rewriting the code under test, so it
+shows the shipped shape is checkable, not that the old raw form was ever caught by anything. The level-0 scenario
+also carries the width claim at core altitude, killing `clear one page` and `clear one byte past the grant` on its
+own, and the core matrix adds the reuse, neighbour and disjointness cases at the same altitude.
 
 Three attribution errors were found and fixed in the sweep wiring, and they are worth recording because each
 produced clean numbers for work that had not happened. A first scenario sweep filtered on both the unit

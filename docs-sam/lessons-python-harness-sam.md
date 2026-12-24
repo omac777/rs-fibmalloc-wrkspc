@@ -135,7 +135,9 @@ credited. Full measurement, including why the boot-dependent scenario cannot run
 (`PROT_NONE` at `fibmalloc-core/src/va.rs:115`), is in `rs-fibmalloc/docs-sam/fibmalloc-test-harness-sam.md` under
 "Row 5 breadth at core altitude". Note the harness cannot reach that profile today:
 `mutate.rs:1487` builds argv as `["test", "-p", pkg, ...]`, so the literal `test` is not overridable by
-`Runner::program`, and there is no miri field on `Runner`.
+`Runner::program`, and there is no miri field on `Runner`. <mark>**Superseded 19:56Z** - `Runner::program` is the
+seam it was, and it is used: `fibmalloc-sam-tools/src/bin/fib-miri-sam.rs` rewrites that leading `test`, and
+`ZEROED_MIRI` sweeps the guard through it. See the same section, "Row 5 closed at checker altitude".</mark>
 
 **Corrected again 2026-12-24 18:44Z, because "miri is not the close" was itself too strong.** The tier was run
 against the mutant (guard replaced at `arena.rs:7530`, then restored byte-exact) and passed, which is what the
@@ -148,6 +150,16 @@ write of length zero. Changing one expression - the same zeroing written as
 statement is that miri kills this mutant for the shape it happens to be written in, and the close is a code
 decision (carry the non-null obligation in a reference type) rather than a missing checker. What the *first*
 correction got right and this one keeps: the lint attribution was wrong, and `B` is still not credited.
+
+**Corrected a third time 2026-12-24 19:56Z, and this one closes the item.** The code decision was taken: that
+expression is now what ships, in library commit `4b6fe80`. The guard mutant dies in the debug runtime batteries and
+under miri, and miri runs as a harness round rather than a manual probe. `B` **is** credited now, so the last
+sentence above - `B` is still not credited - describes the raw shape and is withdrawn. Two lessons from the chain
+of corrections are worth keeping independent of the outcome: (a) each of these notes was written from a probe whose
+shape, not whose conclusion, was the subject - the first read a compile-time lint as an interpreter finding, and the
+second concluded the checker was blind from a program that never reached a checkable shape; (b) when a gap's only
+close is "rewrite the code under test", the resulting kill must be reported as *the shipped shape is now checkable*,
+never as *the defect was always visible*, because for the raw form it demonstrably was not.
 
 **And a methodology cost, from the same pass.** The control shapes were first run as several `#[test]`s in one
 target, which reported the runtime-null slice case as a compile error. It was not one: the literal-null test in the

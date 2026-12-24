@@ -1971,3 +1971,42 @@ No `basic.cpp` exists anywhere in `fibmalloc-upstream-sam` (verified with `find`
 coordinate was not; the new file now cites `abc_overlap_probe.cpp:66` (`find_overlap`, called per grant at `:114`),
 which was read back from the file. `uc01_sizes_test.rs` still carries the dead citation, unfixed here because it is
 outside this lane and its file already reports 16 misses at HEAD; recorded rather than silently repaired.
+
+## Addendum 2026-12-24 19:56Z - row 5 closed, and two costs from the 18:25Z addendum did not exist
+
+Appended at end of file for the same coordinate reason recorded above. Library commit `4b6fe80`.
+
+The 18:25Z addendum ended with `Not taken here, deliberately`. It has been taken, and row 5's `B` is now ✓, 100.
+That addendum listed three costs of the change. Two of them were assumptions, and both came out the other way:
+
+- **`a departure from the shape the register records for upstream`** - still true, and now recorded rather than
+  avoided: `fibmalloc-core/src/arena.rs:7539` cites [arena-push-zeroed-6] as an upstream deviation, and the
+  `micron::bzero(mem.ptr, mem.len)` citation at `:7519` still describes the grant-length semantics the slice form
+  keeps. What is *not* true is that the departure was costless to reason about: the register note is what a reader
+  needs to know why the Rust reads differently from the C++ here.
+- **`an emission change on release`** - measured false. Release `calloc` in `libfibmalloc_abi.so` is 49 instructions
+  and byte-identical between the raw and slice spellings, after forced rebuilds whose artifacts differ by sha256
+  (`da6afcf26f680ee7` raw, `f803171aaf3a32b1` slice), so the comparison is not a stale-cache reading. Mechanism:
+  `check_language_ub` is `!cfg!(miri) && ub_checks()` and `ub_checks()` tracks debug assertions, so the release
+  build carries no new check at all. Full table in
+  `rs-fibmalloc/docs-sam/fibmalloc-test-harness-sam.md`, `### The change is free at the machine code level`.
+- **`a re-sweep of all six row 5 rounds`** - done, and it was the part that actually found something. Six runtime
+  rounds in both profiles plus a new miri round (`zeroed-miri`), 25 mutants in the row: dev 24 kills of 24, release
+  20 of 24, miri 1 of 1. Anchors that had been written against `write_bytes` had to be retargeted to the slice
+  expression first, because an anchor that matches nothing reports a clean sweep for edits that never happened.
+
+**The miri round runs in the harness now.** `fibmalloc-sam-tools/src/bin/fib-miri-sam.rs` is a Rust cargo bin that
+takes the engine's own argv and drives `cargo +nightly miri test`, clearing `RUSTFLAGS` for the repo's
+`-C instrument-coverage` and setting `MIRIFLAGS`. It is not a shell script, so it is allowed by the global
+Rust-only harness rule. It refuses an argv it cannot rewrite instead of pretending a check ran, and three tests pin
+that. Worth knowing before trusting a miri row's profile: the round pins its own `extra`, so
+`FIBMALLOC_MUTATE_PROFILE=release` is ignored by it and the report says `profile: test(dev)`. Release coverage came
+from a direct `cargo +nightly miri test --release` instead, and it aborts with the same diagnostic, because Miri's
+reference validation is its own check rather than the compiled assertion.
+
+**One harness bug surfaced by the release sweep, and it was the dangerous kind.** `null grant reported as a block`
+was reported as a release survivor with `tests ran, 4 ok` while cargo's own exit was 101: several test targets
+passed, a later one aborted before printing a summary, and `classify_output` summed the summaries it could see. So a
+*killed* mutant read as a *gap*, which is the inverse of a false green and easier to miss because it looks
+conservative. Fixed by `aborted_target_marker` in `fibmalloc-sam-tools/src/mutate.rs`, line-anchored so a battery
+printing cargo wording in its own stdout cannot fabricate a kill; three gate tests cover the three shapes.
