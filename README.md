@@ -35,7 +35,7 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 | 10 | free from another thread | ½ | ✗ | ✗ | ✗ | **13** |
 | 11 | be the process allocator (`GlobalAlloc`) | ✓ | ✓ | ✗ | ½ | **63** |
 | 12 | replace `libc` symbols for C programs | ✓ | ✓ | ✗ | ½ | **63** |
-| 13 | batch allocate (`balloc` family) | ½ | ✗ | ✗ | ✗ | **13** |
+| 13 | batch allocate (`balloc` family) | ½ | ✓ | ✗ | ✗ | **38** |
 | 14 | hardening (redzones, laundering) | ✗ | ✗ | ✗ | ✗ | **0** |
 
 Re-scored 05:00Z for the facade/ABI pass (`24f562a`, `51a5548`, `57248ca`, `0797855`): the entry-point gate moved
@@ -45,6 +45,13 @@ on eleven rows - `E ✗→✓` on 1-6, 8 and 9, `E ½→✓` on 7, and rows 11-1
 mutation kills, two documented crust equivalences, and a 10-point alignment matrix. Rows 10, 13 and 14 are
 unchanged because nothing in that pass touched them. S stayed where the evidence puts it: a facade or ABI test
 proves an entry works, which is E, not a level-0 scenario in `uc_slice_test.rs`.
+
+Re-scored 09:30Z for the batch family (`132709a` in the library repo): row 13 moves `E ✗→✓`, so 13 to 38. The
+three facade functions `balloc_in`, `fetch_in` and `retire_in` now exist and are exercised by ten tests in
+`rs-fibmalloc/fibmalloc/tests/batch_family_sam.rs`. M stays ½ and S stays ✗ on purpose: the whole-span
+handback is asserted at the facade, not at core, and `API-SPEC-sam.md` has no UC for batch allocation, so
+there is no scenario for S to satisfy - the same reason rows 11 and 12 cannot clear S by writing a test.
+B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
 
 Two things moved out of this table, both on purpose. The evidence columns (*where a capability surfaces*, *what
 closes it*) and the three-layer rollup now live in

@@ -117,7 +117,7 @@ they now have a top-level API to run against, which the note below records, and 
 
 ### 2.1 Measured run of the vertical slice (05:51, this draft)
 
-`mitts test --offline --release --test uc_slice_test` in `/mnt/rust-ramdisk/target-fibmalloc-sam`:
+`mitts test --offline --release --test uc_slice_test` in `/mnt/rust-ramdisk/target-fibmalloc-sam` (run under the former wrapper, since removed; re-derive with `cargo test --offline --release --test uc_slice_test`):
 
 ```text
 running 9 tests
@@ -216,7 +216,7 @@ not pick them.
   it a prerequisite for U11, written down as a table, reviewed by the Rust expert.
 - **D4 - Which C++ capabilities are descoped?** Candidates with a real cost: `launder`/temporal allocation and
   the `harden` redzone layer (`LAUNDER=false`, `REDZONE=false` today, with dead code paths already gated on
-  them), `mark_at`/`unmark_at` side metadata, the batch `balloc`/`fetch`/`retire` family, and `freeze_sheet`
+  them), `mark_at`/`unmark_at` side metadata, ~~the batch `balloc`/`fetch`/`retire` family~~ (decided 24 Dec 2026: kept, and now landed and tested at the facade, see `API-REQUIREMENTS-sam.md` row API-B02), and `freeze_sheet`
   read-only windows. Descoping each is fine; silently not deciding is what produced the current U10
   `unreachable!()` arm.
 

@@ -14376,8 +14376,61 @@ source fibmalloc-core/src/va.rs line 242
 va_reserve.hpp:143
 tokens Upstream notes this as bug at failed remap loses the run because it was
 
+### facade-lib-balloc-in-1
+source fibmalloc/src/lib.rs line 833
+malloc.hpp:143-153
+malloc.hpp:145-146
+tokens balloc is an inline free function returning a byte chunk and a zero size answers with a null pointer and zero length without taking a grant
+
+### facade-lib-balloc-in-2
+source fibmalloc/src/lib.rs line 844
+tapi.hpp:231-236
+tokens worker alloc is always inline static and resolves the current thread arena or returns an empty chunk so the batch family has no arena parameter upstream
+
+### facade-lib-balloc-in-3
+source fibmalloc/src/lib.rs line 846
+malloc.hpp:148-150
+malloc.hpp:36-39
+tokens balloc tests the grant pointer against is sentinel which compares it to an all ones byte pointer and answers with an empty chunk
+
+### facade-lib-retire-in-1
+source fibmalloc/src/lib.rs line 889
+malloc.hpp:174-187
+malloc.hpp:181-186
+tokens retire leaves a tombstone and on a refused route it reports through a memory error exception rather than a return value
+
+### facade-lib-retire-in-2
+source fibmalloc/src/lib.rs line 890
+arena.hpp:1110-1115
+arena.hpp:1091-1095
+tokens ts_pop passes release the retire flag true where pop passes it false and the bare pointer form claims zero length
+
+### facade-lib-retire-in-3
+source fibmalloc/src/lib.rs line 906
+tapi.hpp:263-274
+arena.hpp:21
+tokens route retire looks the owner up in the region directory and when it differs from the current arena pushes the pointer into the owner with the remote tombstone size sentinel
+
+### facade-lib-retire-in-4
+source fibmalloc/src/lib.rs line 911
+malloc.hpp:540-544
+malloc.hpp:473-477
+malloc.hpp:462-471
+tokens every chunk form of retire also takes an alignment and aligned retire forwards only the pointer part so the length is dropped
+
+### facade-lib-fetch-in-1
+source fibmalloc/src/lib.rs line 868
+malloc.hpp:155-159
+tokens fetch taking a size is a one line forward returning balloc of the same size and adds no behaviour
+
+### facade-lib-fetch-in-2
+source fibmalloc/src/lib.rs line 875
+malloc.hpp:161-172
+malloc.hpp:166-170
+tokens the template fetch sizes the grant from the type and raises a memory error on a sentinel rather than returning empty
+
 ### facade-lib-exhaustion-reports-the-l-1
-source fibmalloc/src/lib.rs line 1095
+source fibmalloc/src/lib.rs line 1215
 arena.rs:6566
 tokens allocate refuses usize MAX on its second line before provisioning
 <!-- register:end -->

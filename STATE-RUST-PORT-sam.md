@@ -728,7 +728,7 @@ not earned (no level-1 matrix, no mutation sweep), so they went 75 -> 63 and the
 
 ### 11.3 The first vertical slice, measured 05:51
 
-`mitts test --offline --release --test uc_slice_test`: **8 passed, 0 failed, 1 ignored**, compile 5.77 s. This is
+`mitts test --offline --release --test uc_slice_test` (run under the former wrapper, recorded as measured; `mitts` is no longer in this project): **8 passed, 0 failed, 1 ignored**, compile 5.77 s. This is
 the first time any user-visible fibmalloc promise has been proven top-to-bottom in Rust, as opposed to proven at
 the level of an internal unit. Honest limits, all recorded in the documents themselves:
 
@@ -1233,7 +1233,7 @@ battery (47 `release_`, 58 `pop_`-substring), and a sweep whose only survivors a
 ### 11.16 01:22Z - the first full pipeline run caught a clippy error I had missed, and why
 
 11.5 records that `run-gates-sam.sh` (the four-profile pipeline) had never been run on this code by me. After
-row 2 landed I ran it, and it failed: `clippy=101 clippy_cold=101`. The stage is `mitts clippy --workspace
+row 2 landed I ran it, and it failed: `clippy=101 clippy_cold=101`. The stage was then `mitts clippy --workspace
 --all-targets -D warnings`, run from `rs-fibmalloc`, so its scope is the `fibmalloc-core` **test target**. The
 error was in the gap tests I added at `e2eaf84`: the `assert!(d.capacity as usize > ...)` in
 `release_drops_an_over_cap_direct_instead_of_caching_it`, where `capacity` is already `usize`, so
@@ -1331,7 +1331,7 @@ the allocator.
 **The 11.16 lesson fired again on the way, and this time it was worth the repeat.** My first gate-scope clippy
 run on the tools crate found one error: `unnecessary_to_owned` on
 `rel.args(&["release_".into()]).contains(&"--release".to_string())`, in the profile test I had added twenty
-minutes earlier, under the same `mitts`-shaped invocation I had previously satisfied myself with at dev scope.
+minutes earlier, under the same `mitts`-shaped invocation (the former wrapper) I had previously satisfied myself with at dev scope.
 It also only appeared in `--all-targets`, because the offending line is in an integration test target, which is
 why a library-side clippy run could never have shown it. Two things follow, and the second is the useful one: a
 lesson written down is not a lesson applied, and re-running the check after a formatting pass is not optional -
@@ -1364,7 +1364,7 @@ blind spot reaches the verdict logic, not only the prose.
 **How it was pinned, without new features.** The sweep keeps no per-mutant raw output and `options_from_env` never
 populates `SweepOptions.names`, so 11.17 concluded that reproducing it needed harness work. It did not: both
 mutants are one-byte edits, so I took the library board, applied each edit by hand to `arena.rs`, and ran the same
-dev battery shape (`mitts test -p fibmalloc-core --lib -- release_ pop_`) capturing the raw output. `arena.rs` was
+dev battery shape of the time (`mitts test -p fibmalloc-core --lib -- release_ pop_`, the former wrapper) capturing the raw output. `arena.rs` was
 restored from a saved baseline and md5-confirmed at `20312f1539cb925456081d5e426caa45`, matching the certified
 copy, and a clean baseline run confirmed the tree was whole again.
 
@@ -1847,3 +1847,52 @@ One hazard reproduced by accident during this work, which confirms the warning i
 a build script died with SIGILL. The environment variable replaces the config's `rustflags`
 array rather than merging with it, so the host artifacts lost their target-feature set. The
 fix is to set nothing and let cargo read the project config.
+
+## 15. Addendum 09:40Z - row 13 landed at the facade, and the score moved 13 to 38
+
+The batch family is now public. `balloc_in`, `fetch_in` and `retire_in` are in
+`rs-fibmalloc/fibmalloc/src/lib.rs:848`, `:879`, `:922`, over the core primitives that
+already existed (`Arena::push`, `Arena::ts_pop`). Library commits `b6bb249`, `f6ab644`,
+`8bcf3e7`, `132709a`. Upstream these are free functions in `malloc.hpp` at
+`malloc.hpp:143`, `:156`, `:176`, not arena member functions, so the port keeps them at
+the same altitude: they take the arena as an argument rather than resolving one from a
+thread-local, which is the API-B04 gap and still open.
+
+Two things I chose not to invent. There is no ABI projection for this family, because
+upstream `malloc-c.hpp` has no entry calling `abc::balloc`, `abc::fetch` or `abc::retire`;
+its batch-adjacent entries (`aligned_alloc` at `malloc-c.hpp:87`, then `:93`, `:109`, `:115`,
+`:121`) all route to `abc::aligned_balloc` at `malloc.hpp:432`, which is the aligned family
+and not this one. An earlier draft of this paragraph named a C entry
+`fibmalloc_aligned_balloc`; that symbol does not exist upstream and the name was mine. I
+checked `malloc-c.hpp` directly and it contains no `fibmalloc_` prefix at all.
+
+And `retire_in` is local-only: it calls `ts_pop` and returns `false` where upstream would
+hand off through `__remote_push`, which is U12 and not landed. A `bool` is the Rust
+expression of an upstream path that throws.
+
+The witness is `rs-fibmalloc/fibmalloc/tests/batch_family_sam.rs`, ten cases, and two of
+them are the ones worth naming because they are contracts rather than smoke tests. The
+pairing rule: a batch grant is not a tagged block, so `dealloc_in` cannot close one and
+`retire_in` can, while a tagged block's *usable* pointer is not a valid batch pointer even
+though its grant base is. Measured, not assumed - I wrote throwaway probes for the
+wider-than-request grant and for the double-retire refusal, confirmed the behaviour, then
+deleted the probes before the commit.
+
+Row 13 moves `E ✗→✓`, so 13 to 38 on both dashboards. `M` stays ½ and `S` stays ✗. `S` is
+✗ because `API-SPEC-sam.md` has no UC for batch allocation at all, so row 13 joins rows 11
+and 12 in the category "no scenario exists to satisfy", which is a different fact from
+"the scenario fails" and is written that way in the library README. `B` stays ✗: no level-1
+matrix and no mutation sweep targets these three entries.
+
+D4 is narrowed, not closed. §7.4 of `docs-sam/api-crust-rust-expert-sam.md` recommends
+against descoping `launder` or the batch family; the batch half of that is now moot because
+the family exists and is tested, so `API-REQUIREMENTS-sam.md` row API-B02 records kept and
+implemented rather than a pending user ruling. `mark_at`/`unmark_at`, `freeze_sheet` and the
+rest of D4 remain the owner's call.
+
+The conversion pass also finished here: the remaining `mitts` mentions in STATE, API-SPEC,
+gate-lane, mpsc-lane, phase4-ordering and tools-workspace were historical measurement
+records, not instructions, so each got an inline clause naming the wrapper as the thing in
+use at the time and none was rewritten. Every edited file kept its exact line count so the
+existing coordinate anchors still resolve, and the `mitts`-worded compile fixture stayed
+where it is.
