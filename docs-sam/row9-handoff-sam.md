@@ -20,10 +20,12 @@ count. Same placement rule as `quote-repair-handoff-sam.md`.
 
 ## What landed, and the shape of it
 
-`Arena::teardown` plus `impl Drop for Arena`. `git diff -U0 0375fe7..HEAD -- fibmalloc-core/src/arena.rs` gives
+`Arena::teardown` plus `impl Drop for Arena`. `git diff -U0 0375fe7..cb859f2 -- fibmalloc-core/src/arena.rs` gives
 exactly three hunks: `+7383,123` (the tail-append) and two line-neutral prose fixes reported as `-6366 +6366`
 and `-6630,2 +6630,2`. So 7382 -> 7505 lines with no coordinate below 7383 moving, which is why no register
-renumber was needed.
+renumber was needed. The range is pinned to `cb859f2` rather than `HEAD` because a later row 5 change tail-appends
+`Arena::push_zeroed` to the same `impl Arena` block and takes the file to 7556 lines. The property that made
+row 9 anchor-free is the one that survives: an append at the end of the block moves no coordinate below it.
 
 `teardown` asserts `pending == 0`. That is the honest boundary: upstream `~__arena()` opens with a
 `while ( __remote_drain() )` loop and U12 is not ported, so the drain cannot be written without inventing U12.

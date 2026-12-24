@@ -7859,6 +7859,38 @@ source fibmalloc-core/src/arena.rs line 7361
 config.rs:84
 tokens the inbox is slots at bytes each plus two singly padded counters measured The
 
+### arena-push-zeroed-1
+source fibmalloc-core/src/arena.rs line 7518
+tapi.hpp:231-236
+tokens __worker_alloc which is that arena push and then zeroes the chunk
+
+### arena-push-zeroed-2
+source fibmalloc-core/src/arena.rs line 7519
+malloc.hpp:220
+tokens length rather than the requested size micron bzero mem ptr len
+
+### arena-push-zeroed-3
+source fibmalloc-core/src/arena.rs line 7522
+arena.hpp:827
+tokens falls through to allocate which answers the empty chunk for Upstream
+
+### arena-push-zeroed-4
+source fibmalloc-core/src/arena.rs line 7523
+malloc.hpp:219
+malloc.hpp:210-211
+tokens answers both cases with null pointer instead and the caller
+
+### arena-push-zeroed-5
+source fibmalloc-core/src/arena.rs line 7527
+malloc.hpp:214-217
+tokens before it zeroes the all ones pointer is what failed micron book
+
+### arena-push-zeroed-6
+source fibmalloc-core/src/arena.rs line 7539
+arena.hpp:843
+harden.hpp:134-141
+tokens Deviation that hook is defined at and compiled away while
+
 ## fibmalloc-core/src/arena_test.rs
 
 ### arena-fmt-23
@@ -11870,6 +11902,11 @@ source fibmalloc-core/src/arena_test.rs line 11042
 arena.rs:815
 tokens release retire true so the same whole grant must be quarantined arena_test pop parks not parked The
 
+### arena_test-push-zeroed-commits-the-grant-1
+source fibmalloc-core/src/arena_test.rs line 11100
+malloc.hpp:220
+tokens uses the granted length not the caller request
+
 ## fibmalloc-core/src/config.rs
 
 ### c287
@@ -14377,60 +14414,60 @@ va_reserve.hpp:143
 tokens Upstream notes this as bug at failed remap loses the run because it was
 
 ### facade-lib-balloc-in-1
-source fibmalloc/src/lib.rs line 833
+source fibmalloc/src/lib.rs line 868
 malloc.hpp:143-153
 malloc.hpp:145-146
 tokens balloc is an inline free function returning a byte chunk and a zero size answers with a null pointer and zero length without taking a grant
 
 ### facade-lib-balloc-in-2
-source fibmalloc/src/lib.rs line 844
+source fibmalloc/src/lib.rs line 879
 tapi.hpp:231-236
 tokens worker alloc is always inline static and resolves the current thread arena or returns an empty chunk so the batch family has no arena parameter upstream
 
 ### facade-lib-balloc-in-3
-source fibmalloc/src/lib.rs line 846
+source fibmalloc/src/lib.rs line 881
 malloc.hpp:148-150
 malloc.hpp:36-39
 tokens balloc tests the grant pointer against is sentinel which compares it to an all ones byte pointer and answers with an empty chunk
 
 ### facade-lib-retire-in-1
-source fibmalloc/src/lib.rs line 889
+source fibmalloc/src/lib.rs line 924
 malloc.hpp:174-187
 malloc.hpp:181-186
 tokens retire leaves a tombstone and on a refused route it reports through a memory error exception rather than a return value
 
 ### facade-lib-retire-in-2
-source fibmalloc/src/lib.rs line 890
+source fibmalloc/src/lib.rs line 925
 arena.hpp:1110-1115
 arena.hpp:1091-1095
 tokens ts_pop passes release the retire flag true where pop passes it false and the bare pointer form claims zero length
 
 ### facade-lib-retire-in-3
-source fibmalloc/src/lib.rs line 906
+source fibmalloc/src/lib.rs line 941
 tapi.hpp:263-274
 arena.hpp:21
 tokens route retire looks the owner up in the region directory and when it differs from the current arena pushes the pointer into the owner with the remote tombstone size sentinel
 
 ### facade-lib-retire-in-4
-source fibmalloc/src/lib.rs line 911
+source fibmalloc/src/lib.rs line 946
 malloc.hpp:540-544
 malloc.hpp:473-477
 malloc.hpp:462-471
 tokens every chunk form of retire also takes an alignment and aligned retire forwards only the pointer part so the length is dropped
 
 ### facade-lib-fetch-in-1
-source fibmalloc/src/lib.rs line 868
+source fibmalloc/src/lib.rs line 903
 malloc.hpp:155-159
 tokens fetch taking a size is a one line forward returning balloc of the same size and adds no behaviour
 
 ### facade-lib-fetch-in-2
-source fibmalloc/src/lib.rs line 875
+source fibmalloc/src/lib.rs line 910
 malloc.hpp:161-172
 malloc.hpp:166-170
 tokens the template fetch sizes the grant from the type and raises a memory error on a sentinel rather than returning empty
 
 ### facade-lib-exhaustion-reports-the-l-1
-source fibmalloc/src/lib.rs line 1215
+source fibmalloc/src/lib.rs line 1292
 arena.rs:6566
 tokens allocate refuses usize MAX on its second line before provisioning
 <!-- register:end -->
