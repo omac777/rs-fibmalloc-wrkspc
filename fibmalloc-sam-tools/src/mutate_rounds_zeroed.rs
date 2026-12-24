@@ -276,6 +276,44 @@ pub static ZEROED_WIDTH_CORE: Round = Round {
     mutants: ZEROED_EDGE_MUTANTS,
 };
 
+/// The same five core edits, judged by the level-1 core matrix rather than by the level-0 scenario.
+///
+/// This round exists because the row's breadth evidence was all at the crust before it: `ZEROED_EDGE` judges
+/// width through `fibmalloc/tests/uc10_calloc_matrix_sam.rs`, so nothing measured how the *core* battery
+/// discriminates. The oracle is `fibmalloc-core/tests/uc10_zeroed_test.rs` (7 cases), entered with
+/// `--test uc10_zeroed_test` so the matrix binary is the only target cargo can fail on.
+///
+/// The filters name the cases individually instead of sharing one prefix, and that is deliberate: a
+/// broad substring like `uc10` would also reach the level-0 scenario in a different target, which is the
+/// masking this lane already got wrong twice. `zeroed_matrix_filters_reach_only_the_matrix_sam` pins both
+/// halves of the requirement - every filter matches a case in the matrix file, and none matches anything
+/// under `src/`.
+///
+/// The last filter is here for a different reason than the other six. `no_grant_is_a_null_pointer_with_a_nonzero_length`
+/// does not kill anything - it pins the premise that makes the surviving `null guard dropped` mutant harmless to
+/// behaviour: no reachable grant is ever (null, length > 0), so the only write the mutant can reach is
+/// `write_bytes(null, 0, 0)`. Measured 2026-12-24: the mutant survives every runtime battery *and* miri. That is
+/// not an equivalence, because rustc states a null pointer is an invalid argument to `write_bytes` even when no
+/// bytes are written, so the mutant is unsound while being behaviour-indistinguishable. It stays a gap, and
+/// `docs-sam/fibmalloc-test-harness-sam.md` ("Row 5 breadth at core altitude") carries the measurement.
+pub static ZEROED_CORE_MATRIX: Round = Round {
+    name: "zeroed-core-matrix",
+    files: &[ARENA],
+    targets: ZEROED_CORE_TARGETS,
+    filters: &[
+        "every_rung_clears_its_committed_extent",
+        "zeroed_grant_width_matches",
+        "object_array_totals_clear",
+        "mass_zeroed_grants_stay_zero",
+        "zeroing_a_grant_leaves_live_neighbour",
+        "degenerate_zeroed_requests_answer",
+        "no_grant_is_a_null_pointer_with_a_nonzero",
+    ],
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: ZEROED_CORE_MUTANTS,
+};
+
 /// The hand-authored row 5 rounds, kept apart from the generated catalogue on purpose.
 pub fn all() -> Vec<&'static Round> {
     vec![
@@ -284,6 +322,7 @@ pub fn all() -> Vec<&'static Round> {
         &ZEROED_EDGE,
         &ZEROED_SCENARIO,
         &ZEROED_WIDTH_CORE,
+        &ZEROED_CORE_MATRIX,
     ]
 }
 
@@ -312,10 +351,11 @@ pub static ZEROED_SCENARIO: Round = Round {
     mutants: ZEROED_CORE_MUTANTS,
 };
 
-/// Mutants across the row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays a
-/// check on the port. Two rounds deliberately re-apply edits that another round also makes, each against a
-/// different battery: `ZEROED_EDGE` re-applies two width edits judged by the breadth matrix, and `ZEROED_SCENARIO`
-/// re-applies all five core edits judged by the level-0 scenario. So this counts *sweeps*, not distinct edits,
-/// and the gate below pins the arithmetic so the overlap stays stated rather than silent.
+/// Mutant sweeps across the row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays a
+/// check on the port. Rounds deliberately re-apply edits that another round also makes, each against a different
+/// battery: `ZEROED_EDGE` re-applies two width edits judged by the facade matrix, `ZEROED_SCENARIO` re-applies all
+/// five core edits judged by the level-0 scenario, and `ZEROED_CORE_MATRIX` re-applies the same five judged by the
+/// level-1 core matrix. So this counts *sweeps*, not distinct edits, and the gate below pins the arithmetic so the
+/// overlap stays stated rather than silent.
 pub const TOTAL: usize =
-    ZEROED_CORE_MUTANTS.len() * 2 + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len() * 2;
+    ZEROED_CORE_MUTANTS.len() * 3 + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len() * 2;

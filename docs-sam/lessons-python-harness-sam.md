@@ -119,13 +119,41 @@ Two rules come out of this, and both belong before the sweep, not after it:
    original at every input the test supplies, a survivor is guaranteed and means nothing.
 
 One survivor remains and is real: dropping the null guard makes the zero-length path call
-`core::ptr::write_bytes(null, 0, 0)`. A throwaway miri probe settled it on this toolchain
+`core::ptr::write_bytes(null, 0, 0)`. ~~A throwaway miri probe settled it on this toolchain
 (`miri 0.1.0 (bd0fb336e8 2026-12-21)`): *"calling this function with a null pointer is undefined behavior, even if
 the result of the function is unused"*, `#[deny(invalid_null_arguments)]` on by default. The same code runs
-harmlessly at runtime, which is exactly why the runtime sweep cannot kill it. The guard is load-bearing for
-soundness, so it is recorded as a gap and `B` is not credited. Note the harness cannot reach that profile today:
+harmlessly at runtime, which is exactly why the runtime sweep cannot kill it.~~
+**Corrected 2026-12-24 18:20Z: the quotation is genuine but the attribution was wrong, and the conclusion drawn
+from it was wrong in the useful direction.** Re-measured on the same toolchain: the rejection above only fires for
+a *statically provable* null, and `#[deny(invalid_null_arguments)]` is a **rustc compile-time lint**, not a miri
+finding - it aborts before the interpreter evaluates the call. When the null is computed at runtime, which is the
+shape `Arena::push_zeroed` has because `c.ptr` arrives from `self.push(n)`, miri **accepts** the zero-length write
+and the probe passes. So the mutant survives miri as well as every runtime battery, and a miri sweep is not the
+cheap close this note implied. The guard is still load-bearing for soundness (rustc's own wording: the null
+argument is UB "even if the result of the function is unused"), so it is recorded as a gap and `B` is not
+credited. Full measurement, including why the boot-dependent scenario cannot run under miri at all
+(`PROT_NONE` at `fibmalloc-core/src/va.rs:115`), is in `rs-fibmalloc/docs-sam/fibmalloc-test-harness-sam.md` under
+"Row 5 breadth at core altitude". Note the harness cannot reach that profile today:
 `mutate.rs:1487` builds argv as `["test", "-p", pkg, ...]`, so the literal `test` is not overridable by
 `Runner::program`, and there is no miri field on `Runner`.
+
+**Corrected again 2026-12-24 18:44Z, because "miri is not the close" was itself too strong.** The tier was run
+against the mutant (guard replaced at `arena.rs:7530`, then restored byte-exact) and passed, which is what the
+sentence above records. A positive control added in the same pass shows the interpreter is *not* blind to this
+class of defect: with the null computed at runtime it rejects a `write_bytes` of length 1
+(`attempting to access 1 byte, but got null pointer`) and rejects a null slice base at length 0
+(`constructing invalid value of type &[u8]: encountered a null reference`), and declines only a null argument to a
+write of length zero. Changing one expression - the same zeroing written as
+`core::slice::from_raw_parts_mut(c.ptr, c.len).fill(0)` - makes the mutant abort under the tier. So the right
+statement is that miri kills this mutant for the shape it happens to be written in, and the close is a code
+decision (carry the non-null obligation in a reference type) rather than a missing checker. What the *first*
+correction got right and this one keeps: the lint attribution was wrong, and `B` is still not credited.
+
+**And a methodology cost, from the same pass.** The control shapes were first run as several `#[test]`s in one
+target, which reported the runtime-null slice case as a compile error. It was not one: the literal-null test in the
+same binary tripped `invalid_null_arguments` at compile time and killed the whole target, so the runtime case never
+ran. This is the masking class already recorded above for mutation batteries - an absent result is not a clean
+result - and it applies to hand-written probes exactly as much as to sweeps. One shape per target after that.
 
 ## Error 6: line anchors I wrote before measuring them
 
@@ -244,7 +272,15 @@ dashboard is rescored on that evidence: row 5 **50 to 88**, with `B` held at ½ 
 (workspace `e9863ed`, `6709d01`). RTM rows and the STATE test count were corrected in the same pass
 (submodule `4ffe8cc`, `0048b04`).
 
-**Still open on row 5:** the null-guard mutant needs a miri-profile sweep, which the harness cannot currently
+**Still open on row 5:** ~~the null-guard mutant needs a miri-profile sweep, which the harness cannot currently
 express (`mutate.rs:1487`); no `CALLOC`-style round touches the ABI crate; the matrix drives zeroing through the
 facade, so core altitude has one witness rather than a breadth battery; and level-2 (release, asm, miri) is
-untouched. Row 13 is unchanged.
+untouched.~~
+**Updated 2026-12-24, twice.** First update: core altitude now has a breadth battery
+(`fibmalloc-core/tests/uc10_zeroed_test.rs`, 7 cases) and a Rust round that judges it (`ZEROED_CORE_MATRIX`,
+measured `killed=4 survived=1 bad=0 restored=yes`), and a miri tier exists
+(`fibmalloc-core/tests/uc10_zeroed_miri_sam.rs`, no-boot by construction). Second update, same day: that tier
+accepting the guard mutant is *not* a checker limitation - the control shows miri flags a runtime-computed null at
+length 1 and in a slice base at length 0, and the same zeroing written through a `&mut [u8]` makes the mutant
+abort. So what remains is (a) the code decision above, with a re-sweep of all six rounds, (b) a crust round
+touching `fibmalloc-abi`, and (c) level-2 release/asm. Row 13 is unchanged.

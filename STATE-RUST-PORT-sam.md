@@ -1900,3 +1900,74 @@ records, not instructions, so each got an inline clause naming the wrapper as th
 use at the time and none was rewritten. Every edited file kept its exact line count so the
 existing coordinate anchors still resolve, and the `mitts`-worded compile fixture stayed
 where it is.
+
+## Addendum 2026-12-24 18:25Z - row 5 breadth at core altitude, and a miri claim that was wrong
+
+Appended at end of file deliberately: `docs-sam/api-crust-rust-expert-sam.md` and
+`rs-fibmalloc/docs-sam/fibmalloc-requirements-traceability-sam.md` cite this document at lines 412, 419, 436 and
+724, so any insertion above those would be a coordinate event. Nothing here moves an existing line.
+
+**What was added.** Row 5's `B` was ½ with every breadth witness at the crust. It now has a core-altitude matrix,
+`rs-fibmalloc/fibmalloc-core/tests/uc10_zeroed_test.rs`, entering `Arena::push_zeroed` directly (no facade, no ABI,
+no `Layout`), 7 cases, measured 7 passed 0 failed. It is judged by a sixth hand-authored Rust round,
+`ZEROED_CORE_MATRIX` in `fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`, which re-applies the same five core
+edits and runs with `--test uc10_zeroed_test` named explicitly. Measured dev sweep: `killed=4 survived=1 bad=0
+skipped=0 restored=yes`, baseline 7 ok. Row totals across the six rounds are now twelve distinct edits, twenty-four
+sweeps, twenty-one kills, three surviving rows (all one edit: the null guard), `bad=0` per round. `TOTAL` moved 19
+to 24 and `zeroed_expectations_are_recorded_and_stated_sam` pins it.
+
+**The claim in §2b and §7.1 needs one correction, and it makes the gap worse rather than better.** Both sections
+say Miri cannot cover the boot-dependent paths because `fibmalloc-core/src/va.rs:115` maps `libc::PROT_NONE` (the
+argument at `:118`). That part re-verified true today, and wolf's recommendation to leave no miri stage in
+`scripts/run-gates-sam.sh` stands. What does not stand is the row 5 note in
+`docs-sam/lessons-python-harness-sam.md` that a miri probe "settled" the surviving null-guard mutant by rejecting
+`core::ptr::write_bytes(null, 0, 0)`. Re-measured on `miri 0.1.0 (bd0fb336e8 2026-12-21)` /
+`rustc 1.103.0-nightly (bd0fb336e 2026-12-21)`:
+
+- A literal, statically provable null is rejected, but by **rustc's compile-time `invalid_null_arguments` lint**,
+  which aborts before the interpreter runs. The wording is real: *"calling this function with a null pointer is
+  undefined behavior, even if the result of the function is unused"*.
+- A runtime-computed null of the same shape - which is what `push_zeroed` has, since `c.ptr` comes from
+  `self.push(n)` - is **accepted**. `write_bytes` with length 0 is not an access miri diagnoses.
+
+So the mutant is not killable by miri **in the shape the code is written**, and a no-boot miri tier was written
+anyway (`rs-fibmalloc/fibmalloc-core/tests/uc10_zeroed_miri_sam.rs`, one case, passes under miri) to separate
+"miri cannot run here" from "miri runs and agrees". The tier was then run **against the mutant itself** with the
+harness's own edit applied at `arena.rs:7530`: it passed, `1 passed; 0 failed`. So the dashboard's `B` stays ½ on a
+*measured* gap rather than on missing wiring, and no row is credited for a miri kill that does not happen.
+
+**Two follow-ups that changed the conclusion, both measured 18:34Z-18:42Z.**
+
+1. A positive control was added (`rs-fibmalloc/fibmalloc-core/tests/uc10_zeroed_miri_control_sam.rs`, `#[ignore]`d,
+   `#[cfg(miri)]`-gated, so it cannot fault a hardware run). miri catches a runtime-computed null write of length
+   **1** - `memory access failed: attempting to access 1 byte, but got null pointer` - and catches a
+   runtime-computed null **slice** base at length 0 - `constructing invalid value of type &[u8]: encountered a
+   null reference`. It is not blind to nulls. It declines only the null *argument* to a zero-length raw write.
+2. That makes the surviving mutant a property of the expression, not of the checker. Rewriting the same zeroing as
+   `core::slice::from_raw_parts_mut(c.ptr, c.len).fill(0)` and dropping the guard makes the tier abort with
+   `constructing invalid value of type &mut [u8]: encountered a null reference`. `arena.rs` was restored
+   byte-exact after the probe (`git status --porcelain` empty).
+
+So the earlier sentence in this addendum - that closing needs "a diagnosis that flags a runtime-computed null
+argument" - is superseded: that diagnosis already exists and fires on the reference-typed form. What remains is a
+**code decision**, not a missing tool: express the grant zeroing through a `&mut [u8]` so the non-null obligation
+is carried by the type, which costs a departure from the shape the register records for upstream
+(`micron::bzero(mem.ptr, mem.len)`), an emission change on release, and a re-sweep of all six row 5 rounds because
+several mutants anchor on the write line. Not taken here, deliberately, so the kill is proposed with its cost
+attached rather than smuggled in under a docs-only commit. The matrix's seventh case
+(`no_grant_is_a_null_pointer_with_a_nonzero_length`) still pins the behavioural premise, and it held under every
+mutant in the sweep.
+
+**A methodology note, because the first attempt lied.** Running the write-shape and slice-shape probes inside one
+test binary produced a table where the runtime-computed slice case appeared to be a compile error. It was not: the
+literal-null case in the same binary tripped `invalid_null_arguments` at compile time, so the whole target failed
+to build and the runtime case never executed. Re-run with one shape per target, the contradiction disappeared. This
+is the same masking class already recorded for mutation batteries - a target that never starts cannot report a
+failure, so an absent result is not a clean result.
+
+**Also fixed while measuring this.** The core matrix file carried a `fib/basic.cpp:11` citation inherited from
+`uc01_sizes_test.rs`, which is the shape the bare screen reports as an `ANCHOR_MISS` rather than a range failure.
+No `basic.cpp` exists anywhere in `fibmalloc-upstream-sam` (verified with `find`), so the claim was real and the
+coordinate was not; the new file now cites `abc_overlap_probe.cpp:66` (`find_overlap`, called per grant at `:114`),
+which was read back from the file. `uc01_sizes_test.rs` still carries the dead citation, unfixed here because it is
+outside this lane and its file already reports 16 misses at HEAD; recorded rather than silently repaired.

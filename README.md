@@ -15,8 +15,18 @@ type layout, never the reverse - and `cargo tree -p fibmalloc-core` printing `li
 
 ## Progress: capability dashboard
 
-What a user can actually do with the port, per promise, scored on four equally weighted gates - mechanism,
-entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is gates over four):
+What a user can actually do with the port, one promise per row, scored on four equally weighted gates. The four
+letters are the column order in the table; each gate reads ✓ cleared, ½ partial, or ✗ absent.
+
+- **M** - mechanism. The internals exist and do the right thing.
+- **E** - entry point. A user can call it as advertised: a `fn`, an `extern "C"` symbol, or a `GlobalAlloc` method.
+- **S** - scenario. A level-0 end-to-end test proves the promise, at the altitude the promise lives.
+- **B** - breadth. A level-1 case matrix plus a level-2 mutation sweep, so the row is tested against alternatives
+  rather than asserted once.
+
+**%** is the row's score: gates cleared over four, counting ✓ as 1 and ½ as 0.5, written as a percentage and
+rounded to the nearest integer. Row 5 is 3.5 of 4, which reads **88**; row 11 is 2.5 of 4, which reads **63**. The
+column carries no information the four letters do not already give, so any row can be recomputed by hand.
 
 > <mark>Highlighted</mark> = new this round (FREE row 2 breadth; then ALLOC row 1, RESIZE row 3). A temporary
 > marker, safe to strip once reviewed.
@@ -54,29 +64,33 @@ there is no scenario for S to satisfy - the same reason rows 11 and 12 cannot cl
 B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
 
 Re-scored 16:05Z and re-measured 16:47Z for row 5 (`7d5f6c3`, `42884ea`, `c1aa505`, `bcb6843` in the
-library repo; five Rust rounds in `fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88.
+library repo; six Rust rounds in `fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88.
 `M ½→✓` because zeroing moved into the core as `Arena::push_zeroed`, which clears the extent the arena
 committed rather than the size the caller asked for, and `alloc_zeroed_in` routes through it. `S ✗→✓` on a
 scenario that enters at the core: `uc10_zeroed_grant_is_cleared_across_its_committed_extent` in
 `fibmalloc-core/tests/uc_slice_test.rs` calls `push_zeroed` directly, with no facade, no ABI and no
 `GlobalAlloc` in the path. The facade scenario `uc10_calloc_sam.rs` proves `E` and not `S`, by this
 dashboard's own rule, so the credit rests on the core test; `uc10_calloc_matrix_sam.rs` is the level-1
-layer (six cases, measured 6 passed 0 failed, 10 passed 0 failed at core).
+layer at the crust (6 passed 0 failed) and `uc10_zeroed_test.rs` is the level-1 layer at core (7 passed 0 failed).
 
-`B stays ½`, on one narrow reason rather than on absent coverage. Twelve distinct edits are swept nineteen
-times across five rounds, because two tables are deliberately judged twice, once per battery. Per round the
-measurement is core 4/5, facade 5/5, matrix-width 2/2, scenario 4/5, core-width 2/2: seventeen kills, `bad=0`,
-`restored=yes` in every round. The two survivors are the same edit, the null guard, in the two rounds that
-sweep it. Eleven of the twelve distinct edits die. What survives is measured rather than argued: with the
-guard dropped the zero-length path calls `core::ptr::write_bytes(null, 0, 0)`, and
-miri rejects that shape outright - "calling this function with a null pointer is undefined behavior, even if
-the result of the function is unused" (`#[deny(invalid_null_arguments)]`, probed in a throwaway crate) -
-while the same code runs harmlessly at runtime, so no runtime battery can kill it and the sweep has no miri
-wiring. That makes the guard load-bearing for soundness, which is the opposite of an equivalence. The level-0
-scenario now also carries the width claim at core altitude, killing `clear one page` and `clear one byte
-past the grant` on its own, so the core grant's width no longer depends on facade tests for its evidence.
+`B stays ½`, on one narrow reason rather than on absent coverage. Twelve distinct edits are now swept twenty-four
+times across six rounds, because two tables are deliberately judged twice and the core edits a third time, once per
+battery. Per round the measurement is core 4/5, facade 5/5, matrix-width 2/2, scenario 4/5, core-width 2/2, core
+matrix 4/5: twenty-one kills, `bad=0`, `restored=yes` in every round. Eleven of the twelve distinct edits die. The
+twelfth is the same edit in the three rounds that sweep it - the null guard - and what survives is now measured
+rather than argued, because two earlier explanations for it were wrong. With the guard dropped the zero-length
+path calls `core::ptr::write_bytes(null, 0, 0)`. That *is* undefined behaviour, and rustc says so - "calling this
+function with a null pointer is undefined behavior, even if the result of the function is unused" - but the
+rejection is a compile-time lint that needs the null to be statically provable, and here the pointer arrives from
+`push`. A no-boot miri tier was added and the mutant was run against it: it passes. A positive control showed
+why - miri flags a runtime-computed null of length 1, and a null slice base at length 0 - so the blind spot belongs
+to this expression, not to the checker: the same zeroing through a `&mut [u8]` makes the mutant abort. Closing `B`
+is now a code decision with a measured cost, not a missing tool, so the gap stands and stays a recorded gap. The
+level-0 scenario also carries the width claim at core altitude, killing `clear one page` and
+`clear one byte past the grant` on its own, and the core matrix now adds the reuse, neighbour and disjointness
+cases at the same altitude.
 
-Three attribution errors were found and fixed while measuring this, and they are worth recording because each
+Three attribution errors were found and fixed in the sweep wiring, and they are worth recording because each
 produced clean numbers for work that had not happened. A first scenario sweep filtered on both the unit
 witness and the scenario; `cargo test` stops at the first failing *target*, so the lib target failed, the
 scenario binary never ran, and the sweep reported the unit witness's four kills a second time as if the

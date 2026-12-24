@@ -1820,6 +1820,17 @@ const POST_CAPTURE_FILES: &[&str] = &[
     "fibmalloc-core/tests/resize_exhaustion_sam.rs",
     "fibmalloc-core/tests/uc01_sizes_test.rs",
     "fibmalloc-core/tests/uc02_realloc_test.rs",
+    // Row 5's core-altitude breadth matrix, and the miri-tier no-boot companion. Both carry file:line
+    // coordinates, so they belong to the sweep rather than being exempt from it. Declared, not ignored:
+    // `cli_default_sweep_satisfies_the_runner_contract_sam` fails on an undeclared file precisely so a new
+    // swept file is a decision someone made.
+    "fibmalloc-core/tests/uc10_zeroed_miri_sam.rs",
+    // The miri positive control for row 5. Declared for the same reason as the tier above: the bare sweep
+    // covers every file in the tree, so an undeclared addition fails the contract gate whether or not a
+    // mutation round runs it. This one is not a round oracle - it is `#[ignore]`d and run by hand under the
+    // interpreter - but it still carries citations, so it still has to be clean.
+    "fibmalloc-core/tests/uc10_zeroed_miri_control_sam.rs",
+    "fibmalloc-core/tests/uc10_zeroed_test.rs",
     "fibmalloc-core/tests/uc_slice_test.rs",
     "scripts/crust-probe-2c-sam.rs",
     // The board suite, added when the one-file rule became the one-ball rule. Listed here rather than exempted:

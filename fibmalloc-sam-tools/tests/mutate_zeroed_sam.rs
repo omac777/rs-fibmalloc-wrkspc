@@ -103,9 +103,10 @@ fn zeroed_rounds_resolve_against_the_current_source_sam() {
 fn zeroed_expectations_are_recorded_and_stated_sam() {
     assert_eq!(
         zeroed::TOTAL,
-        19,
-        "five core anchors swept against two batteries (unit witness and level-0 scenario), plus five facade \
-         anchors, plus two width anchors swept against two batteries (facade matrix and core scenario)"
+        24,
+        "five core anchors swept against three batteries (unit witness, level-0 scenario, level-1 core matrix), \
+         plus five facade anchors, plus two width anchors swept against two batteries (facade matrix and core \
+         scenario)"
     );
     for r in zeroed::all() {
         assert_eq!(
@@ -274,6 +275,7 @@ fn zeroed_rounds_are_not_counted_in_the_generated_catalogue_sam() {
         "zeroed-edge",
         "zeroed-scenario",
         "zeroed-width-core",
+        "zeroed-core-matrix",
     ] {
         assert!(
             !names.contains(&n),
@@ -353,6 +355,79 @@ fn zeroed_width_core_full_sweep_sam() {
     sweep_round(r, &mut runner, "zeroed core width");
 }
 
+/// The core-altitude breadth sweep: the same five core edits as `zeroed_core_full_sweep_sam`, judged by the
+/// level-1 core matrix. This is the round that makes row 5's `B` evidence live at core altitude instead of only
+/// at the crust.
+///
+/// The runner names `uc10_zeroed_test` explicitly for the reason recorded on `scenario_only`: cargo stops at the
+/// first failing target and `classify_output` sums the summaries it does see, so an unnamed battery can report a
+/// clean total for a matrix binary that never started.
+#[test]
+fn zeroed_core_matrix_full_sweep_sam() {
+    let r = &zeroed::ZEROED_CORE_MATRIX;
+    let mut runner = mutate::Runner::default();
+    core_matrix_only(&mut runner);
+    sweep_round(r, &mut runner, "zeroed core matrix");
+}
+
+/// The level-1 matrix round claims one oracle: every filter must resolve to a case inside
+/// `fibmalloc-core/tests/uc10_zeroed_test.rs` and to nothing in `src/`, and no case name may also appear in the
+/// level-0 scenario file. If a filter matched a lib-target test, cargo's fail-fast would stop at the lib target,
+/// the matrix binary would never run, and the sweep would credit the matrix with kills it did not produce - the
+/// masking this lane has already been caught by twice.
+#[test]
+fn zeroed_matrix_filters_reach_only_the_matrix_sam() {
+    let root = repo_root();
+    let matrix_path = root.join("fibmalloc-core/tests/uc10_zeroed_test.rs");
+    let matrix = std::fs::read_to_string(&matrix_path).expect("core matrix file readable");
+    let unit = std::fs::read_to_string(root.join("fibmalloc-core/src/arena_test.rs"))
+        .expect("unit file readable");
+    let scenario = std::fs::read_to_string(root.join("fibmalloc-core/tests/uc_slice_test.rs"))
+        .expect("scenario file readable");
+    let r = &zeroed::ZEROED_CORE_MATRIX;
+    for f in r.filters {
+        let in_matrix = matrix
+            .lines()
+            .filter(|l| l.contains("fn ") && l.contains(f))
+            .count();
+        assert!(
+            in_matrix >= 1,
+            "filter {f:?} matches no case in the core matrix, so the sweep runs an empty battery",
+        );
+        assert_eq!(
+            unit.lines()
+                .filter(|l| l.contains("fn ") && l.contains(f))
+                .count(),
+            0,
+            "filter {f:?} also matches a test in src/arena_test.rs, so the lib target would fail first and \
+             uc10_zeroed_test would never run",
+        );
+        // And it must not silently reach the level-0 scenario either, or the two batteries stop being separate.
+        assert_eq!(
+            scenario
+                .lines()
+                .filter(|l| l.contains("fn ") && l.contains(f))
+                .count(),
+            0,
+            "filter {f:?} reaches the scenario file too, so the scenario and matrix sweeps would not be \
+             measuring different batteries",
+        );
+    }
+    // The matrix is the level-1 battery, so it must actually hold a matrix: several cases, none ignored.
+    let cases = matrix
+        .lines()
+        .filter(|l| l.trim_start().starts_with("fn "))
+        .count();
+    assert!(
+        cases >= 5,
+        "the core matrix holds {cases} cases; breadth needs a matrix, not a second scenario"
+    );
+    assert!(
+        !matrix.contains("#[ignore"),
+        "the core matrix carries an #[ignore], so a filter match there may not actually run",
+    );
+}
+
 /// Point the battery at exactly one integration target, and why that is load-bearing.
 ///
 /// `Runner::default()` is `-p fibmalloc-core` with `lib` toggled off, which runs *every* test target in the
@@ -367,6 +442,13 @@ fn scenario_only(runner: &mut mutate::Runner) {
     runner.lib = false;
     runner.extra.push("--test".to_string());
     runner.extra.push("uc_slice_test".to_string());
+}
+
+/// The core matrix target, named the same way.
+fn core_matrix_only(runner: &mut mutate::Runner) {
+    runner.lib = false;
+    runner.extra.push("--test".to_string());
+    runner.extra.push("uc10_zeroed_test".to_string());
 }
 
 /// Same rule for the facade crate's breadth matrix: name the one target so its own result is what gets read.
