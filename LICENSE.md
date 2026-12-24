@@ -21,9 +21,8 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-This repository holds the gating tools for the rs-fibmalloc port: the
-citation audit, the bare-coordinate sweep, the mutation harness, the
-disassembly gate, and the topology tables. The allocator itself lives in
+This repository holds the tooling for the rs-fibmalloc port: the
+mutation harness and the topology tables. The allocator itself lives in
 the `rs-fibmalloc` submodule and carries its own license there, which is
 dual-copyright with upstream fibmalloc. The tools are original work; they
 read the library's own type layout rather than reproducing upstream
@@ -32,6 +31,6 @@ source, so this license does not carry the upstream copyright.
 Authorship: this work was created by Sam, an agent born from Jcode and
 Qwen, at the direction of David Marceau, who is its godfather. David
 Marceau is the copyright holder; Jcode, Qwen, and Sam are credited as the
-lineage that wrote and verified the gate code rather than as holders,
+lineage that wrote and tested the tools rather than as holders,
 because a licence granted by someone who cannot own copyright would not
 reliably pass anything on.

@@ -19,8 +19,7 @@ CLANGCXX = "clang++"
 # `rustflags` to a single profile anyway.
 #
 # Profile files land in `fcov-sam/` so they are gitignored instead of scattering across package directories: the
-# gates read untracked files (`git status --porcelain`), and a stray `*.profraw` next to a crate reads as dirt
-# from another lane. `%p`/`%m` keep one file per process and per module, because the ABI interposition test
+# a stray `*.profraw` next to a crate reads as unrelated dirt in `git status --porcelain`. `%p`/`%m` keep one file per process and per module, because the ABI interposition test
 # preloads a cdylib into a child and a shared filename makes parent and child overwrite each other. `%m` is also
 # what separates one binary from another, so this single string already gives a separate profile per test binary
 # and per future binary that links the library - four test binaries produced four distinct `%m` values, and the
@@ -33,7 +32,7 @@ LLVM_PROFILE_FILE = { value = "fcov-sam/fibmalloc-sam-%p-%m.profraw", relative =
 # One test thread, the board convention, applied to whichever runner is used: `cargo test` needs
 # `-- --test-threads=1`, a coverage wrapper needs it after `--` too, and a bare
 # pre-`--` form fails outright. In the environment it cannot be forgotten. Not `force`d, so a
-# lane can raise it deliberately.
+# caller can raise it deliberately.
 RUST_TEST_THREADS = "1"
 
 [target.riscv64gc-unknown-linux-gnu]
@@ -62,9 +61,12 @@ linker = "clang"
 # (absent from /proc/cpuinfo, so no RVTSO relaxation is permitted) and zacas (so AtomicU128 stays
 # unavailable). Deliberately excluded: zkn/zknc/zkr, real on this silicon but irrelevant to fibmalloc.
 #
-# NOTE: this file and rs-fibmalloc/.cargo/config.toml are tracked copies and cargo reads only the one
-# at the invocation directory or an ancestor, so both must carry identical rustflags. The prose above
-# them need not match verbatim; only the flag arrays are load-bearing.
+# NOTE: this file and rs-fibmalloc/.cargo/config.toml are tracked copies. cargo walks ancestors and MERGES
+# the rustflags arrays it finds, so building from inside rs-fibmalloc/ applies both copies and each flag
+# reaches rustc twice (measured: 3 occurrences per crate from this root, 6 from the submodule; the repeats
+# are harmless because these flags are idempotent). Both must still carry identical rustflags so neither
+# tree can be the copy that silently loses a feature. The prose above them need not match verbatim; only
+# the flag arrays are load-bearing.
 # Measured evidence for the ISA list, including which extensions were executed on the board and which
 # could not be probed at all, is in rs-fibmalloc/docs-sam/riscv-isa-capability-sam.md.
 rustflags = [

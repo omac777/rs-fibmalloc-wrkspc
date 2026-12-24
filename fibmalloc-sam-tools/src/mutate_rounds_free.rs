@@ -1,8 +1,8 @@
 //! U11 candidate: the FREE round. Hand-authored, and deliberately **not** registered in
 //! `mutate_rounds::all()`, for the same reasons as `mutate_rounds_resize.rs` and `mutate_rounds_alloc.rs`:
-//! the generated catalogue is a build artefact (`scripts/gen-mutate-rounds-sam.py`), pinned at one row per
-//! retired harness by `gate_catalogue_covers_every_retired_round_sam`, so a hand-authored round joins it only
-//! if the parity gate is rewritten, and the parity gate's job is to stay a check on the port and nothing else.
+//! the ported catalogue is pinned at one round per retired harness by
+//! `check_catalogue_covers_every_retired_round_sam`, so a hand-authored round joins it only if that parity
+//! check is rewritten, and the parity check's job is to stay a check on the port and nothing else.
 //!
 //! # Why this round, and what gap it closes
 //!
@@ -26,7 +26,7 @@
 //! and the call into `release`. `release_run` and `hot_pop` are similarly thin. A round that only swept the
 //! wrappers would report coverage of `free` while leaving every branch that actually decides where a returned
 //! block goes (vacant set, park list, quarantine, direct cache, release-to-tree) unswept. That is the kind of
-//! claim the RESIZE lane learned to refuse. So this round edits the dispatch itself, and takes the two
+//! claim the resize battery learned to refuse. So this round edits the dispatch itself, and takes the two
 //! wrappers only for the one decision that lives in them: the documented null-polarity deviation, which is
 //! *not* reachable from `release` at all because both short-circuit before the call.
 //!
@@ -72,14 +72,14 @@
 //!    (tier == 4 && TOMBSTONE_HUGE)`. Dropping the tier-3 conjunct only matters for an input with `tier == 3`
 //!    and `!retire`; but such an input (`!retire`, `!frozen`, `PER_CLASS_FREE_CACHE` true, `!LAUNDER` true,
 //!    `tier <= 3`) is taken by the `:807` park branch before `:815` is ever evaluated, and a *frozen* one is
-//!    nullified by the `&& !frozen` action gate at `:814`. Every path where the dropped conjunct could differ
+//!    nullified by the `&& !frozen` action guard at `:814`. Every path where the dropped conjunct could differ
 //!    is blocked by a runtime conjunction the source fixes for this profile.
 //!
 //! The other compile-false-looking arms stay unlabelled on purpose (`if PERSISTENT_MODE` at `:5286`/`:5460`).
 //! `PERSISTENT_MODE` is `false` (`config.rs:265`), so a flipped guard there is constant-folded, but whether any
 //! survivor is an equivalence still runs through what the surrounding runtime conjunctions allow, which is the
 //! claim shape that was wrong twice before. Those are decided by the sweep. The `if PERSISTENT_MODE` pair at
-//! `:5286`/`:5460` were killed (they gate early-returns on live paths), which is the honest outcome the sweep
+//! `:5286`/`:5460` were killed (they guard early-returns on live paths), which is the honest outcome the sweep
 //! records rather than this note. Here is what the first sweep measured, re-run after the relabels and the gap
 //! tests:
 //!
@@ -118,7 +118,7 @@
 //! First live sweep (`killed=24, survived=11, bad=0`): the eleven survivors were `scrub value dropped`,
 //! `size source flipped`, `ts_pop null guard dropped`, `huge tombstone dropped` (all four proved
 //! equivalences, labelled with the source arguments above), and seven real gaps: `slot index sign dropped`,
-//! `retire arm ignores frozen`, `cap bound dropped`, `temporal key always class`, `quarantine frozen gate
+//! `retire arm ignores frozen`, `cap bound dropped`, `temporal key always class`, `quarantine frozen guard
 //! dropped`, `pop retire flag flipped`, `ts_pop retire flag flipped`. Each gap now has a dedicated killing
 //! test in `arena_test.rs` (seven tests, named in the doc comment above each): interior-offset refusal,
 //! frozen-retiring-direct drop, over-128-MiB direct drop, unclassed
@@ -131,10 +131,10 @@
 //! (KILLED-RUNTIME, the mutant reaches `live[usize::MAX]` and aborts on the array bounds check), frozen retiring direct ->
 //! `release_drops_a_frozen_retiring_direct_rather_than_parking_it`, over-cap direct ->
 //! `release_drops_an_over_cap_direct_instead_of_caching_it`, temporal key ->
-//! `release_clears_an_unclassed_temporal_memo_by_its_rank_key`, quarantine gate ->
+//! `release_clears_an_unclassed_temporal_memo_by_its_rank_key`, quarantine guard ->
 //! `release_does_not_quarantine_a_frozen_retiring_whole_grant`, and the wrapper flags ->
 //! `pop_parks_a_whole_grant_rather_than_quarantining_it` / `ts_pop_quarantines_a_whole_grant_rather_than_parking_it`.
-//! The re-sweep was the last gate; see STATE 11.15.
+//! The re-sweep closed the last catalogue check.
 //!
 //! # The same sweep under release
 //!
@@ -164,13 +164,10 @@
 //! board was taken, each mutant's exact one-byte change applied to the real `arena.rs`, and the same dev battery
 //! run: the summary said `30 failed`, the old pattern found 29, and the line it dropped was
 //! `release_refuses_a_cache_bin_outside_the_array - should panic ... FAILED`. `arena.rs` was then restored and
-//! md5-confirmed at `20312f1539cb925456081d5e426caa45`. The capture is tracked, at
-//! `tests/data/mutate-ownerguard-dev-sam.log` and `tests/data/mutate-persistent-dev-sam.log`, and
-//! `captured_dev_logs_now_name_every_test_they_count_sam` reads them, so the 29-versus-30 split stays checkable
-//! after scratch is wiped. The test it dropped carries
-//! `#[cfg_attr(debug_assertions, should_panic)]`, so it passes under release and the annotated FAILED line never
-//! appears there, which is exactly why dev disagreed with itself and release agreed. Fixed in `failed_line_re`
-//! by tolerating the annotation slot, with a gate test; the recorded verdicts were never at risk, because both
+//! md5-confirmed at `20312f1539cb925456081d5e426caa45`. The test it dropped carries
+//! `#[cfg_attr(debug_assertions, should_panic)]`, so it passes under the release profile and the annotated FAILED
+//! line never appears there, which is exactly why dev disagreed with itself. Fixed in `failed_line_re`
+//! by tolerating the annotation slot, with a battery test; the recorded verdicts were never at risk, because both
 //! sweeps ran against a clean baseline (`baseline: SURVIVED (tests ran, 58 ok)`, zero pre-existing failures) and
 //! masking is inert on an empty baseline, so no row could have been graded MASKED at all. What the
 //! bug did was hide a killing test from the detail string, and in any future run with a pre-existing failure it
@@ -179,9 +176,9 @@
 //! is KILLED. Harness bug, not a finding about the allocator: the mutant was
 //! killed either way, and the list of tests that caught it is the same in both profiles.
 //!
-//! The four `[equiv]` labels also hold under release: all four survive there too, so none of them was a
+//! The four `[equiv]` labels hold under both profiles: all four survive there too, so none of them was a
 //! dev-only survival. They are equivalences by construction (the source arguments are in the notes above each
-//! mutant), which is the stronger claim, and the release run is consistent with it. See STATE 11.17.
+//! mutant), which is the stronger claim.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -213,7 +210,7 @@ const FREE_TARGETS: &[Target] = &[
 /// needs an `occ`. The two exceptions are noted inline: `if r.cls != 0 {` occurs twice in the span (the
 /// `size = if` arm and the classed-recycling arm), and `if PERSISTENT_MODE {` twice at different depths.
 const FREE_MUTANTS: &[Mutant] = &[
-    // --------------------------------------------- the region identity gate, `arena.rs:5196`-`:5198`
+    // --------------------------------------------- the region identity guard, `arena.rs:5196`-`:5198`
     Mutant::new(
         "owner guard dropped",
         "release",
@@ -239,7 +236,7 @@ const FREE_MUTANTS: &[Mutant] = &[
         "if d.region.base != p || !d.live.load(Ordering::Acquire) {",
         "if !d.live.load(Ordering::Acquire) {",
     ),
-    // --------------------------------------------- the run location gate, `arena.rs:5231`-`:5238`
+    // --------------------------------------------- the run location guard, `arena.rs:5231`-`:5238`
     // A let-else's `else` block must diverge, so "guard dropped" cannot be `if false`. Replacing the whole
     // statement with an `expect` turns the refusal into a panic instead, which the Runtime classifier counts as
     // a kill if any input reaches it, and says nothing if none does - the honest shape for this arm. The anchor
@@ -397,7 +394,7 @@ const FREE_MUTANTS: &[Mutant] = &[
         "if false {",
     ),
     // Dominated clause: any tier-3 whole grant that could notice the drop is already taken by the `:807` park
-    // branch (retire false) or nullified by the `&& !frozen` action gate (retire true, frozen). See header
+    // branch (retire false) or nullified by the `&& !frozen` action guard (retire true, frozen). See header
     // proof 4; the case analysis is exhaustive over retire x frozen x tier.
     Mutant::new(
         "huge tombstone dropped",
@@ -407,7 +404,7 @@ const FREE_MUTANTS: &[Mutant] = &[
     )
     .equiv(),
     Mutant::new(
-        "quarantine frozen gate dropped",
+        "quarantine frozen guard dropped",
         "release",
         "if quarantine && !frozen {",
         "if quarantine {",
@@ -478,6 +475,6 @@ pub static FREE: Round = Round {
     mutants: FREE_MUTANTS,
 };
 
-/// Mutants in the hand-authored rounds. Kept separate from the generated `TOTAL` so the parity gate stays a
+/// Mutants in the hand-authored rounds. Kept separate from the generated `TOTAL` so the parity check stays a
 /// check on the port and nothing else.
 pub const TOTAL: usize = FREE_MUTANTS.len();

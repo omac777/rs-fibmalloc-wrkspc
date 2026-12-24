@@ -1,6 +1,6 @@
 [package]
 name = "fibmalloc-sam-tools"
-description = "Gating tools for the rs-fibmalloc port: citation audit, bare-citation sweep, mutation, disassembly, topology tables."
+description = "Mutation-testing tools for the rs-fibmalloc port: mutation engine, round catalogue, sweep batteries."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,35 +12,8 @@ repository = "https://github.com/omac777/rs-fibmalloc-wrkspc"
 authors.workspace = true
 
 [dependencies]
-# Directory walking for the name index. This is the reason the tools are a separate crate: an index over the
-# repository needs a walk, and a walk belongs in a tool, never in an allocator.
-walkdir = "2"
-
-# `regex` for citation and marker scanning, `nom` for the mutation engine's combinator grammar. Both were
-# dev-dependencies of `fibmalloc-core` while the tools lived there, which is how a regex engine ended up in the
-# dependency graph of a crate that must ship with `libc` alone.
+# `regex` for marker scanning inside the mutation engine, `nom` for the engine's combinator grammar. Both
+# were dev-dependencies of `fibmalloc-core` while the tools lived there, which is how a regex engine ended up
+# in the dependency graph of a crate that must ship with `libc` alone.
 regex = "1"
 nom = "8"
-
-# Citation ordering. The reference implementation pipes candidates through `sort -u` under the ambient locale
-# (`scripts/check-citations-sam.sh`), and that order is load-bearing: `head -1` of the sorted
-# candidate list picks the file a citation is compared against, so two spellings of the same basename can change
-# a verdict, and the sorted doc list also fixes the order every verdict line prints in. Byte order was measured
-# to move verdict lines and reorder a substantial fraction of the corpus's multi-citation lines. A collation is
-# not something to reimplement from a guess, so this runs the Unicode collation algorithm directly; the gate
-# `sort_unique_matches_live_sort_over_the_corpus_sam` re-checks it against the live `sort` over every
-# multi-citation line in the corpus on each run. Pinned exactly because a minor bump could change the order and
-# silently move a verdict.
-icu_collator = "=2.2.0"
-icu_locale = "=2.2.0"
-
-[dev-dependencies]
-# The tools audit the library they belong to, and the topology gate reads the library's own type layout
-# (`FIB_UNITS`, `NODE_COUNT`, `FibLayout`, `FibShape`) rather than restating it. Depending on the crate is what
-# keeps that honest: a constant that moves in the library changes the gate's expectation instead of silently
-# leaving a stale literal behind.
-#
-# Declared under `dev-dependencies` because `topology_gate_sam.rs` is the only importer; no `src/` module names the
-# crate. Leaving it in `[dependencies]` made cargo report the library's own dependency as unused, which is a warning
-# the same crate cannot carry once a gate lints it with `-D warnings`.
-fibmalloc-core = { path = "../rs-fibmalloc/fibmalloc-core" }

@@ -1,11 +1,11 @@
 //! `fib-fast-sam`: one command for the inner edit/build/test loop.
 //!
-//! Written because the project's full gate runner is a several-minute affair and the user asked, on
-//! 23 Dec 2026, to "make it go faster, make it iterate faster". This is not a gate and it enforces
+//! Written because the full mutation sweep is a several-minute affair and the user asked, on
+//! 23 Dec 2026, to "make it go faster, make it iterate faster". It enforces
 //! nothing: it compiles and runs the narrowest slice of tests that answers "did my change work", and it
 //! reports the per-binary tallies so a cached no-run cannot be mistaken for a pass.
 //!
-//! Why a binary rather than a shell function or another script: the repo rule is that gate and harness
+//! Why a binary rather than a shell function or another script: the repo rule is that harness
 //! logic lives in this crate so it can be tested and so it parses instead of munging text. A new file
 //! under `src/bin` needs no manifest edit and no `lib.rs` declaration, which keeps the blast radius zero.
 //!
@@ -19,7 +19,7 @@
 //!
 //! Citations never appear in this path on purpose. `citation_advisory()` in the library already makes a
 //! citation assertion print instead of fail, so a fast run cannot be blocked by documentation drift; the
-//! `--strict` flag exists only to let a traceability lane reproduce the enforced behaviour deliberately.
+//! `--strict` flag exists only to reproduce the enforced behaviour deliberately.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -179,7 +179,7 @@ fn cargo_run(
     if strict {
         cmd.env("FIBMALLOC_CITATION_STRICT", "1");
     } else {
-        // Never inherit a lane's stray strictness: a fast loop must not be blocked by a doc assertion.
+        // Never inherit stray strictness from the environment: a fast loop must not be blocked by a doc assertion.
         cmd.env_remove("FIBMALLOC_CITATION_STRICT");
     }
     let mut child = match cmd.spawn() {
@@ -234,7 +234,7 @@ fn main() {
             "--release" => release = true,
             "-h" | "--help" => {
                 println!(
-                    "fib-fast-sam: inner-loop build/test, no gates, citations cannot block\n\
+                    "fib-fast-sam: inner-loop build/test, nothing blocks\n\
                      \n  --check    cargo check only, no test run\n  \
                      --lib      add --lib to the library run (unit tests only)\n  \
                      --core     library crate only\n  \
@@ -267,7 +267,7 @@ fn main() {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "4".to_string());
 
-    // Both trees get `--all-targets` in the full gate; here the default is a plain test run, because
+    // Both trees get `--all-targets` in a full sweep; here the default is a plain test run, because
     // building every target (benches, examples, every integration binary) is most of the wall clock and
     // a filter rarely needs all of it. `--offline` and `-j` are shared; `--no-fail-fast` is added only on
     // the test path because `cargo check` does not accept it and would exit on an unknown flag.
@@ -361,13 +361,13 @@ fn main() {
     }
     if build_errors {
         println!(
-            "FAST lane: {} passed, {} failed, but a run produced no test binary; see above.",
+            "FAST: {} passed, {} failed, but a run produced no test binary; see above.",
             total_pass, total_fail
         );
         std::process::exit(1);
     }
     println!(
-        "FAST lane: passed={} failed={} across {} test binaries.",
+        "FAST: passed={} failed={} across {} test binaries.",
         total_pass, total_fail, binaries
     );
     if total_fail > 0 {
@@ -417,7 +417,7 @@ mod tests {
             "",
             "failures:",
             "    resize_grow_by_one_sam",
-            "    another_gate_sam",
+            "    another_battery_sam",
             "",
             "test result: FAILED. 44 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 9.00s",
         ]
@@ -430,7 +430,7 @@ mod tests {
         );
         assert_eq!(
             failure_names(&text),
-            vec!["resize_grow_by_one_sam", "another_gate_sam"],
+            vec!["resize_grow_by_one_sam", "another_battery_sam"],
             "the recap names only, not the detail headers and not the panic text"
         );
     }

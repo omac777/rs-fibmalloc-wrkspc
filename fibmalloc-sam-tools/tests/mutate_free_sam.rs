@@ -1,9 +1,9 @@
-//! Gate: the hand-authored FREE round over `ArenaState::release` and the `pop`/`ts_pop` wrappers.
+//! Mutation battery: the hand-authored FREE round over `ArenaState::release` and the `pop`/`ts_pop` wrappers.
 //!
 //! Same two-tier split as `mutate_alloc_sam.rs` and `mutate_resize_sam.rs`: the static tier only reads files
 //! and runs no `cargo`, the live sweep is opt-in and takes the shared whole-tree lease.
 //!
-//! This round carries one gate the other two do not. `release` is the first target in the workspace whose
+//! This round carries one check the other two do not. `release` is the first target in the workspace whose
 //! signature is *wrapped*, so the scope only resolves if `fn_span` walks the declaration to its brace. If that
 //! widening ever regresses, the failure mode is not a wrong verdict but a silent one: an unresolvable scope
 //! yields no span, every anchor then misses, and `invalid` would read as the whole round being broken rather
@@ -112,7 +112,7 @@ fn free_round_resolves_against_the_current_source_sam() {
     assert_eq!(
         std::fs::read(&arena).unwrap(),
         before,
-        "the gate must leave arena.rs byte-identical"
+        "the battery must leave arena.rs byte-identical"
     );
     assert!(
         !before
@@ -233,10 +233,10 @@ fn ts_pop_null_fallthrough_returns_false_but_pop_true_sam() {
 
 /// Proof 4: `huge tombstone dropped` is equivalent because the tier-3 clause it removes is dominated. A run
 /// that could reach `:815` with `tier == 3` and no retire is taken earlier by the park branch (`tier <= 3`), and
-/// the quarantine *action* is gated on `!frozen`. This pins the three source facts and their order (park before
+/// the quarantine *action* is conditioned on `!frozen`. This pins the three source facts and their order (park before
 /// quarantine), so a reordering that breaks the domination fails here rather than yielding a false pass.
 #[test]
-fn huge_tombstone_clause_is_dominated_by_park_and_frozen_gate_sam() {
+fn huge_tombstone_clause_is_dominated_by_park_and_frozen_guard_sam() {
     let root = repo_root();
     let text = std::fs::read_to_string(root.join(free::FREE.files[0].path)).expect("readable");
     let at = |needle: &str| -> usize {
@@ -251,14 +251,14 @@ fn huge_tombstone_clause_is_dominated_by_park_and_frozen_gate_sam() {
     let park_call = at("if !self.park(r) {");
     let quarantine = at("let quarantine = retire");
     let tier3_clause = at("|| (tier == 3 && crate::config::TOMBSTONE_LARGE)");
-    let action_gate = at("if quarantine && !frozen {");
+    let action_guard = at("if quarantine && !frozen {");
     assert!(
         park_bound < park_call && park_call < quarantine,
         "park branch must precede quarantine"
     );
     assert!(
-        quarantine < tier3_clause && tier3_clause < action_gate,
-        "the tier-3 clause feeds the gated action"
+        quarantine < tier3_clause && tier3_clause < action_guard,
+        "the tier-3 clause feeds the guarded action"
     );
     // The dominance relies on the park branch's other conjuncts being compile-true on this profile.
     let cfg = std::fs::read_to_string(root.join("fibmalloc-core/src/config.rs")).expect("readable");

@@ -1,4 +1,4 @@
-//! Gate: the hand-authored ALLOC round over `Arena::allocate`'s dispatch arms.
+//! Mutation battery: the hand-authored ALLOC round over `Arena::allocate`'s dispatch arms.
 //!
 //! Same two-tier split as `mutate_resize_sam.rs`. Everything except `alloc_full_sweep_sam` reads files and runs
 //! no `cargo`, so it belongs in an ordinary test run. The static tier carries most of the weight, because the
@@ -81,7 +81,7 @@ fn alloc_round_resolves_against_the_current_source_sam() {
     assert_eq!(
         std::fs::read(&arena).unwrap(),
         before,
-        "the gate must leave arena.rs byte-identical"
+        "the battery must leave arena.rs byte-identical"
     );
     assert!(
         !before

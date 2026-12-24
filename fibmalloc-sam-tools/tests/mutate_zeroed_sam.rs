@@ -1,8 +1,8 @@
-//! Gate: the hand-authored row 5 ZEROED rounds, over `Arena::push_zeroed` and `alloc_zeroed_in`.
+//! Mutation battery: the hand-authored row 5 ZEROED rounds, over `Arena::push_zeroed` and `alloc_zeroed_in`.
 //!
 //! Same two-tier split as `mutate_alloc_sam.rs`. Everything except the two `*_full_sweep_sam` tests reads files
 //! and runs no `cargo`, so it belongs in an ordinary test run. The static tier carries the weight here for the
-//! reason this lane already got wrong once: an anchor that matches nothing does not fail, it reports "0 mutants
+//! reason this round already got wrong once: an anchor that matches nothing does not fail, it reports "0 mutants
 //! applicable", which reads as a clean sweep and measures nothing. `dry_run` is what turns that into a hard
 //! failure, and `zeroed_anchors_are_unique_within_scope_sam` is what catches an anchor that still exists but has
 //! drifted out of the function it was meant to edit.
@@ -91,7 +91,7 @@ fn zeroed_rounds_resolve_against_the_current_source_sam() {
         assert_eq!(
             std::fs::read(p).unwrap(),
             *b,
-            "the gate must leave {} byte-identical",
+            "the battery must leave {} byte-identical",
             p.display()
         );
     }
@@ -492,7 +492,7 @@ fn zeroed_miri_filter_reaches_only_the_tier_sam() {
 /// `fibmalloc-core/tests/uc10_zeroed_test.rs` and to nothing in `src/`, and no case name may also appear in the
 /// level-0 scenario file. If a filter matched a lib-target test, cargo's fail-fast would stop at the lib target,
 /// the matrix binary would never run, and the sweep would credit the matrix with kills it did not produce - the
-/// masking this lane has already been caught by twice.
+/// masking already caught twice.
 #[test]
 fn zeroed_matrix_filters_reach_only_the_matrix_sam() {
     let root = repo_root();

@@ -2,13 +2,12 @@
 //!
 //! # Why this file is separate
 //!
-//! `mutate_rounds.rs` is a build artefact: `scripts/gen-mutate-rounds-sam.py` regenerates it from twelve
-//! retired Python harnesses, and an edit made there is destroyed by the next regeneration. This round has no
-//! Python ancestor - `resize` landed after the harnesses were ported - so there is nothing to generate it
-//! from.
+//! `mutate_rounds.rs` is the ported catalogue: it came from twelve retired scripted harnesses and an edit
+//! made there has to survive the parity check, so new rounds start in their own module. This round has no
+//! scripted ancestor - `resize` landed after the port - so there is nothing to merge it into.
 //!
-//! It is also kept out of [`all`]/[`TOTAL`] so the parity gate stays exactly what it was pinning: one row per
-//! retired harness, 377 mutants. `gate_catalogue_covers_every_retired_round_sam` asserts
+//! It is also kept out of [`all`]/[`TOTAL`] so the parity check stays exactly what it was pinning: one row per
+//! retired harness, 377 mutants. `check_catalogue_covers_every_retired_round_sam` asserts
 //! `RETIRED.len() == all().len()`, and adding a thirteenth round with no retired ancestor would fail a check
 //! that exists to detect *losses*. The RESIZE round is validated by `tests/mutate_resize_sam.rs` instead,
 //! which reuses the same engine entry points.
@@ -272,6 +271,6 @@ pub fn all() -> Vec<&'static Round> {
     vec![&RESIZE]
 }
 
-/// Mutants in the hand-authored rounds. Kept separate from the generated `TOTAL` so the parity gate stays a
+/// Mutants in the hand-authored rounds. Kept separate from the generated `TOTAL` so the parity check stays a
 /// check on the port and nothing else.
 pub const TOTAL: usize = RESIZE_MUTANTS.len();

@@ -3,7 +3,7 @@
 //!
 //! # Why a program and not arguments
 //!
-//! `Runner::args` builds argv starting with the literal `"test"` (`mutate.rs:1486`-`:1497`), so no
+//! `Runner::args` builds argv starting with the literal `"test"` (`mutate.rs`), so no
 //! value of `Runner::extra` can put `miri` between `cargo` and `test`. `Runner::run` also spawns
 //! without touching the environment, and a Miri build needs two variables that are not inheritable
 //! defaults:
@@ -36,7 +36,7 @@
 //!
 //! A Miri UB abort prints no `test result:` line; it prints `error: Undefined Behavior: ...` and
 //! `error: test failed`. `classify_output` reaches its crash branch in that case and reports a
-//! runtime kill rather than `Invalid`, which `mutate_gate_sam.rs` pins with a captured transcript
+//! runtime kill rather than `Invalid`, which `mutate_engine_sam.rs` pins with a captured transcript
 //! instead of a hand-written one, so a change to the classifier that would silently discard a real
 //! Miri kill fails a test.
 //!

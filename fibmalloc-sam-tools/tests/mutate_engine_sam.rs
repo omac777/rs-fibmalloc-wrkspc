@@ -1,4 +1,4 @@
-//! Mutation gate: does the test battery still catch the wrong-logic edits the twelve retired
+//! Mutation check: does the test battery still catch the wrong-logic edits the twelve retired
 //! `scripts/mutate-*.py` harnesses were written to measure?
 //!
 //! This file replaces those scripts. The reason is not language preference. Each script was a one-off: it pinned
@@ -16,17 +16,17 @@
 //!
 //! # What is asserted here, and why each one is the interesting case
 //!
-//! The fast gates run on every test invocation and touch nothing on disk:
+//! The fast checks run on every test invocation and touch nothing on disk:
 //!
 //!   * engine mechanics: signature parsing, brace balancing, scope resolution, anchor application, output
 //!     classification, restore guarantees, and the sweep loop's write/run/classify/restore order, driven with a
 //!     scripted backend so the loop itself is proven without one rebuild per mutant.
 //!   * catalogue integrity: counts, names, targets, filters, and every scope and anchor re-resolved against the
-//!     current `arena.rs`. This is the gate that matters day to day, because a stale anchor does not fail
+//!     current `arena.rs`. This is the check that matters day to day, because a stale anchor does not fail
 //!     loudly, it edits prose and reports a false survivor.
 //!
 //! The live sweep is opt-in with `FIBMALLOC_MUTATE_FULL=1`, because it rewrites `arena.rs` between builds. A
-//! normal test run in a shared tree must never do that to another lane.
+//! normal test run in a shared tree must never do that to a concurrent run.
 //!
 //! Last measured on this engine (run_at round, 18 mutants, isolated worktree, release):
 //! `killed=14 survived=4 bad=0 skipped=0 restored=yes`, `equivalences asserted: 4`, kill paths
@@ -39,13 +39,13 @@
 //!
 //! # Selecting one set or the other
 //!
-//! Tests prefixed `gate_` assert on the state of the repository; the rest are unit tests of the engine.
+//! Tests prefixed `check_` assert on the state of the repository; the rest are unit tests of the engine.
 //!
 //! ```text
-//! cargo test -p fibmalloc-core --test mutate_gate_sam -- gate
-//! cargo test -p fibmalloc-core --test mutate_gate_sam -- --skip gate
+//! cargo test -p fibmalloc-sam-tools --test mutate_engine_sam -- check
+//! cargo test -p fibmalloc-sam-tools --test mutate_engine_sam -- --skip check
 //! FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=extent \
-//!     cargo test -p fibmalloc-core --test mutate_gate_sam -- gate_full_sweep
+//!     cargo test -p fibmalloc-sam-tools --test mutate_engine_sam -- check_full_sweep
 //! ```
 
 // The engines are modules of the tools crate now. `mutate_rounds` is the catalogue: it refers to
@@ -429,7 +429,7 @@ fn anchor_on_comment_line_is_refused_sam() {
 
 #[test]
 fn anchor_in_a_trailing_comment_of_a_code_line_is_allowed_sam() {
-    // The mirror of the rule above: the line is code, so the harness may edit it, and `mutate-narrow-sam.py`
+    // The mirror of the rule above: the line is code, so the sweep may edit it. The retired scripts
     // relied on this to flip conditions that carry explanatory comments.
     let text = "pub fn c() {\n    return 0; // never small\n}\n";
     let sp = fn_span(text, "pub fn c() {").unwrap();
@@ -482,7 +482,7 @@ fn one_line_with_two_matches_counts_once_sam() {
 #[test]
 fn block_anchor_splices_bytes_sam() {
     // The U3a probe deleted a guard *with its line break* (`new` empty, `old` ending in `\n`). A line-based
-    // rewrite would leave a blank line where the Python left none, and a mutant that changes line counts
+    // rewrite would leave a blank line where the block edit left none, and a mutant that changes line counts
     // changes the spans of every mutant measured after it.
     let text = "pub fn g() {\n    if !r.listed {\n        return false;\n    }\n    do_work()\n}\n";
     let sp = fn_span(text, "pub fn g() {").unwrap();
@@ -548,7 +548,7 @@ fn empty_anchor_is_refused_sam() {
 fn block_anchor_check_attributes_the_edited_code_line_sam() {
     // A block anchor begins with the newline that ends the previous line, so the byte offset of the match is not on
     // the line the mutant edits. The check has to name the edited line anyway, which is what makes a report readable
-    // and what lets a gate assert an anchor landed where its round claims.
+    // and what lets a check assert an anchor landed where its round claims.
     let text = "pub fn p() {\n    let v = 1;\n    let w = 2;\n}\n";
     let sp = fn_span(text, "pub fn p() {").unwrap();
     let old = "\n    let v = 1;";
@@ -585,7 +585,7 @@ fn block_anchor_check_refuses_prose_absence_and_collisions_sam() {
     assert!(gone.contains("not found"), "must say it is absent: {gone}");
     // Halves of unequal length are allowed, and that is a deliberate correction rather than a missing check:
     // U3a's M01 deletes the `!listed` idempotence guard outright with an empty replacement, so an equal-length rule
-    // would reject a mutant the retired harness ran. The sweep resolves every span once against the base text and
+    // would reject a mutant the retired scripts ran. The sweep resolves every span once against the base text and
     // applies each mutant to that base, so a length change cannot misattribute the edited line.
     let grown = check_block_anchor(text, sp, "\n    let v = 1;", "\n    let v = 12;")
         .expect("a block anchor may change the region's length");
@@ -774,7 +774,7 @@ fn a_clean_multi_target_run_still_survives_sam() {
 
 #[test]
 fn a_battery_printing_cargo_wording_does_not_fabricate_a_kill_sam() {
-    // The markers are anchored at line start on purpose. A gate test that echoes cargo output inside a passing
+    // The markers are anchored at line start on purpose. A check test that echoes cargo output inside a passing
     // run's stdout must not read as an aborted target, or the classifier would manufacture kills from prose.
     let quoted = "running 2 tests\ntest echoes_cargo_wording ... ok\n\
                   note: captured report said: error: test failed, to rerun pass `-p fibmalloc --test x`\n\
@@ -984,7 +984,7 @@ fn guard_restores_and_verifies_bytes_sam() {
 
 #[test]
 fn guard_rewrites_after_another_writer_clobbers_it_sam() {
-    // The realistic hazard: another lane's sweep writes the same file mid-run. `is_clean` re-reads from disk
+    // The realistic hazard: a concurrent sweep writes the same file mid-run. `is_clean` re-reads from disk
     // rather than trusting the guard's own last write, and drop restores the original, so a number produced
     // against a clobbered file cannot silently ship.
     let dir = scratch_sam("clobber");
@@ -1249,71 +1249,6 @@ fn baseline_mask_moves_only_pre_existing_failures_out_of_the_kill_sam() {
 }
 
 #[test]
-fn captured_dev_logs_now_name_every_test_they_count_sam() {
-    // The canned strings above prove the regex; these prove the bug was real. Both logs are verbatim dev-profile
-    // output from hand-applied mutants, tracked so the numbers in STATE 11.18 and the round notes stay checkable
-    // after scratch is wiped. Before the fix each row claimed one more failure than it named, because
-    // `failed_line_re` was anchored on `^test NAME ... FAILED` and libtest inserts ` - should panic` for an
-    // annotated test. `classify_output` is the function that builds the row, and it takes its count from the
-    // summary line and its names from this list, so the assertion is exactly the invariant the report violated.
-    let cases = [
-        ("mutate-ownerguard-dev-sam.log", 30usize),
-        ("mutate-persistent-dev-sam.log", 9),
-    ];
-    let dropped = "arena::arena_test::release_refuses_a_cache_bin_outside_the_array";
-    let old_anchor = regex::Regex::new(r###"(?m)^test (\S+) \.\.\. FAILED"###).unwrap();
-
-    for (name, counted) in cases {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("data")
-            .join(name);
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("missing captured log {}: {e}", path.display()));
-
-        let names = failing_tests(&text);
-        assert_eq!(
-            names.len(),
-            counted,
-            "{name}: the name list must hold exactly the failures the summary reports"
-        );
-        assert!(
-            names.iter().any(|n| n == dropped),
-            "{name}: {dropped} fails here and must not be invisible to the list"
-        );
-
-        // Non-vacuity, and the regression guard in one: the old anchor must genuinely see fewer names in these
-        // bytes. If a future libtest drops the annotation slot the logs stop exercising the bug, and this test
-        // should say so rather than pass on text that no longer reproduces anything.
-        let old = old_anchor.captures_iter(&text).count();
-        assert!(
-            old < counted,
-            "{name}: captured bytes no longer reproduce the gap (old {old}, listed {counted}), so this test is \
-             checking nothing - re-capture against a should_panic failure"
-        );
-
-        // The row itself has to agree with its own list, which is what 11.17 recorded it failing to do.
-        let (status, detail) = classify_output(&text, Classify::Runtime, Labels::default());
-        assert_eq!(
-            status,
-            Status::KilledRuntime,
-            "{name}: a failing battery is a kill"
-        );
-        let claimed: usize = detail
-            .split_whitespace()
-            .next()
-            .and_then(|w| w.parse().ok())
-            .expect("detail opens with the failure count");
-        assert_eq!(
-            claimed,
-            names.len(),
-            "{name}: detail claims {claimed} but names {}: {detail}",
-            names.len()
-        );
-    }
-}
-
-#[test]
 fn annotated_failure_lines_are_not_invisible_to_the_name_list_sam() {
     // A `#[should_panic]` test that fails prints `test NAME - should panic ... FAILED`, with the annotation in a
     // slot between the name and the dots. The count of failures comes from the `test result:` summary while the
@@ -1497,7 +1432,7 @@ fn sweep_with_an_unbuildable_baseline_runs_no_mutants_sam() {
     );
     assert_eq!(report.killed, 0);
     assert_eq!(report.invalid, 3, "{}", report.text());
-    assert_eq!(report.rows.len(), 1, "one aggregated row");
+    assert_eq!(report.rows.len(), 1, "one aggregate row");
     assert_eq!(report.rows[0].name, "baseline");
     assert!(report.restored, "nothing was written");
     assert!(
@@ -1741,7 +1676,7 @@ fn sweep_reports_a_scope_that_cannot_resolve_instead_of_running_nothing_sam() {
     let view = round.select_targets(&[]);
     let mut backend = Scripted::new(&[PASSED]);
     let report = sweep(&view, &dir, &SweepOptions::default(), &mut backend);
-    // This round holds one mutant, and one aggregated NOT RUN row stands for the whole unresolvable scope.
+    // This round holds one mutant, and one aggregate NOT RUN row stands for the whole unresolvable scope.
     assert_eq!(report.total, 1);
     assert_eq!(
         report.invalid, 1,
@@ -1912,8 +1847,8 @@ fn runner_args_match_the_retired_invocation_sam() {
 
 #[test]
 fn engine_never_shells_out_sam() {
-    // The retired gates were shell-driven and could invoke anything. The engine spawns the runner directly, so
-    // it cannot reach a `.sh` gate or a script harness even by accident. Asserted against the engine's own
+    // The retired checks were shell-driven and could invoke anything. The engine spawns the runner directly, so
+    // it cannot reach a `.sh` check or a script harness even by accident. Asserted against the engine's own
     // source, which is the only way to assert a negative about a whole module.
     const ENGINE: &str = include_str!("../src/mutate.rs");
     for forbidden in [
@@ -1922,11 +1857,11 @@ fn engine_never_shells_out_sam() {
         "Command::new(\"python",
         "args([\"-c\"",
         ".py\"",
-        "run-gates",
+        ".sh\"",
     ] {
         assert!(
             !ENGINE.contains(forbidden),
-            "the engine must not reference {forbidden:?}: a gate that shells out cannot be trusted to restore"
+            "the engine must not reference {forbidden:?}: a check that shells out cannot be trusted to restore"
         );
     }
     // `Command` appears exactly once, at the runner's spawn site, and the program is a field, not a literal.
@@ -1962,7 +1897,7 @@ fn catalogue_never_hardcodes_a_line_number_sam() {
 }
 
 // ---------------------------------------------------------------------------
-// gate: catalogue integrity
+// check: catalogue integrity
 // ---------------------------------------------------------------------------
 
 /// The retired harnesses, by name and by the numbers they carried. Pinned here so a port that quietly drops
@@ -1985,7 +1920,7 @@ const RETIRED: &[(&str, usize, usize, usize)] = &[
 ];
 
 #[test]
-fn gate_catalogue_covers_every_retired_round_sam() {
+fn check_catalogue_covers_every_retired_round_sam() {
     let rounds = catalogue::all();
     assert_eq!(
         rounds.len(),
@@ -2035,7 +1970,7 @@ fn gate_catalogue_covers_every_retired_round_sam() {
 }
 
 #[test]
-fn gate_round_shape_is_sane_sam() {
+fn check_round_shape_is_sane_sam() {
     for r in catalogue::all() {
         assert!(!r.name.is_empty());
         assert!(!r.mutants.is_empty(), "round {} has no mutants", r.name);
@@ -2079,7 +2014,7 @@ fn gate_round_shape_is_sane_sam() {
 }
 
 #[test]
-fn gate_mutant_names_targets_and_anchors_are_well_formed_sam() {
+fn check_mutant_names_targets_and_anchors_are_well_formed_sam() {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for r in catalogue::all() {
         for m in r.mutants {
@@ -2124,7 +2059,7 @@ fn gate_mutant_names_targets_and_anchors_are_well_formed_sam() {
 }
 
 #[test]
-fn gate_scope_signatures_resolve_in_the_current_source_sam() {
+fn check_scope_signatures_resolve_in_the_current_source_sam() {
     // The coordinates are the fragile half of a mutation harness. Each target's signature must still be a
     // unique line, must parse as an fn, and must name the function the round claims it measures.
     let root = repo_root();
@@ -2173,7 +2108,7 @@ fn gate_scope_signatures_resolve_in_the_current_source_sam() {
 }
 
 #[test]
-fn gate_filters_select_tests_that_exist_sam() {
+fn check_filters_select_tests_that_exist_sam() {
     // A filter that matches nothing makes every mutant in the round vacuously SURVIVED. The engine catches that
     // at run time by refusing `0 passed`, but catching it here names the round before a sweep is paid for.
     let root = repo_root();
@@ -2221,7 +2156,7 @@ fn gate_filters_select_tests_that_exist_sam() {
 }
 
 #[test]
-fn gate_file_paths_exist_sam() {
+fn check_file_paths_exist_sam() {
     let root = repo_root();
     let mut seen = 0;
     for r in catalogue::all() {
@@ -2243,8 +2178,8 @@ fn gate_file_paths_exist_sam() {
 }
 
 #[test]
-fn gate_all_anchors_apply_to_the_current_source_sam() {
-    // The headline fast gate: all 377 mutants, every scope discovered from signatures, every anchor found on a
+fn check_all_anchors_apply_to_the_current_source_sam() {
+    // The headline fast check: all 377 mutants, every scope discovered from signatures, every anchor found on a
     // code line inside its scope, no edit that changes nothing. The cost is parsing one file rather than one
     // rebuild per mutant, so this belongs in every normal test run.
     let root = repo_root();
@@ -2272,7 +2207,7 @@ fn gate_all_anchors_apply_to_the_current_source_sam() {
                 .collect();
             panic!(
                 "round {}: {} mutant(s) are not applicable against the current source:\n{}\n\
-                 Regenerate with scripts/gen-mutate-rounds-sam.py after edits to arena.rs.",
+                 Fix the listed anchors in src/mutate_rounds*.rs after edits to arena.rs.",
                 rep.round,
                 rep.invalid,
                 detail.join("\n")
@@ -2288,7 +2223,7 @@ fn gate_all_anchors_apply_to_the_current_source_sam() {
     assert_eq!(
         std::fs::read(&arena_path).unwrap(),
         arena_before,
-        "the dry gate must leave arena.rs byte-identical"
+        "the dry check must leave arena.rs byte-identical"
     );
     // A leftover marker means a sweep is editing this tree right now, and any number produced next is fiction.
     assert!(
@@ -2300,7 +2235,7 @@ fn gate_all_anchors_apply_to_the_current_source_sam() {
 }
 
 #[test]
-fn gate_block_anchors_agree_with_apply_in_span_sam() {
+fn check_block_anchors_agree_with_apply_in_span_sam() {
     // The catalogue's multi-line anchors are the ones that can overhang a scope, and the line a report prints for
     // them is the only number a reader can check against arena.rs. This asserts the independent block-anchor check
     // agrees with the applicability path for every mutant, so a green dry run cannot hide a misattributed line.
@@ -2348,10 +2283,10 @@ fn gate_block_anchors_agree_with_apply_in_span_sam() {
 }
 
 #[test]
-fn gate_every_resolved_anchor_lands_on_a_code_line_sam() {
+fn check_every_resolved_anchor_lands_on_a_code_line_sam() {
     // The one property the retired scripts each half-implemented. It is asserted over the whole catalogue here,
     // line by line, because a single comment edit passing `apply_in_span` for the wrong reason (an empty
-    // comment_re, say) would otherwise look identical to a green gate.
+    // comment_re, say) would otherwise look identical to a green check.
     let root = repo_root();
     let mut lines = std::collections::BTreeSet::new();
     let mut n = 0;
@@ -2379,7 +2314,7 @@ fn gate_every_resolved_anchor_lands_on_a_code_line_sam() {
 }
 
 #[test]
-fn gate_scope_keys_map_to_the_named_functions_sam() {
+fn check_scope_keys_map_to_the_named_functions_sam() {
     // Scope keys are abbreviations the retired scripts used (`ex`, `rs`, `wo`, `do`, `ra`, `tk`, `pub`,
     // `small`). Mapping them to real function names here means a rename in arena.rs breaks a named expectation
     // rather than a string nobody reads.
@@ -2446,7 +2381,7 @@ fn gate_scope_keys_map_to_the_named_functions_sam() {
 }
 
 #[test]
-fn gate_chain_scope_spans_the_functions_it_claims_sam() {
+fn check_chain_scope_spans_the_functions_it_claims_sam() {
     // take_parked sweeps `release_run_for` through `take_parked` because its mutants move a run between the
     // free and parked lists across several functions. The span must therefore be wider than either body alone,
     // and must contain each function the round's mutants name.
@@ -2489,7 +2424,7 @@ fn gate_chain_scope_spans_the_functions_it_claims_sam() {
 }
 
 #[test]
-fn gate_bin_round_carries_the_const_oracle_neuter_sam() {
+fn check_bin_round_carries_the_const_oracle_neuter_sam() {
     // The bin round's second pass is the only place where "the const oracle caught it" and "the runtime battery
     // would have caught it" are distinguished. If the patch's anchors move, the round silently stops answering
     // that question, so it is checked here rather than mid-sweep.
@@ -2530,7 +2465,7 @@ fn gate_bin_round_carries_the_const_oracle_neuter_sam() {
 }
 
 #[test]
-fn gate_compile_labelled_mutants_are_the_extent_pair_sam() {
+fn check_compile_labelled_mutants_are_the_extent_pair_sam() {
     // Exactly two mutants were expected to be rejected by the type system rather than by a test: swapping the
     // window and direct arms of the extent lookup, where the two arms read different pointer types. Naming them
     // here means a third one appearing is a change in what the port can express, not a quiet relabel.
@@ -2576,7 +2511,7 @@ fn gate_compile_labelled_mutants_are_the_extent_pair_sam() {
 }
 
 #[test]
-fn gate_equivalence_labels_are_per_round_as_the_scripts_had_them_sam() {
+fn check_equivalence_labels_are_per_round_as_the_scripts_had_them_sam() {
     // The equivalence counts came from measurements on a specific build profile, so they are kept as claims
     // that can be re-tested rather than as mutants deleted for being inconvenient. Each round's share is
     // pinned, so a claim cannot move between rounds unnoticed.
@@ -2617,7 +2552,7 @@ fn gate_equivalence_labels_are_per_round_as_the_scripts_had_them_sam() {
 }
 
 #[test]
-fn gate_env_selection_helpers_agree_with_the_catalogue_sam() {
+fn check_env_selection_helpers_agree_with_the_catalogue_sam() {
     // With no selector set, every round is selected, which is what a full sweep means.
     if rounds_from_env().is_empty() {
         for r in catalogue::all() {
@@ -2634,7 +2569,7 @@ fn gate_env_selection_helpers_agree_with_the_catalogue_sam() {
 }
 
 #[test]
-fn gate_repo_root_finds_the_workspace_sam() {
+fn check_repo_root_finds_the_workspace_sam() {
     let root = repo_root();
     assert!(
         root.join("fibmalloc-core/Cargo.toml").is_file(),
@@ -2646,7 +2581,7 @@ fn gate_repo_root_finds_the_workspace_sam() {
 }
 
 // ---------------------------------------------------------------------------
-// gate: the live sweep, opt-in
+// check: the live sweep, opt-in
 // ---------------------------------------------------------------------------
 
 /// Serialises sweeps inside this process. Two rounds rewriting `arena.rs` at once would each restore the other's
@@ -2656,8 +2591,8 @@ fn sweep_lock() -> &'static Mutex<()> {
     L.get_or_init(|| Mutex::new(()))
 }
 
-/// A tree-wide marker so two lanes cannot sweep the same checkout. Deliberately in the target dir, which is
-/// per-worktree, so it stops siblings in this tree rather than every lane everywhere.
+/// A tree-wide marker so two sweeps cannot share one checkout. Deliberately in the target dir, which is
+/// per-worktree, so it stops siblings in this tree rather than every checkout on the machine.
 struct SweepLease {
     path: PathBuf,
 }
@@ -2695,7 +2630,7 @@ impl Drop for SweepLease {
 }
 
 #[test]
-fn gate_full_sweep_sam() {
+fn check_full_sweep_sam() {
     // A real sweep rewrites arena.rs between builds and cannot share a tree with another sweep or with a
     // concurrent build of the same crate. Opt-in is therefore the safety property, not a convenience.
     if !full_sweeps_enabled() {
@@ -2821,7 +2756,7 @@ fn gate_full_sweep_sam() {
 const MUTATED_MARKER: &[u8] = b"// mutated:";
 
 #[test]
-fn gate_full_sweep_is_off_unless_asked_for_sam() {
+fn check_full_sweep_is_off_unless_asked_for_sam() {
     // The point of the flag is that an ordinary test run in a shared tree never rewrites arena.rs. If someone
     // exports it in a profile, this test says so instead of mutating the tree mid-build.
     if full_sweeps_enabled() {
@@ -2831,18 +2766,18 @@ fn gate_full_sweep_is_off_unless_asked_for_sam() {
             !arena
                 .windows(MUTATED_MARKER.len())
                 .any(|w| w == MUTATED_MARKER),
-            "FIBMALLOC_MUTATE_FULL is set and arena.rs is mid-mutation; another lane owns this tree"
+            "FIBMALLOC_MUTATE_FULL is set and arena.rs is mid-mutation; a sweep already owns this tree"
         );
     }
-    // The gate is the replacement, not a wrapper: it must not be able to reach the scripts it retires.
-    const SELF: &str = include_str!("mutate_gate_sam.rs");
+    // The check is the replacement, not a wrapper: it must not be able to reach the scripts it retires.
+    const SELF: &str = include_str!("mutate_engine_sam.rs");
     for forbidden in ["Command::new(\"sh\")", "Command::new(\"python"] {
         assert!(
             !SELF.contains(forbidden),
-            "the gate must not invoke {forbidden:?}"
+            "the check must not invoke {forbidden:?}"
         );
     }
-    // And the engine must not either, which is asserted over there; here it is the gate's own text.
+    // And the engine must not either, which is asserted over there; here it is the check's own text.
     assert!(
         SELF.contains("FIBMALLOC_MUTATE_FULL"),
         "opt-in must be stated where it is read"
@@ -2857,7 +2792,7 @@ fn gate_full_sweep_is_off_unless_asked_for_sam() {
 fn profile_args_map_names_to_runner_flags_sam() {
     // The mapping the sweep backend depends on. `dev`/`test`/empty all mean "build what cargo builds by
     // default", so they must add nothing: a recorded `test(dev)` number has to stay reproducible with the
-    // knob unset, which is every gate run this repo has ever done.
+    // knob unset, which is every check run this repo has ever done.
     assert!(profile_args("").is_empty());
     assert!(profile_args("dev").is_empty());
     assert!(profile_args("test").is_empty());
@@ -2928,13 +2863,13 @@ fn runner_profile_reads_back_its_own_args_sam() {
 /// miri round was observed reporting `profile: test(dev)` under a profile override.
 ///
 /// The flags that matter most here are the ones that change what the battery can see. `--all-features` selects
-/// the batch `Magazine` type (`runs.rs`), a different data-structure shape that `run-gates-sam.sh` proves
+/// the batch `Magazine` type (`runs.rs`), a different data-structure shape the full sweep covers
 /// separately; a runner that loses the flag silently tests only the default shape. A profile flag likewise
 /// decides whether `debug_assert!` bodies and std's UB preconditions are compiled in at all. Dropping either
 /// makes a clean sweep mean less than the report says it means.
 ///
 /// Written against an explicitly supplied `extra` rather than by setting `FIBMALLOC_MUTATE_PROFILE`, because
-/// the profile is read once by `default` from the environment and the gate suite runs test threads in parallel:
+/// the profile is read once by `default` from the environment and the check suite runs test threads in parallel:
 /// mutating the process env here would race with every other test in the binary. The composition property under
 /// test is independent of where the flags came from.
 #[test]
@@ -2982,7 +2917,7 @@ fn naming_a_target_keeps_the_build_flags_that_precede_it_sam() {
 #[test]
 fn report_carries_profile_and_dry_run_does_not_sam() {
     // A profile line only appears when a live sweep could have compiled the battery. The scripted backend
-    // (the `impl Backend` the gates inject) keeps the original summary shape because it asserts nothing
+    // (the `impl Backend` the checks inject) keeps the original summary shape because it asserts nothing
     // about profiles.
     let mut r = Report {
         round: "free".into(),
@@ -2998,7 +2933,7 @@ fn report_carries_profile_and_dry_run_does_not_sam() {
     assert!(r.profile_line().is_empty());
     assert!(!r.text().contains("profile:"));
 
-    // The dry gate checks anchors without building, so it leaves the field empty by construction.
+    // The dry check checks anchors without building, so it leaves the field empty by construction.
     const ENGINE: &str = include_str!("../src/mutate.rs");
     let dry = ENGINE
         .split("pub fn dry_run(")

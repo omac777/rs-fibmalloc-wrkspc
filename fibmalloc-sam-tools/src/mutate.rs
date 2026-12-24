@@ -1,37 +1,39 @@
-// Mutation engine: the Rust replacement for the retired `scripts/mutate-*.py` harnesses.
+// Mutation engine: seeded source mutation, restore, and verdict classification.
 //
-// Pulled in by `#[path]` from `tests/mutate_gate_sam.rs` and never from `lib.rs`. The reason is the same one
-// that keeps `citation.rs` out of the library: this file needs `std::fs`, `std::process` and a regex engine,
-// and an allocator cannot depend on an allocator. `fibmalloc-core` is `no_std` for everything that ships, so
-// tooling that reads the repository as data is compiled only into the test target that gates it. One
-// implementation behind both the gate and any future command, so they cannot disagree about what a mutant is.
+// Compiled into this tools crate, not into `fibmalloc-core`: the engine needs `std::fs`, `std::process` and a
+// regex engine, and an allocator cannot depend on an allocator. `fibmalloc-core` is `no_std` for everything that
+// ships, so anything that reads the repository as source text lives here instead. One engine module is shared by
+// the sweep test targets (`mutate_engine_sam`, `mutate_alloc_sam`, `mutate_free_sam`, `mutate_resize_sam`,
+// `mutate_zeroed_sam`), so a mutant means the same thing in every round. Rounds whose oracle is the interpreter
+// point `Runner::program` at the `fib-miri-sam` binary instead of `cargo`; that binary is a thin exec wrapper and
+// does not link this crate, which is why the classifier and restore logic stay here rather than being duplicated
+// there.
 //
 // # The properties this ports, and the bug class behind each
 //
 // The twelve retired harnesses differ in their mutant lists and agree on these. Each is a defect they were
 // written against, so each is a contract here:
 //
-//   1. A mutant is scoped to one function body. `mutate-evict-sam.py:4-8` records why: `self.hot =
+//   1. A mutant is scoped to one function body. The reason, measured on the real file: `self.hot =
 //      HotSlot::default();` and `&& *slot == Some(p)` occur in BOTH `release_run` and `evict`, so an unscoped
 //      first-occurrence `str.replace` edited `release_run` and reported a meaningless SURVIVED. A global
 //      `true` -> `false` over a file corrupts unrelated code the same way and yields numbers that mean
 //      nothing.
-//   2. Coordinates are discovered, never hardcoded. `mutate-narrow-sam.py:23-27` and
-//      `docs-sam/fibmalloc-arena-lane-sam.md` sections 16 and 20: a pinned `[LO, HI]` range goes stale the
+//   2. Coordinates are discovered, never hardcoded. Measured early on this tree: a pinned `[LO, HI]` range goes stale the
 //      moment a doc comment grows, and then silently lets a mutant edit prose instead of code and report a
-//      false survivor. `mutate-bin-sam.py:46-50` says its first version broke twice in one session exactly
+//      false survivor. The first scripted version of this sweep broke twice in one session exactly
 //      this way. A span here is the signature line through the brace that closes it, found by parsing.
 //   3. No mutation may land on a comment line, for the same reason as (2).
 //   4. killed, survived and invalid are reported separately, and semantically equivalent mutants are labelled
-//      and listed rather than deleted. `mutate-temporal-key-sam.py:31-36`: the surviving line is the measured
+//      and listed rather than deleted: the surviving line is the measured
 //      proof of a claim made in prose, and keeping the mutant means a profile change that voids the claim
 //      turns it into a visible gap instead of an invisible one.
 //   5. Sources are restored even when the middle step fails or panics, and restoration is *verified* by
 //      comparing bytes, because `restored=NO` invalidates every number printed above it.
 //   6. A crash counts as a kill, not as an invalid mutant. Dropping a null guard dereferences null, the test
 //      binary dies with a signal, and libtest never prints a `test result:` line. The only question that
-//      separates that from an illegal edit is whether compilation succeeded (`mutate-narrow-sam.py:17-21`).
-//   7. A run that measured nothing is an error, not a pass. Every one of the Python scripts would score a
+//      separates that from an illegal edit is whether compilation succeeded.
+//   7. A run that measured nothing is an error, not a pass. Every one of the retired scripts would score a
 //     mutant whose filter matched no test as SURVIVED with `0 passed`, i.e. a green harness that tested
 //      nothing. Here `0 passed` is `Status::Invalid` with the reason "vacuous run".
 //
@@ -40,13 +42,13 @@
 // `nom` combinators give the grammar (an `fn` signature line, and a brace-balanced block that skips line and
 // block comments, strings, raw strings and char literals); `regex` gives the token scans over command output
 // (libtest summaries, `error[Exxxx]`, the file a diagnostic names, crash markers). No hand-rolled character
-// loop, because hand-rolled scanning is what produced the parse bugs in the retired shell gate, see the
+// loop, because hand-rolled scanning is what produced the parse bugs in the retired shell harness, see the
 // `citation.rs` header for that history.
 //
 // # What this engine does not claim
 //
 // It cannot tell you a survivor is acceptable. A survivor with no `[equiv]` label is a gap in the *test
-// battery*, and closing it means writing a test, which is the lane that owns `arena_test.rs`. Nor does it
+// battery*, and closing it means writing a test. Nor does it
 // re-derive the equivalence claims: an `[equiv]` label records a measurement about a specific profile, carried
 // over from the harness that made it, and the engine's job is to notice when it stops holding.
 
@@ -548,8 +550,8 @@ pub fn fn_span(text: &str, sig: &str) -> Result<Span, String> {
 }
 
 /// The span from the signature line of `from` through the closing brace of `to`, for a round that sweeps a
-/// chain of adjacent functions. The retired scripts wrote these as pinned ranges (`mutate-take-parked-sam.py:32`
-/// used `LO, HI = 3061, 3315`); here both ends are parsed, so the range cannot rot silently.
+/// chain of adjacent functions. The retired scripts wrote these as pinned ranges (`LO, HI = 3061, 3315`);
+/// here both ends are parsed, so the range cannot rot silently.
 pub fn span_between(text: &str, from: &str, to: &str) -> Result<Span, String> {
     let a = fn_span(text, from)?;
     let b = fn_span(text, to)?;
@@ -665,13 +667,13 @@ pub struct Labels {
     pub equiv: bool,
     /// Expected not to typecheck: the port cannot express the mistake. A compile failure counts as a kill, and
     /// is reported as its own bucket so "the design prevents it" stays visible instead of being filed as an
-    /// invalid edit (`mutate-extent-sam.py:150-153`).
+    /// invalid edit.
     pub compile: bool,
 }
 
 /// One single-edit wrong-logic change inside a scope.
 ///
-/// `Copy`, because every field is a `&'static str` or a `usize`: the catalogue is static data, and a gate or a
+/// `Copy`, because every field is a `&'static str` or a `usize`: the catalogue is static data, and a battery or a
 /// test fixture that wants a modified copy of a mutant (a different occurrence index, one extra label) should
 /// get one without spelling out a clone or a rebuild of the struct.
 #[derive(Debug, Clone, Copy)]
@@ -744,7 +746,7 @@ impl Mutant {
 
 /// A patch to a second file, applied for a confirming pass. U5's `bin` round uses this: a mutant killed at
 /// const-eval is re-run with the const oracles rewritten into runtime reads, which answers the question the
-/// first pass cannot (`mutate-bin-sam.py:28-33`): would the runtime battery have caught this too?
+/// first pass cannot: would the runtime battery have caught this too?
 #[derive(Debug, Clone, Copy)]
 pub struct Neuter {
     /// Index into `Round::files`.
@@ -796,8 +798,8 @@ pub struct Round {
     pub files: &'static [FileSpec],
     /// Named scopes.
     pub targets: &'static [Target],
-    /// libtest substring filters, ORed by the harness binary so one pass exercises a whole battery
-    /// (`mutate-new-small-sam.py:8-9`). Module-anchored where the retired scripts anchored them, so a test that
+    /// libtest substring filters, ORed by the harness binary so one pass exercises a whole battery.
+    /// Module-anchored where the retired scripts anchored them, so a test that
     /// merely mentions the unit in a message cannot stand in for one that calls it.
     pub filters: &'static [&'static str],
     /// Classification buckets.
@@ -858,7 +860,7 @@ impl Round {
             .collect()
     }
 
-    /// One-line shape used in gate failure messages.
+    /// One-line shape used in battery failure messages.
     pub fn describe(&self) -> String {
         format!(
             "round {} ({} mutants over {} scopes in {} file(s), {} equivalences, {} compile-labelled, filters {})",
@@ -925,12 +927,12 @@ pub struct Applied {
 /// Two anchor shapes, because the retired harnesses used both and they mean different things:
 ///
 ///   * A single-line anchor is a *substring* of one line, and the edit rewrites that substring. Every scripted
-///     harness except the U3a probe used this (`mutate-evict-sam.py:23`, `mutate-extent-sam.py:72`), scanning
+///     scripted harness except the U3a probe used this, scanning
 ///     per line and taking the `occ`-th matching line, so a line with the token twice still counts once.
 ///   * An anchor containing `\n` is a *block*, matched verbatim including its newlines, and the edit splices the
-///     bytes out. This is the U3a probe's shape (`probes-sam/mutate-u3a-sam.py`, M01 drops a guard and its line
-///     break with `old` ending in `\n` and `new` empty). Matching it as a substring list would leave a blank
-///     line behind where the Python left none, and a mutant that changes line counts changes the spans of every
+///     bytes out. This is the U3a probe's shape: M01 drops a guard and its line
+///     break, with `old` ending in `\n` and `new` empty. Matching it as a substring list would leave a blank
+///     line behind where the block edit left none, and a mutant that changes line counts changes the spans of every
 ///     mutant measured after it.
 pub fn apply_in_span(text: &str, span: Span, m: &Mutant) -> Result<Applied, String> {
     let lines: Vec<&str> = text.lines().collect();
@@ -1037,7 +1039,7 @@ pub struct AnchorFit {
 /// Start lines of the occurrences of `needle` that lie inside `span`.
 ///
 /// Byte level, not line aligned: a block anchor's first component is usually `"\n    "`, which sits at the end of the
-/// preceding line rather than at the start of the edited one, so the retired Python `match_start` could not see the
+/// preceding line rather than at the start of the edited one, so the retired scripts' `match_start` could not see the
 /// match at all. The generator worked around that by trimming leading newlines until a line-aligned match appeared;
 /// here the position is exact, and a leading newline is skipped when attributing a match to a line because it is a
 /// separator that both anchor halves keep identical, not content the mutant edits.
@@ -1077,7 +1079,7 @@ fn spanned_matches(text: &str, span: Span, needle: &str, code_only: bool) -> Vec
 
 /// Check a block anchor against `span` and report the single code line it edits.
 ///
-/// Retired equivalent: `fit_anchor` in `gen-mutate-rounds-sam.py`, which trimmed a shared overhang because U3a's M21
+/// Retired equivalent: `fit_anchor`, which trimmed a shared overhang because U3a's M21
 /// was written as `"        }\n        true\n    }\n\n    /// Push a run onto the front"` — the bytes that made it
 /// unique belonged to the *next* function's doc line. Trimming happened at generation time; this is the check that
 /// the trimmed result is still honest about the live file: one match, inside scope, landing on code. An anchor that
@@ -1210,7 +1212,7 @@ impl GuardState {
             .unwrap_or(false)
     }
 
-    /// Record that a file was written back byte-identically. A poisoned lock is ignored rather than propagated:
+    /// Record that a file was written back byte-identically. A lock poisoned by a panic elsewhere is ignored rather than propagated:
     /// losing the verdict is a reporting degradation, while panicking inside a `Drop` would abort the process and
     /// leave every captured file mutated on disk.
     fn mark_verified(&self) {
@@ -1441,8 +1443,8 @@ impl Drop for Session {
 // ---------------------------------------------------------------------------
 
 /// How to invoke the battery. The program is plain `cargo`, and `FIBMALLOC_MUTATE_CMD` can still select a
-/// wrapper. No shell is involved: the program is spawned directly, so the harness cannot execute a `.sh` gate
-/// or a Python script even by accident.
+/// wrapper. No shell is involved: the program is spawned directly, so the harness cannot execute a `.sh` script
+/// or a script of any kind even by accident.
 #[derive(Debug, Clone)]
 pub struct Runner {
     /// Program name.
@@ -1525,7 +1527,7 @@ impl Runner {
     }
 }
 
-/// A test backend. Injecting it lets a gate test drive the whole write/run/classify/restore loop with canned
+/// A test backend. Injecting it lets a battery test drive the whole write/run/classify/restore loop with canned
 /// output, which is how the loop's mechanics get proven without paying one rebuild per mutant.
 pub trait Backend {
     /// Run the filters and return combined output.
@@ -1536,7 +1538,7 @@ pub trait Backend {
     /// (`Labels::equiv`) and a "this kill is profile-conditional" annotation are both claims about one
     /// profile, as the header of this module and the doc on `Labels::equiv` already say. A recorded sweep
     /// number that does not name its profile cannot be reproduced or re-checked. A scripted fixture answers
-    /// `None`, which keeps the canned-output gates in the original summary shape.
+    /// `None`, which keeps the canned-output suites in the original summary shape.
     fn profile_note(&self) -> Option<String> {
         None
     }
@@ -1707,7 +1709,7 @@ pub fn failing_tests(out: &str) -> Vec<String> {
 
 /// Turn libtest or cargo output into a verdict.
 ///
-/// The order mirrors `mutate-narrow-sam.py:118-131` and matters: a `test result:` line means the tests ran, so
+/// The order mirrors the retired scripts and matters: a `test result:` line means the tests ran, so
 /// its numbers decide. No summary plus a compile error means the edit was illegal, unless it carried the
 /// `[compile]` label. No summary plus a crash marker means the mutant killed the process, which is a runtime
 /// kill and not an invalid mutant, because "did it compile" is the only question that separates the two.
@@ -1771,7 +1773,7 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
 
     if mode == Classify::ConstAware && compile_failed {
         // Which file the diagnostics name separates "the const oracle caught it" from "the body cannot be a
-        // const fn". Same split as `mutate-bin-sam.py:188-195`.
+        // const fn". Same split as the retired scripts.
         let files: Vec<String> = diag_file_re()
             .captures_iter(out)
             .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -1794,7 +1796,7 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
                 format!("{detail} (type system refuses the edit)"),
             );
         }
-        // A crash and a compile error together is ambiguous; `mutate-extent-sam.py:28-30` resolves it in favour
+        // A crash and a compile error together is ambiguous; the retired scripts resolve it in favour
         // of the crash only when there is no compile error at all, so that ordering is kept. The two literals are
         // the two runners' build-failure banners and deliberately *not* `compile_re().is_match`: that pattern
         // also matches any line beginning `error`, which a panicking test can print, and using it here would
@@ -1863,7 +1865,7 @@ impl fmt::Display for Row {
     }
 }
 
-/// The aggregate a gate asserts on. Shaped like the retired summary lines so a historical number can be
+/// The aggregate a round summary asserts on. Shaped like the old captured-run lines so a number can be
 /// compared against a current one: the extent sweep reported `killed=43 survived=9 bad=0 restored=yes` with
 /// `equivalences asserted: 9`.
 #[derive(Debug, Clone, Default)]
@@ -2141,7 +2143,7 @@ fn read_baseline<B: Backend>(
 /// Only the runtime bucket is maskable. A compile or const failure is a property of the edited file rather than a
 /// test that happened to be broken, and the baseline compiled, so such a failure is genuinely the mutant's.
 ///
-/// `pub` so the gate can assert the attribution rule directly instead of only through a whole sweep. Returns the
+/// `pub` so the battery can assert the attribution rule directly instead of only through a whole sweep. Returns the
 /// verdict plus (newly failing tests, tests that were already failing).
 pub fn mask_against_baseline(
     b: &Baseline,
@@ -2174,7 +2176,7 @@ pub fn mask_against_baseline(
 /// A test binary that dies before libtest can print a summary contributes no `test result:` line at all, so the
 /// totals over the lines that *do* exist can read clean while cargo still exits non-zero. These markers are how
 /// the run says so. Both are anchored at the start of a line (with cargo's own `Caused by:` indent allowed) so a
-/// battery test that prints cargo output as part of its own report cannot manufacture a kill: `mutate_gate_sam.rs`
+/// battery test that prints cargo output as part of its own report cannot manufacture a kill: `mutate_engine_sam.rs`
 /// carries fixture strings that contain this wording, and an unanchored match would read such a test's stdout as
 /// an aborted target. Build failure is deliberately absent - `could not compile` and `error[E..]` belong to the
 /// compile branch below, which has to stay reachable, and cargo compiles every test target before running any of
@@ -2191,7 +2193,7 @@ fn aborted_target_marker(out: &str) -> Option<&str> {
 
 /// Verify every scope and every anchor against the text on disk, without writing anything.
 ///
-/// This is the fast gate, and it is the one that matters day to day: it catches the failure mode the retired
+/// This is the fast check, and it is the one that matters day to day: it catches the failure mode the retired
 /// harnesses feared most (a stale coordinate that turns a mutant into a no-op and reports a false survivor) for
 /// the cost of parsing one file, instead of one rebuild per mutant. Because nothing is written, it is safe to
 /// run while other agents are building the crate.
@@ -2401,7 +2403,7 @@ pub fn sweep<B: Backend>(
                 second: String::new(),
             });
             // Nothing was written, but the report still has to say whether the tree is clean, because a caller
-            // that gates on `restored` would otherwise see the default `false` and hunt for a leak that never
+            // that checks `restored` would otherwise see the default `false` and hunt for a leak that never
             // happened — or, worse, a caller that ignored it would miss a real one.
             let clean = session.is_clean();
             drop(session);
@@ -2628,7 +2630,7 @@ pub fn sweep<B: Backend>(
 }
 
 // ---------------------------------------------------------------------------
-// Selection helpers used by the gates
+// Selection helpers used by the batteries
 // ---------------------------------------------------------------------------
 
 /// Read `FIBMALLOC_MUTATE_ROUND`, so one round can be swept without a rebuild.
@@ -2688,7 +2690,7 @@ pub fn profile_args(profile: &str) -> Vec<String> {
     }
 }
 
-/// Whether full live sweeps are enabled. `FIBMALLOC_MUTATE_FULL` unset means dry gates only, which is what a
+/// Whether full live sweeps are enabled. `FIBMALLOC_MUTATE_FULL` unset means dry checks only, which is what a
 /// shared tree needs: a live sweep rewrites `arena.rs` between builds, so it must never run as a side effect of
 /// someone else's `cargo test`.
 pub fn full_sweeps_enabled() -> bool {
@@ -2705,13 +2707,41 @@ pub fn round_selected(name: &str) -> bool {
     sel.is_empty() || sel.iter().any(|r| r == name)
 }
 
-/// Repository root for the gates: `FIBMALLOC_REPO`, else the nearest ancestor holding `fibmalloc-core`.
+/// Repository root for the batteries: `FIBMALLOC_REPO`, else the nearest ancestor holding `fibmalloc-core`,
+/// else the sibling `rs-fibmalloc` beside this crate, else the current directory.
 pub fn repo_root() -> PathBuf {
-    crate::repo::root()
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    if let Some(v) = std::env::var_os("FIBMALLOC_REPO") {
+        let p = PathBuf::from(v);
+        if is_repo(&p) {
+            return p;
+        }
+    }
+    if let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .or_else(|| option_env!("CARGO_MANIFEST_DIR").map(PathBuf::from))
+    {
+        let sibling = manifest.join("..").join("rs-fibmalloc");
+        if is_repo(&sibling) {
+            return sibling.canonicalize().unwrap_or(sibling);
+        }
+    }
+    let mut d = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    loop {
+        if is_repo(&d) {
+            return d;
+        }
+        if !d.pop() {
+            return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        }
+    }
 }
 
-/// Build sweep options from the environment, for a gate that sweeps one round.
+/// Whether `p` is the tree these batteries read.
+fn is_repo(p: &Path) -> bool {
+    p.join("fibmalloc-core").join("src").is_dir() && p.join("docs-sam").is_dir()
+}
+
+/// Build sweep options from the environment, for a battery that sweeps one round.
 pub fn options_from_env() -> SweepOptions {
     SweepOptions {
         targets: targets_from_env(),
@@ -2735,7 +2765,7 @@ pub fn baseline_from_env() -> bool {
 }
 
 /// A backend that returns canned output in order, and records the filters it was called with. Used by the
-/// engine's own unit tests and by the loop-shape gate.
+/// engine's own unit tests and by the loop-shape check.
 ///
 /// Not `#[cfg(test)]`: this module reaches the compiler through `#[path]` from an integration test, and cargo
 /// does not set `cfg(test)` for `tests/` targets. Gating it that way would make the loop-shape test the only

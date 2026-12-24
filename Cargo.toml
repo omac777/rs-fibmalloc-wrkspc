@@ -7,13 +7,13 @@
 # `rs-fibmalloc/fibmalloc-core` is listed as a member even though it is also the root package of its own nested
 # workspace. That is deliberate and verified: cargo accepts a package inside a nested workspace as a member
 # here, which is what makes `-p fibmalloc-core` and `-p fibmalloc-sam-tools` both work from this directory, so
-# one command line drives the library tests and the gates.
+# one command line drives the library tests and the mutation batteries.
 [workspace]
 resolver = "3"
 # All three library crates are listed, not just the core. `fibmalloc-core` is a member even though it is also
 # the root package of its own nested workspace, and that is what makes `-p fibmalloc-core` work from here; the
 # same reasoning covers the facade and the ABI, so one command line drives the library tests, the user-facing
-# allocator surface, and the gates.
+# allocator surface, and the mutation batteries.
 members = [
     "fibmalloc-sam-tools",
     "rs-fibmalloc/fibmalloc-core",
@@ -36,7 +36,7 @@ repository = "https://github.com/omac777/rs-fibmalloc"
 authors = ["David Marceau", "Sam (Jcode + Qwen)"]
 
 # Profiles are read from the workspace root only, so a `[profile.release]` inside the submodule is ignored when
-# the build is driven from here. Line tables are what make the disasm and mutate gates able to tie an address
+# the build is driven from here. Line tables are what let the mutation engine tie an address
 # back to a source line, so the setting has to be repeated at this level rather than inherited.
 [profile.release]
 debug = "line-tables-only"

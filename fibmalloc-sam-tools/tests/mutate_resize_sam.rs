@@ -1,9 +1,9 @@
-//! U10b gate: the hand-authored RESIZE round.
+//! U10b mutation battery: the hand-authored RESIZE round.
 //!
 //! Split into two tiers deliberately. Everything except `resize_full_sweep_sam` reads files and runs no
 //! `cargo`, so it belongs in an ordinary test run and costs a millisecond. The sweep rewrites `arena.rs`
-//! between builds and is opt-in, exactly like `gate_full_sweep_sam` in `mutate_gate_sam.rs`; it takes the same
-//! lease file, so the two gates cannot sweep the same tree concurrently.
+//! between builds and is opt-in, exactly like `check_full_sweep_sam` in `mutate_engine_sam.rs`; it takes the same
+//! lease file, so the two batteries cannot sweep the same tree concurrently.
 //!
 //! The static tier is the one that carries most of the weight here, because the failure this round is exposed
 //! to is a silent one: an anchor that stops matching after an edit to `resize` would make the engine report
@@ -49,7 +49,7 @@ fn resize_round_resolves_against_the_current_source_sam() {
             "selecting all scopes must keep every mutant"
         );
 
-        // dry_run reads the file and writes nothing, so this is safe while another lane is building.
+        // dry_run reads the file and writes nothing, so this is safe while anything else is building.
         let rep = dry_run(&view, &root)
             .unwrap_or_else(|e| panic!("round {} dry run failed: {e}", r.name));
         assert_eq!(rep.total, r.mutants.len());
@@ -74,7 +74,7 @@ fn resize_round_resolves_against_the_current_source_sam() {
     assert_eq!(
         std::fs::read(&arena).unwrap(),
         before,
-        "the gate must leave arena.rs byte-identical"
+        "the battery must leave arena.rs byte-identical"
     );
     assert!(
         !before
@@ -190,7 +190,7 @@ fn span_start(text: &str) -> usize {
 /// The parity contract: the hand-authored round must not disturb the generated catalogue's numbers.
 #[test]
 fn resize_round_is_not_counted_in_the_generated_catalogue_sam() {
-    // The gate that pins one row per retired harness iterates `mutate_rounds::all()`. A thirteenth entry there
+    // The check that pins one row per retired harness iterates `mutate_rounds::all()`. A thirteenth entry there
     // would fail a check whose purpose is to detect losses, so registration here is asserted, not assumed.
     let names: Vec<&str> = fibmalloc_sam_tools::mutate_rounds::all()
         .iter()
@@ -211,7 +211,7 @@ fn resize_round_is_not_counted_in_the_generated_catalogue_sam() {
 /// The engine must read a compile failure from whatever runner it is pointed at. `Runner::default` picks
 /// `cargo`, but `FIBMALLOC_MUTATE_CMD` can still name a wrapper, and the two word their failures differently.
 /// This was found by a RESIZE sweep scoring a genuine borrow-check kill as `BAD-MUT`, and it is pinned here
-/// rather than in `mutate_gate_sam.rs` because the one-file-per-worker rule had me holding `mutate.rs` there.
+/// rather than in `mutate_engine_sam.rs` because the one-file-per-worker rule had me holding `mutate.rs` there.
 #[test]
 fn classify_reads_wrapper_output_not_only_cargo_sam() {
     // Verbatim shape from `mitts test --release -p fibmalloc-core --lib resize_` with `drop(_access)` replaced
@@ -277,7 +277,7 @@ fn resize_full_sweep_sam() {
             .any(|w| w == b"// mutated:"),
         "arena.rs already carries a mutation marker; another sweep owns this tree"
     );
-    // Same lease file as the generated-catalogue sweep, so the two gates serialise against each other.
+    // Same lease file as the generated-catalogue sweep, so the two batteries serialise against each other.
     let lease = root.join("target/mutate-sweep-sam.lock");
     let _ = std::fs::create_dir_all(lease.parent().expect("target exists"));
     let handle = std::fs::OpenOptions::new()
