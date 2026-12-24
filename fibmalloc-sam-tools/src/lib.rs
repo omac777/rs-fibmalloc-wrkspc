@@ -59,6 +59,9 @@ pub mod mutate_rounds_free;
 /// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so the parity gate
 /// stays a check on the port. See the module docs.
 pub mod mutate_rounds_resize;
+/// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
+/// generated catalogue for the same reason as the other three. See the module docs.
+pub mod mutate_rounds_zeroed;
 pub mod quote;
 /// Citation register: migration engine, register format, and the generated test-only macro surface.
 pub mod register;
