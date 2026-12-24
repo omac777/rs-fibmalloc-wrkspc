@@ -334,8 +334,11 @@ fn fn_span_resolves_real_wrapped_release_sam() {
         .expect("arena.rs readable");
     let lines: Vec<&str> = text.lines().collect();
     let sp = fn_span(&text, "pub fn release(").expect("release resolves");
-    assert_eq!(sp.start_line, 5167, "release signature line");
-    assert_eq!(lines[sp.start_line - 1].trim(), "pub fn release(");
+    assert_eq!(
+        lines[sp.start_line - 1].trim(),
+        "pub fn release(",
+        "release signature line"
+    );
     assert!(
         lines[sp.end_line - 1].trim_start().starts_with('}'),
         "release span ends on line {} reading {:?}",

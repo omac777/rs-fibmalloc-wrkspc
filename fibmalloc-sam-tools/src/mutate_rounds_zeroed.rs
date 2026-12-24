@@ -294,8 +294,7 @@ pub static ZEROED_WIDTH_CORE: Round = Round {
 /// behaviour: no reachable grant is ever (null, length > 0), so the only write the mutant can reach is
 /// `write_bytes(null, 0, 0)`. Measured 2026-12-24: the mutant survives every runtime battery *and* miri. That is
 /// not an equivalence, because rustc states a null pointer is an invalid argument to `write_bytes` even when no
-/// bytes are written, so the mutant is unsound while being behaviour-indistinguishable. It stays a gap, and
-/// `docs-sam/fibmalloc-test-harness-sam.md` ("Row 5 breadth at core altitude") carries the measurement.
+/// bytes are written, so the mutant is unsound while being behaviour-indistinguishable. It stays a gap.
 pub static ZEROED_CORE_MATRIX: Round = Round {
     name: "zeroed-core-matrix",
     files: &[ARENA],
@@ -329,8 +328,7 @@ pub static ZEROED_CORE_MATRIX: Round = Round {
 /// mutant was unsound and undetected at once. Expressing the same write through
 /// `core::slice::from_raw_parts_mut` moved it into a checked contract, and this round is the durable
 /// half of that claim. A debug runtime run also catches it now, through std's own precondition check,
-/// and a release run does not, because that check is compiled out - see the release rows in
-/// `docs-sam/fibmalloc-progress-evidence-sam.md`. The interpreter is the detector that does not depend
+/// and a release run does not, because that check is compiled out. The interpreter is the detector that does not depend
 /// on a profile, so it is the one recorded as the kill.
 ///
 /// The filter names the tier's single test exactly rather than by prefix, for the reason already
