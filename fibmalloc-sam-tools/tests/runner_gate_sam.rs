@@ -14,7 +14,7 @@
 //
 // Run it with:
 //
-//     mitts test -p fibmalloc-sam-tools --test runner_gate_sam --release
+//     cargo test -p fibmalloc-sam-tools --test runner_gate_sam --release
 
 use fibmalloc_sam_tools::runner::{
     FeatureRun, Pins, Verdicts, aborted_by_signal, count_doc_warnings, count_source_doc_warnings,

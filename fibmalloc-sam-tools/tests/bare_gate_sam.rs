@@ -6,7 +6,7 @@
 //
 // Individual assertions are selectable by name:
 //
-//     mitts test -p fibmalloc-core --test bare_citation_gate_sam -- bare_scanner_finds_every_cluster_on_a_line_sam
+//     cargo test -p fibmalloc-sam-tools --test bare_gate_sam -- bare_scanner_finds_every_cluster_on_a_line_sam
 //
 // # Why this gate exists
 //

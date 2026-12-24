@@ -1,5 +1,5 @@
 # Project-local toolchain policy. Deliberately NOT in ~/.cargo/config.toml: a global linker entry would
-# break `mitts build --linker=...` for every other project on this board.
+# break a global `--linker=...` override for every other project on this board.
 
 # No gcc anywhere (owner directive). `cc` on this box is /usr/lib64/ccache/cc forwarding to GCC, so
 # leaving CC unset makes C build scripts silently use gcc. `force = true` is required: without it cargo
@@ -31,8 +31,8 @@ CLANGCXX = "clang++"
 # anchors it at this directory. Not `force`d, so a caller that wants profiles elsewhere can still say so.
 LLVM_PROFILE_FILE = { value = "fcov-sam/fibmalloc-sam-%p-%m.profraw", relative = true }
 # One test thread, the board convention, applied to whichever runner is used: `cargo test` needs
-# `-- --test-threads=1` and `mitts coverage` needs it after `--` as well, and a bare
-# `mitts coverage --test-threads=1` fails outright. In the environment it cannot be forgotten. Not `force`d, so a
+# `-- --test-threads=1`, a coverage wrapper needs it after `--` too, and a bare
+# pre-`--` form fails outright. In the environment it cannot be forgotten. Not `force`d, so a
 # lane can raise it deliberately.
 RUST_TEST_THREADS = "1"
 

@@ -208,14 +208,15 @@ fn resize_round_is_not_counted_in_the_generated_catalogue_sam() {
     );
 }
 
-/// The engine must read a compile failure from the runner it actually uses. `Runner::default` picks `mitts`, not
-/// `cargo`, and the two word their failures differently. This was found by a RESIZE sweep scoring a genuine
-/// borrow-check kill as `BAD-MUT`, and it is pinned here rather than in `mutate_gate_sam.rs` because the
-/// one-file-per-worker rule had me holding `mutate.rs` when the fix landed.
+/// The engine must read a compile failure from whatever runner it is pointed at. `Runner::default` picks
+/// `cargo`, but `FIBMALLOC_MUTATE_CMD` can still name a wrapper, and the two word their failures differently.
+/// This was found by a RESIZE sweep scoring a genuine borrow-check kill as `BAD-MUT`, and it is pinned here
+/// rather than in `mutate_gate_sam.rs` because the one-file-per-worker rule had me holding `mutate.rs` there.
 #[test]
-fn classify_reads_mitts_output_not_only_cargo_sam() {
+fn classify_reads_wrapper_output_not_only_cargo_sam() {
     // Verbatim shape from `mitts test --release -p fibmalloc-core --lib resize_` with `drop(_access)` replaced
-    // by a rebind; `$JCODE_SCRATCH_DIR/mitts-fail-sam.txt` holds the untrimmed original.
+    // by a rebind, kept as the wrapper-wording fixture; `$JCODE_SCRATCH_DIR/mitts-fail-sam.txt` held the
+    // untrimmed original (scratch is disposable, the fixture bytes above are the durable copy).
     const MITTS_COMPILE: &str = "rustc::E0499\n\n  \u{d7} Failed to compile fibmalloc-core v0.1.0 [lib:fibmalloc_core]\n      \u{256d}\u{2500}[rs-fibmalloc/fibmalloc-core/src/arena.rs:7219:25]\n rustc::error\n\n  \u{d7} Failed to compile fibmalloc-core v0.1.0 [lib:fibmalloc_core]\n  help: aborting due to 2 previous errors\n";
 
     // An unlabelled compile failure stays INVALID: the catalogue may simply contain a typo. That is intended and
@@ -224,7 +225,7 @@ fn classify_reads_mitts_output_not_only_cargo_sam() {
     assert_eq!(s, Status::Invalid, "unlabelled stays uncounted: {d}");
     assert!(
         d.contains("E0499"),
-        "the error code must be parsed out of mitts's `rustc::E0499` label, got {d:?}"
+        "the error code must be parsed out of a wrapper's `rustc::E0499` label, got {d:?}"
     );
 
     // With the `[compile]` label the same output is the designed kill.
@@ -236,7 +237,7 @@ fn classify_reads_mitts_output_not_only_cargo_sam() {
     assert_eq!(
         s2,
         Status::KilledCompile,
-        "mitts output must classify as a compile kill when labelled, got {s2:?} / {d2}"
+        "wrapper output must classify as a compile kill when labelled, got {s2:?} / {d2}"
     );
     assert!(d2.contains("E0499"), "and name the code: {d2}");
 

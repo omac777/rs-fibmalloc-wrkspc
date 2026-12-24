@@ -35,7 +35,7 @@
 //! `resize_grow_past_the_harden_ceiling_...`, `resize_grow_by_one_past_a_full_grant_...`, and
 //! `resize_leaves_no_owner_on_any_arm_and_reenters_cleanly` landed: `killed=9 survived=3 bad=0 skipped=0
 //! restored=yes`, baseline 16 ok, kill paths `KILLED-RUNTIME=8 KILLED-COMPILE=1`, `equivalences asserted: 3`.
-//! That is the **dev** profile, which is what `mitts test` selects. The same round re-run under **release** at
+//! That is the **dev** profile, which is what the runner selects by default. The same round re-run under **release** at
 //! 14:21Z gives the same twelve verdicts; see the next section. Earlier runs for provenance: the first sweep
 //! measured `killed=4 survived=7 bad=1` against an 11-test baseline; after the engine fix `killed=5 survived=7
 //! bad=0`; after `resize_at_exact_old_...` and `resize_grow_with_default_keep_clamps_...` (11:31Z)
@@ -63,7 +63,7 @@
 //! the grant, so the mutant is caught by crashing rather than by a predicate. That is still a kill and it is the
 //! strongest available evidence that the clamp is load-bearing, but it is recorded here as a crash because a
 //! future reader should not mistake it for a clean assertion. And the BAD-MUT row was never a bad mutant:
-//! `compile_re` and `error_code_re` matched cargo's wording while `Runner::default` runs mitts, which prints
+//! `compile_re` and `error_code_re` matched cargo's wording while `Runner::default` then ran mitts, which printed
 //! `rustc::E0499` and `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in
 //! `mutate.rs` at `bb76ad0`, and the re-run is the proof: same mutant, same source, now KILLED-COMPILE and
 //! `bad` drops to 0. A harness that cannot see a compile failure reports it as neither kill nor survive, which

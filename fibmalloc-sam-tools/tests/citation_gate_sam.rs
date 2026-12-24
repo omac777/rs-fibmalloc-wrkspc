@@ -16,8 +16,8 @@
 //! parsing. Select one set or the other:
 //!
 //! ```text
-//! mitts test -p fibmalloc-core --test citation_gate_sam -- gate
-//! mitts test -p fibmalloc-core --test citation_gate_sam -- --skip gate
+//! cargo test -p fibmalloc-sam-tools --test citation_gate_sam -- gate
+//! cargo test -p fibmalloc-sam-tools --test citation_gate_sam -- --skip gate
 //! ```
 
 // The engine is a module of `fibmalloc-sam-tools` now, so this gate and the `fib-citation-sam` binary link the
@@ -517,7 +517,7 @@ fn gate_drift_against_head_sam() {
 /// Select it explicitly when surveying:
 ///
 /// ```text
-/// mitts test -p fibmalloc-core --test citation_gate_sam -- survey_drift --ignored --nocapture
+/// cargo test -p fibmalloc-sam-tools --test citation_gate_sam -- survey_drift --ignored --nocapture
 /// ```
 #[test]
 #[ignore = "survey: reports historical drift volume, never a pass/fail"]

@@ -5,7 +5,7 @@
 //
 // Individual assertions are selectable by name:
 //
-//     mitts test -p fibmalloc-core --test disasm_gate_sam -- disasm_fence_census_gate_sam
+//     cargo test -p fibmalloc-sam-tools --test disasm_gate_sam -- disasm_fence_census_gate_sam
 //
 // # This gate is not hermetic
 //

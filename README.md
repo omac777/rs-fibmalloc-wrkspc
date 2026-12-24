@@ -11,7 +11,7 @@ allocator written for riscv64 (Milk-V Titan). Three repos meet here:
 
 The split is a dependency rule: `fibmalloc-core` ships `libc` and nothing else, so anything needing `regex`,
 `nom` or `walkdir` lives in the tools crate. The dependency points one way - tools read the library's real
-type layout, never the reverse - and `mitts tree -p fibmalloc-core` printing `libc` alone is the check.
+type layout, never the reverse - and `cargo tree -p fibmalloc-core` printing `libc` alone is the check.
 
 ## Progress: capability dashboard
 
@@ -69,24 +69,24 @@ export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam   # tmpfs for bui
 
 # 1. the library: build, unit tests, and the user-scenario slice
 cd rs-fibmalloc
-mitts build --release
-mitts test -v
-mitts test --offline --release --test uc_slice_test -v   # expect 9 passed / 0 ignored
+cargo build --release
+cargo test -v
+cargo test --offline --release --test uc_slice_test -v  # expect 9 passed / 0 ignored
 
 # 2. the full gate pipeline (all four profiles: default + run-batch, debug + release)
-MITTS=/path/to/patched/mitts ./scripts/run-gates-sam.sh
+./scripts/run-gates-sam.sh
 
 # 3. the gate suites themselves, from the workspace root
 cd ..
-mitts test -p fibmalloc-sam-tools --release   # citation, bare, disasm, topology, mutate, quote, runner
+cargo test -p fibmalloc-sam-tools --release   # citation, bare, disasm, topology, mutate, quote, runner
 
 # 4. the ledger numbers quoted in any README or spec
 bash rs-fibmalloc/scripts/arena-ledger-sam.sh
 ```
 
-Non-negotiables, each of which has already produced a false green here: use the patched `mitts` first on
-`PATH` (it substitutes itself as linker driver when timing links); give cold/timed builds their own throwaway
-target dir, never the shared one; keep the mitts cache on NVMe and build output on tmpfs; export
+Non-negotiables, each of which has already produced a false green here: build with plain `cargo` (the project's
+`.cargo/config.toml` carries the linker and rustflags, so no wrapper is needed); give cold/timed builds their own
+throwaway target dir, never the shared one; keep build output on tmpfs via `CARGO_TARGET_DIR`; export
 `RUSTFLAGS="-C opt-level=1 -Z threads=1"` on this board; and check clippy summaries say units were *linted*,
 not cached. Full background: `rs-fibmalloc/docs-sam/fibmalloc-build-sam.md`.
 

@@ -60,7 +60,7 @@ unverified statements - including claims about my own tools that were wrong in t
 
 Rust only. The rule is not asceticism: `fibmalloc-sam-tools/Cargo.toml` already carries `regex`, `nom`,
 `walkdir`, and pinned `icu_collator`/`icu_locale`, and the crate exists precisely so gate logic can
-*parse* rather than munge text, while `fibmalloc-core` is held to `libc` alone (`mitts tree -p fibmalloc-core`
+*parse* rather than munge text, while `fibmalloc-core` is held to `libc` alone (`cargo tree -p fibmalloc-core`
 must show only `libc`). Anything a shell harness would do with `grep | sed | sort` has a better answer in
 those dependencies, and `icu_collator` is pinned because reproducing the reference scripts' locale-dependent
 `sort -u` order from memory would silently change citation verdicts. Before creating any script, run this
@@ -423,7 +423,7 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   ceiling and boundary cases before calling an arm unreachable. Two tests, no fixtures, closed both GAPs and took
   the sweep from `killed=7 survived=5` to `killed=9 survived=3`.
 - **Record which profile a kill or an equivalence was measured in, because the profile is part of the claim.**
-  `mitts test` runs the dev profile (measured: `target/debug/deps`, "dev profile completed"), so both new kills
+  `cargo test` is dev-profile (measured: `target/debug/deps`, "Finished `test` profile"), so both new kills
   die on `debug_assert!(fresh.len >= n)` at `:7201`. In a release build that check is gone and the same mutants
   would survive with the same tests. The rows therefore stay unlabelled rather than `equiv`, so a profile change
   surfaces as a GAP instead of a quietly satisfied claim. Same reasoning applies to the sweep baseline count: a
@@ -548,7 +548,7 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   `return Chunk::EMPTY;`, which appears three times in `allocate` itself, so a one-line anchor is ambiguous
   and needs a second line to pin the arm. The check that costs one `sed -n` around each hit is the check that
   keeps a coverage claim honest.
-- **libtest ORs multiple positional filters; put them all after `--`.** `mitts test -p fibmalloc-core --lib
+- **libtest ORs multiple positional filters; put them all after `--`.** `cargo test -p fibmalloc-core --lib
   -- allocate_ cadence_` runs the union (4 tests, 410 filtered, verified before the sweep). Without the `--`
   the second filter is rejected outright as an unexpected argument, which I hit with a hand-typed command.
   A round with two test families needs both filters or one family silently has no oracle, and its mutants
@@ -559,7 +559,7 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
 
 - **Verify a gate at the same scope the gate runs.** I ran `cargo clippy -p fibmalloc-sam-tools --tests`, got
   a clean finish, and reported "clippy clean". The pipeline then failed at `clippy=101` because the actual
-  gate is `mitts clippy --workspace --all-targets -- -D warnings` run from `rs-fibmalloc`, whose members are
+  gate is `cargo clippy --workspace --all-targets -j 4 -- -D warnings` run from `rs-fibmalloc`, whose members are
   `fibmalloc-core` and (via the workspace-root manifest) `fibmalloc-sam-tools`, and the real error sat in the
   library's **test target**, the one place a tools-crate-only run cannot see. A subset green is a subset
   claim. Run the gate at its own scope, or state the narrower scope in the report and do not extend it to
@@ -638,7 +638,7 @@ logic while the source on disk reads as new.
   The rebuilt release binary and the current debug binary agreed on 76, which is what the ceiling artefact pins.
   Confirm by mtime (`ls -l target/release/fib-quote-sam`) against the screen-logic commit date, not by which
   number "feels" right.
-- **This is a standing hazard across any toolchain or `mitts`/jcode upgrade.** A rebuild can leave a `target/`
+- **This is a standing hazard across any toolchain or jcode upgrade.** A rebuild can leave a `target/`
   binary from before a screen-logic change if nothing recompiled it. Re-read the count from a binary you just
   built whenever the number will drive an edit. The captured oracle `quote-full-sam.log` carries the same hazard
   in the other direction: it is a frozen capture, so diff a live run against it (`fib-quote-sam --diff

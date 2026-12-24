@@ -30,8 +30,9 @@ rest of each block is byte-for-byte what rustc emitted. Three probes live under 
 `probe-api-sam`), each a scratch cargo tree with its own `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-probe-sam`;
 none of them writes to the repo tree or the repo target directory. Repo test runs use
 `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam` and an isolated
-`MITTS_CACHE_DIR=/mnt/rust-ramdisk/mitts-cache-fibmalloc-sam`, through `mitts` per the project's own
-`scripts/run-gates-sam.sh` convention.
+`MITTS_CACHE_DIR=/mnt/rust-ramdisk/mitts-cache-fibmalloc-sam`, through `mitts`, per the `scripts/run-gates-sam.sh`
+convention as it stood at this review; that convention is since gone - the runner now invokes plain cargo and no
+cache dir beyond `CARGO_TARGET_DIR`.
 
 ---
 
@@ -1544,7 +1545,7 @@ This is filed as **D-17** below. It is a test-robustness defect, not a `mpsc.rs`
 found no evidence the queue itself lost or duplicated a slot; the count check at `mpsc_test.rs:290`
 (`assert_eq!(total, PRODUCERS * PER_PRODUCER)`) never failed in any run. But it means the honest headline is
 "454 on clean runs, ~7% of isolated runs fail one timing test on riscv64", and any gate that runs
-`mitts test --release` on this hardware will see red roughly 1 run in 13 (bin-only), worse when suites
+the release battery on this hardware will see red roughly 1 run in 13 (bin-only), worse when suites
 run concurrently. The fix belongs to the test lane: bound the drain loop by wall progress or raise the
 round cap, and let the producers retry rather than assert (`mpsc_test.rs:281`'s comment — "The bounded
 spin is documented as unreachable under the protocol, so giving up is a failure here rather than a soft

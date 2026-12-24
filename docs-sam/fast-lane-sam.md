@@ -18,13 +18,13 @@ landing to commit or push. Do not treat an advisory line in a gate log as a reas
 ## Iteration loop, cheapest first
 
 Use the smallest command that answers the question you actually asked. Everything here is Rust-only tooling
-(`cargo`/`mitts`), and no gate step may add a Python or Bash harness.
+(plain `cargo`, no build wrapper), and no gate step may add a Python or Bash harness.
 
 | you changed | run | rough cost |
 |---|---|---|
-| library code | `mitts test -p fibmalloc-core --lib -j 4` | minutes |
-| one test family | `mitts test -p fibmalloc-core --lib -- <filter_a> <filter_b> -j 4` | seconds to a minute |
-| library integration probe | `mitts test -p fibmalloc-core --test <name>_test -j 4` | minutes |
+| library code | `cargo test -p fibmalloc-core --lib -j 4` | minutes |
+| one test family | `cargo test -p fibmalloc-core --lib -- <filter_a> <filter_b> -j 4` | seconds to a minute |
+| library integration probe | `cargo test -p fibmalloc-core --test <name>_test -j 4` | minutes |
 | tools crate code | `cargo test --offline -p fibmalloc-sam-tools --lib -j 4` | seconds |
 | one tools gate file | `cargo test --offline -p fibmalloc-sam-tools --test citation_gate_sam -j 4` | about a minute |
 | before a commit | `cargo check -q` | seconds |

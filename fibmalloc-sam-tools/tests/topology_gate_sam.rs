@@ -10,7 +10,7 @@
 //
 // Individual assertions are selectable by name:
 //
-//     mitts test -p fibmalloc-core --test topology_gate_sam -- topology_footprint_gate_sam
+//     cargo test -p fibmalloc-sam-tools --test topology_gate_sam -- topology_footprint_gate_sam
 //
 // # What is being asserted, and why a unit test cannot do it
 //

@@ -941,7 +941,7 @@ pub fn rlib(explicit: Option<&Path>) -> Result<PathBuf, String> {
         tried.push(p);
     }
     Err(format!(
-        "no rlib found. Build one first, e.g. `mitts build -v --release`. Looked in: {}",
+        "no rlib found. Build one first, e.g. `cargo build -v --release`. Looked in: {}",
         tried
             .iter()
             .map(|p| p.display().to_string())

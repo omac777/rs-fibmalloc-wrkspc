@@ -2774,7 +2774,7 @@ fn runner_profile_reads_back_its_own_args_sam() {
     // The label a report prints is read from the argv the Runner would spawn, never from a second copy of
     // the environment, so the note cannot disagree with the build.
     let plain = Runner {
-        program: "mitts".into(),
+        program: "cargo".into(),
         pkg: "fibmalloc-core".into(),
         lib: true,
         extra: Vec::new(),
@@ -2849,4 +2849,26 @@ fn report_carries_profile_and_dry_run_does_not_sam() {
         live.contains("profile_note: backend.profile_note()"),
         "a live sweep must record the profile it built under"
     );
+}
+
+#[test]
+fn default_runner_is_plain_cargo_sam() {
+    // The harness converted from a build wrapper to plain cargo, and the wrapper is no longer a dependency of
+    // any stage. This pins the default so a silent revert cannot come back through `Default`: a wrapper changes
+    // which wordforms `compile_re` has to recognise, so the program name is load-bearing, not cosmetic.
+    // Skipped rather than forced if the environment names its own runner or profile, because then the assertion
+    // would be measuring the caller's overrides, not the defaults this pin is about.
+    if std::env::var("FIBMALLOC_MUTATE_CMD").is_ok()
+        || std::env::var("FIBMALLOC_MUTATE_PROFILE").is_ok()
+    {
+        eprintln!("skipped: FIBMALLOC_MUTATE_CMD/PROFILE is set, so default() is not the default");
+        return;
+    }
+    let r = Runner::default();
+    assert_eq!(
+        r.program, "cargo",
+        "the mutate battery must run under cargo"
+    );
+    // And the dev profile stays the default, since sweep verdicts are recorded per profile.
+    assert_eq!(r.profile(), "test(dev)", "default profile must stay dev");
 }

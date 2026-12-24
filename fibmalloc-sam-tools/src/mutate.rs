@@ -1440,9 +1440,9 @@ impl Drop for Session {
 // Running the battery
 // ---------------------------------------------------------------------------
 
-/// How to invoke the battery. `cargo` and `mitts` take the same argument shape, so one spec covers both, and
-/// `FIBMALLOC_MUTATE_CMD` selects the program. No shell is involved: the program is spawned directly, so the
-/// harness cannot execute a `.sh` gate or a Python script even by accident.
+/// How to invoke the battery. The program is plain `cargo`, and `FIBMALLOC_MUTATE_CMD` can still select a
+/// wrapper. No shell is involved: the program is spawned directly, so the harness cannot execute a `.sh` gate
+/// or a Python script even by accident.
 #[derive(Debug, Clone)]
 pub struct Runner {
     /// Program name.
@@ -1458,7 +1458,7 @@ pub struct Runner {
 impl Default for Runner {
     fn default() -> Self {
         Self {
-            program: std::env::var("FIBMALLOC_MUTATE_CMD").unwrap_or_else(|_| "mitts".to_string()),
+            program: std::env::var("FIBMALLOC_MUTATE_CMD").unwrap_or_else(|_| "cargo".to_string()),
             pkg: "fibmalloc-core".to_string(),
             lib: true,
             extra: profile_args(&profile_from_env()),
@@ -1601,7 +1601,7 @@ fn test_result_re() -> &'static Regex {
     })
 }
 
-/// A rustc error code, in cargo's `error[E0499]` form or mitts's `rustc::E0499` label. The digits are the
+/// A rustc error code, in cargo's `error[E0499]` form or the wrapped runner's `rustc::E0499` label. The digits are the
 /// capture in both cases, so the report's detail text stays uniform.
 fn error_code_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -1610,7 +1610,7 @@ fn error_code_re() -> &'static Regex {
     })
 }
 
-/// The file a diagnostic points at. cargo writes `--> path.rs:12:3`; mitts writes `╭─[path.rs:12:3]` and has
+/// The file a diagnostic points at. cargo writes `--> path.rs:12:3`; a prettier wrapper writes `╭─[path.rs:12:3]` and has
 /// no `-->` at all, which left `Classify::ConstAware` with an empty file list and the verdict
 /// "no diagnostic file parsed" for a run that had just named its file. Same both-shape reasoning as
 /// [`compile_re`].
@@ -1630,10 +1630,10 @@ fn crash_re() -> &'static Regex {
     })
 }
 
-/// Compile-failure markers from both runners the harness can invoke.
+/// Compile-failure markers for both runners; the default is cargo, `FIBMALLOC_MUTATE_CMD` can name a wrapper.
 ///
-/// `could not compile` and a leading `error` are cargo's wording. `Failed to compile` is mitts's, which is the
-/// program `Runner::default` picks (`mutate.rs`, `FIBMALLOC_MUTATE_CMD` otherwise), so the cargo-only pattern
+/// `could not compile` and a leading `error` are cargo's wording. `Failed to compile` was mitts's, which was the
+/// program `Runner::default` picked (`mutate.rs`, `FIBMALLOC_MUTATE_CMD` otherwise), so the cargo-only pattern
 /// made a genuine compile kill fall through to INVALID: measured on `arena.rs` with `drop(_access)` replaced by
 /// a rebind, `mitts test --release -p fibmalloc-core --lib resize_` prints `rustc::E0499` and
 /// `× Failed to compile ...` and matches neither original alternative. It cannot masquerade as SURVIVED,
@@ -2617,7 +2617,7 @@ pub fn limit_from_env() -> usize {
 /// `FIBMALLOC_MUTATE_CMD` to a shell script that appended `--release`, and the script lived in disposable
 /// scratch, so the release numbers recorded in the `mutate_rounds_resize` header are not reproducible from
 /// the tree. It also ran a `.sh` through the engine's own program slot, which is the shape `AGENTS.md`
-/// section 2 forbids. `cargo test` and `mitts test` take the same profile flags, so the argument belongs on
+/// section 2 forbids. `cargo test` takes the profile flags directly, so the argument belongs on
 /// the Runner.
 pub fn profile_from_env() -> String {
     match std::env::var("FIBMALLOC_MUTATE_PROFILE") {
@@ -2638,7 +2638,7 @@ pub fn profile_args(profile: &str) -> Vec<String> {
 
 /// Whether full live sweeps are enabled. `FIBMALLOC_MUTATE_FULL` unset means dry gates only, which is what a
 /// shared tree needs: a live sweep rewrites `arena.rs` between builds, so it must never run as a side effect of
-/// someone else's `mitts test`.
+/// someone else's `cargo test`.
 pub fn full_sweeps_enabled() -> bool {
     match std::env::var("FIBMALLOC_MUTATE_FULL") {
         Ok(v) => !v.is_empty() && v != "0",
