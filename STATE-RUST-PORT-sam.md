@@ -31,7 +31,7 @@ verbatim-in-substance: `wolf` (concurrency review, DM at 04:52) and `horse` (uni
 | what that diff is | one new function, `Arena::resize` + its rustdoc, inserted at `@@ -7017,0 +7018,204 @@ impl Arena {` | `git diff -U0` |
 | ledger at HEAD | **57 landed / 74 / 17 remaining** | `scripts/arena-ledger-sam.sh` |
 | ledger with the diff | **58 landed / 74 / 16 remaining** | same script, run 04:44 |
-| test count | `arena_test.rs` 291 `#[test]`; `arena.rs` has exactly **1** inline test | `grep -c` |
+| test count | ~~`arena_test.rs` 291 `#[test]`~~ **315 `#[test]` at `bcb6843` (`rg -c '#\[test\]' fibmalloc-core/src/arena_test.rs`; the file lives under `src/`, not `tests/`). Measured per commit: 314 at `cb859f2`, 315 at `7d5f6c3`, so row 5 added exactly the one `push_zeroed` witness. The 291 to 314 drift is older than this row and unattributed - I did not measure which work caused it, so I am not claiming it.** `arena.rs` has exactly **1** inline test (re-measured, still 1) | `grep -c`, `git show` |
 | `arena.rs` surface | 75 `fn` definition lines, **72 distinct names** (overloads/helpers) | `grep -cE` (horse measured, I reproduced) |
 | `arena.rs` size | 468,339 bytes, last written 23:30:41 by me; no agent has edited it since | `ls -la` |
 | arena lock | held by `wolf` since 04:36:41 (`--adopt`), note "u10 concurrency review" | `locks-sam.sh list` |
