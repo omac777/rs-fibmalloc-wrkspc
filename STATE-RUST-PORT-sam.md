@@ -1779,3 +1779,71 @@ The two stages that ran before the last doc commits were re-run against the tip 
 run had its citation stages ahead of `856ec70`. Both are green on the pushed tree, `citations=0` over 4340
 checked citations and `bare_citations=0` over 5509 citations in 60 files, 0 range failures. The `GATES: all
 passed` line therefore describes the revision that is on the remote, not an earlier one.
+
+## 14. Addendum 08:30Z - the project moved off mitts onto plain cargo, and the board proves it
+
+The user's instruction was not "add a cargo path alongside mitts", it was to stop using
+mitts. That made every present-tense mitts claim in this repo a defect, and the citation
+gate could not catch them: it validates coordinates, not claims about which tool runs. So
+this was a documentation-and-tooling conversion, verified by running the board with cargo.
+
+`rs-fibmalloc` 7d28e1e, then be71a80; workspace 5eede9e. Runner, tools, gate tests, and
+docs converted. `Runner::default()` now names `cargo`. The five gate-test headers that
+ordered readers to run their targets with `-p fibmalloc-core` were corrected to
+`-p fibmalloc-sam-tools`, because those targets are not in that package at all; `bare`'s
+header also named a target that has never existed (`bare_citation_gate_sam`; the real one
+is `bare_gate_sam`). Both classes of error were checked against `cargo metadata` rather
+than assumed, and every corrected command was then actually run.
+
+Whole board on the converted runner, `CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam`,
+reports `GATES: all passed` with
+`test=0 clippy=0 release=0 linker=0 clippy_cold=0 doc=0 features=0 fmt=0 footprint=0 banner=0
+citations=0 citations_checked=4340 cite_selftest=0 bare_citations=0 bare_checked=5508
+bare_files=60 orphan=0 pins=0 coordination=0 collisions=0 gate_tests=0
+gate_tests_passed=364 gate_clippy=0 gate_fmt=0`. Against 8a3546f/5c1cfb8 the same board read
+`gate_tests_passed=363` and `bare_checked=5509`. Neither delta is drift, and both are mine:
+364 is the one test 7d28e1e added (`default_runner_is_plain_cargo_sam`), and 5508 is the one
+backticked bare identifier (`mitts`) 7d28e1e deleted from `api-crust-rtm-sam.md:118`. So the
+`bare_checked=5509` figures in §13 describe the pre-conversion tree; this paragraph
+supersedes them.
+
+One real defect did come out of the run, which is the reason for be71a80. The board printed
+`advisory: 1 citation assertion(s) were reported and not enforced`. Advisory is the default,
+so it does not fail a green board, and the temptation is to read a passing run as a clean run.
+The assertion was `full_tree_output_matches_captured_shell_log_sam`: 2 of 11 captured verdicts
+rendered differently, because my §11 edit in `fibmalloc-rust-port-design-sam.md` grew one line
+and shifted `:431` and `:433` to 432 and 434. The citation gate stayed green throughout, since
+those citations still resolve; only the captured-comparison saw it. Fixed by restoring the
+file to its original 520 lines, and verified with `FIBMALLOC_CITATION_STRICT=1`, which converts
+a declined assertion into a failure - a plain `ok` after that flag is a pass, not a report.
+Lesson worth keeping: line-count preservation is the invariant, not anchor arithmetic. A doc
+edit that adds a line breaks a gate that no citation check will name as broken.
+
+Also in be71a80: §11 of the design doc claimed `omac777/rs-fibmalloc` does not exist and
+"nothing is pushed until this is resolved". That is false, and this session disproved it
+directly - this repo's `origin` is `github.com/omac777/rs-fibmalloc` for fetch and push, and
+`master` there equals local at every push. `rfgplk/fibmalloc` is upstream author's tree, the
+remote of `fibmalloc-upstream-sam`, and never was our push target. Left in place struck
+through with the measured state, inside the same 4-line extent so no anchor moves again.
+
+Two claims I corrected while measuring rather than copying:
+- `fibmalloc-test-harness-sam.md` said the runner's linker line proves PATH precedence. It
+  never did. The riscv64 linker here is clang from `.cargo/config.toml`, and mitts was not a
+  linker, so that line proved nothing about tool precedence. It now says what is true: cargo
+  reads that config natively, and the gate proves the link used clang plus wild.
+- The same doc gave 138 s as a cold-cache dependency build. That was mitts' action-cache
+  number; cargo's cache is a different mechanism, so the figure is now labelled as the former
+  wrapper's measurement instead of presented as cargo's.
+
+The `mitts-build` expert skill has been deleted at the user's request and its two inbound
+references cleaned from the `fedora-riscv-dev` and `milkv-titan-riscv` skills. Historical
+evidence was annotated, not rewritten: the arena-lane gate table and the harness-port stage
+coordinates are marked as measured under the former wrapper, and dev logs under
+`fibmalloc-sam-tools/tests/data/` still hold original mitts output, because they are the
+record of what was run at the time.
+
+One hazard reproduced by accident during this work, which confirms the warning in
+`.cargo/config.toml` is live and not folklore: I set `RUSTFLAGS` by hand to re-run clippy, and
+a build script died with SIGILL. The environment variable replaces the config's `rustflags`
+array rather than merging with it, so the host artifacts lost their target-feature set. The
+fix is to set nothing and let cargo read the project config.
