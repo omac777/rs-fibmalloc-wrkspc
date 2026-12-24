@@ -1853,7 +1853,7 @@ fix is to set nothing and let cargo read the project config.
 The batch family is now public. `balloc_in`, `fetch_in` and `retire_in` are in
 `rs-fibmalloc/fibmalloc/src/lib.rs:848`, `:879`, `:922`, over the core primitives that
 already existed (`Arena::push`, `Arena::ts_pop`). Library commits `b6bb249`, `f6ab644`,
-`8bcf3e7`, `132709a`. Upstream these are free functions in `malloc.hpp` at
+`8bcf3e7`, `132709a`, then the doc sync `74cdfdb` and `cb859f2`. Upstream these are free functions in `malloc.hpp` at
 `malloc.hpp:143`, `:156`, `:176`, not arena member functions, so the port keeps them at
 the same altitude: they take the arena as an argument rather than resolving one from a
 thread-local, which is the API-B04 gap and still open.
