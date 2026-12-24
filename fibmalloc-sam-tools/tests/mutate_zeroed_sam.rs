@@ -327,9 +327,9 @@ fn zeroed_edge_full_sweep_sam() {
     let mut runner = mutate::Runner {
         pkg: "fibmalloc".to_string(),
         lib: false,
-        extra: matrix_target_args(),
         ..Default::default()
-    };
+    }
+    .with_target("uc10_calloc_matrix_sam");
     sweep_round(r, &mut runner, "zeroed edge");
 }
 
@@ -386,8 +386,9 @@ fn zeroed_miri_battery_sam() {
         program: miri_driver(),
         pkg: "fibmalloc-core".to_string(),
         lib: false,
-        extra: vec!["--test".to_string(), "uc10_zeroed_miri_sam".to_string()],
-    };
+        ..Default::default()
+    }
+    .with_target("uc10_zeroed_miri_sam");
     sweep_round(r, &mut runner, "zeroed miri tier");
 }
 
@@ -405,8 +406,9 @@ fn miri_driver_takes_the_runners_own_argv_sam() {
         program: miri_driver(),
         pkg: "fibmalloc-core".to_string(),
         lib: false,
-        extra: vec!["--test".to_string(), "uc10_zeroed_miri_sam".to_string()],
-    };
+        ..Default::default()
+    }
+    .with_target("uc10_zeroed_miri_sam");
     let argv = runner.args(&["zeroed_null_answer_writes_through_no_pointer".to_string()]);
     assert_eq!(
         argv[0], "test",
@@ -565,11 +567,6 @@ fn core_matrix_only(runner: &mut mutate::Runner) {
     runner.lib = false;
     runner.extra.push("--test".to_string());
     runner.extra.push("uc10_zeroed_test".to_string());
-}
-
-/// Same rule for the facade crate's breadth matrix: name the one target so its own result is what gets read.
-fn matrix_target_args() -> Vec<String> {
-    vec!["--test".to_string(), "uc10_calloc_matrix_sam".to_string()]
 }
 
 /// The trap that made the first scenario sweep measure nothing, pinned so it cannot come back.

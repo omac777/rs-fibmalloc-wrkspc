@@ -1482,6 +1482,19 @@ impl Runner {
         "test(dev)"
     }
 
+    /// Name one test target, keeping whatever build arguments the Runner already carries.
+    ///
+    /// Build flags live in `extra`, so a round that names its target has to write that field too. Doing it with
+    /// a struct literal *replaces* it and silently drops whatever was there, which is how a profile or an
+    /// instrumentation flag disappears: the sweep then runs a build that does not match the label its report
+    /// prints, and nothing fails. Pushing is the correct shape (`scenario_only` does it) and this makes it the
+    /// easy one, so naming a target cannot cost a flag.
+    pub fn with_target(mut self, target: &str) -> Self {
+        self.extra.push("--test".to_string());
+        self.extra.push(target.to_string());
+        self
+    }
+
     /// Build the argument vector. Exposed so a test can assert the shape without running anything.
     pub fn args(&self, filters: &[String]) -> Vec<String> {
         let mut a = vec!["test".to_string(), "-p".to_string(), self.pkg.clone()];

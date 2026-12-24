@@ -2919,6 +2919,66 @@ fn runner_profile_reads_back_its_own_args_sam() {
     assert_eq!(dangling.profile(), "test(dev)");
 }
 
+/// Naming a test target must not discard the build arguments the runner already carries.
+///
+/// The bug this pins is silent in both directions, which is why it survived being measured. Build flags live in
+/// `extra`, so a round that writes `extra: vec!["--test", "name"]` in a struct literal *replaces* the field and
+/// drops whatever was there: the sweep then runs a build that does not match the label its own report prints,
+/// and nothing fails. Two row-5 rounds were written that way, `zeroed-edge` and `zeroed-miri`, which is why the
+/// miri round was observed reporting `profile: test(dev)` under a profile override.
+///
+/// The flags that matter most here are the ones that change what the battery can see. `--all-features` selects
+/// the batch `Magazine` type (`runs.rs`), a different data-structure shape that `run-gates-sam.sh` proves
+/// separately; a runner that loses the flag silently tests only the default shape. A profile flag likewise
+/// decides whether `debug_assert!` bodies and std's UB preconditions are compiled in at all. Dropping either
+/// makes a clean sweep mean less than the report says it means.
+///
+/// Written against an explicitly supplied `extra` rather than by setting `FIBMALLOC_MUTATE_PROFILE`, because
+/// the profile is read once by `default` from the environment and the gate suite runs test threads in parallel:
+/// mutating the process env here would race with every other test in the binary. The composition property under
+/// test is independent of where the flags came from.
+#[test]
+fn naming_a_target_keeps_the_build_flags_that_precede_it_sam() {
+    let base = Runner {
+        program: "cargo".into(),
+        pkg: "fibmalloc".into(),
+        lib: false,
+        extra: vec!["--all-features".into()],
+    };
+
+    let named = base.clone().with_target("uc10_calloc_matrix_sam");
+    let argv = named.args(&["some_filter".into()]);
+
+    assert!(
+        argv.iter().any(|a| a == "--all-features"),
+        "naming a target dropped a build flag, so the sweep runs a build that does not match what the report \
+         claims to have tested: {argv:?}"
+    );
+    assert!(
+        argv.windows(2).any(|w| w[0] == "--test" && w[1] == "uc10_calloc_matrix_sam"),
+        "naming a target must still name it: {argv:?}"
+    );
+
+    // Same composition when the flag is a profile, which is the case that was actually hit.
+    let profiled = Runner {
+        extra: profile_args("release"),
+        ..base.clone()
+    }
+    .with_target("uc10_calloc_matrix_sam");
+    assert_eq!(profiled.profile(), "release", "naming a target must not reset the profile");
+
+    // A build flag has to precede the `--` filter separator, or cargo reads it as a test name and the
+    // instrumentation is silently not applied.
+    let sep = profiled
+        .args(&["some_filter".into()])
+        .iter()
+        .position(|a| a == "--")
+        .expect("filters follow a separator");
+    let argv = profiled.args(&["some_filter".into()]);
+    let rel = argv.iter().position(|a| a == "--release").unwrap();
+    assert!(rel < sep, "--release after the filter separator is not a cargo flag: {argv:?}");
+}
+
 #[test]
 fn report_carries_profile_and_dry_run_does_not_sam() {
     // A profile line only appears when a live sweep could have compiled the battery. The scripted backend
