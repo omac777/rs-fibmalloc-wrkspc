@@ -1542,3 +1542,91 @@ limit that guards the dimension the other one ignores is not a ceiling on the ri
 it. Not fixed: the knob exists because the ball made wide batches impossible, and treating a one-file 30-line commit
 as a violation would only train lanes to reach for `--sweep` until the reason stops meaning anything. Recorded so
 nobody cites the limit as though it bounded commit size.
+
+## 12. Addendum 23:35Z - the register learns about upstream, and bare coordinates become capacity-checked
+
+Two follow-ups from the migration, both landed, plus one accident worth writing down because it is a mechanism and
+not a mistake.
+
+**The register did not know upstream existed.** `register::Roots::discover` returned only the library and workspace
+roots, while `citation` and `bare` both walked to `fibmalloc-upstream-sam` (which sits at the session root, beside
+`davidmarceau-projects-sam`, not inside the workspace). Consequence: 88 coordinates into upstream headers were
+counted `coord_unverified`, which is the same counter the register used for names that do not exist anywhere. Now
+both tools call one `citation::find_upstream`, and `check` reports `coord_verified` separately.
+
+**Bare continuation coordinates were attributed by recency, and recency is wrong.** `last_file` carried the most
+recently cited name, so in prose that cites `arena.hpp` and then `fib_runs.hpp:308-315` before a bare `:859`, the
+bare row inherited `fib_runs.hpp`. That file is 322 lines, so the register asserted an impossible coordinate and
+`coord_out_of_range` stayed 0, because a file the tool cannot see is never range-checked. A soft count going down was
+hiding the finding, not reporting it. `register::target_from_stack` now walks the authored names newest-first and
+takes the first whose line count can hold the number; an invisible name still counts as capable (so a synthetic test
+root reproduces the old behaviour exactly), and if no cited name can hold it the most recent name is kept rather than
+re-pointing at an unrelated big file. The oracle is passed in as a closure: `migrate_file_caps` /
+`migrate_code_line_caps` carry it, and the plain entry points delegate with a caps-free closure, so existing callers
+and the whole existing suite keep their behaviour unchanged.
+
+**Measured, and the accounting closes twice.** Regenerated from the pristine pre-migration tree (`git archive
+d2f70bc`, the commit before the migration, extracted to a scratch root with `FIBMALLOC_WORKSPACE` exported):
+files_read=20, files_changed=15, lines_rewritten=2443, coords=3378, ambiguous_bare=5 - which reproduces the certified
+migration line for line, so the repair did not change what the migration did, only where bare rows point. Against the
+landed register: 2994 of 3378 rows identical, 384 moved one-for-one. An independent capacity census says all 384
+moves are justified: 0 rows whose old target could hold the line were moved, 0 rows moved to a target too small for
+the line. 356 rows became verifiable, 28 became honestly invisible (15 `memory/mmap_bits.hpp`, 12 `mman.hpp`, 1
+`runs.hpp`). Final `check`: entries=2760 coords=3378 violations=0 left=0 macro_in_sync=true attached=true,
+coord_verified=3253, coord_out_of_range=0, coord_anchor_miss=4 (from 388), coord_unverified=116 (from 88),
+coord_unresolved=5. 3253+4+116+5 = 3378. Attribution moved, prose did not: 20 of 21 regenerated sources are
+byte-identical to the tree, the macro surface differs on exactly 384 lines and holds 67354 lines either side, the
+register document holds 14383 lines and 2760 entries either side.
+
+**`build` rewrites the register document, not only the macros.** `refresh` runs for both `migrate` and `build`, so a
+transplanted document is not final until a `build` round-trips it. That round trip found a real grouping bug:
+`parse_register` closed an entry when the next `###` appeared and attached it to whatever heading was current then,
+so a section holding exactly one entry was rendered under the *following* section and its heading disappeared (15
+sections became 14, `fibmalloc-abi/src/lib.rs` lost its entry). Fixed by remembering the heading an entry opened
+under. The test is `selftest_a_single_entry_section_survives_a_render_round_trip_sam`, and its mutation is the one
+line that caused the bug (group on the current heading again), verified to turn the test red and nothing else.
+
+**The accident, because the mechanism generalises.** `register::workspace_root` falls back to
+`option_env!("CARGO_MANIFEST_DIR")`, a compile-time constant, so a `target/` directory copied into a scratch tree
+still points at the workspace it was built in. Running `reset --force` from a scratch copy emptied the real
+`citation-register-sam/register-sam.md`. It was fully recoverable by `git checkout --` because the register is
+tracked - which is the argument for tracking it. Two corollaries: an empty `FIBMALLOC_WORKSPACE=` is not "unset" (it
+yields a relative root, upstream is not found, and `check` then reports the no-upstream counters as if they were real,
+which is where a bogus 1272 came from), and a pristine scratch tree reporting `files_changed=0` was this bug, not a
+dead rule. Fix: build in the scratch tree, or export `FIBMALLOC_WORKSPACE`, and checksum the real register before any
+scratch run. Written up as sections 15 and 16 of `AGENTS.md`.
+
+**Verification, workspace root and library root, cargo only, after the final fmt/build/transplant.** Full tools suite
+`cargo test -p fibmalloc-sam-tools`: **359 passed / 0 failed / 2 ignored across 19 binaries**, which includes
+`gate_drift_against_head_sam` passing against the README insert (it appends after line 141, so no cited line moved).
+Per-target, all 0 failed: register_gate_sam 15, citation_gate_sam 31 (+1 ignored), quote_gate_sam 86 (+1 ignored),
+runner_gate_sam 27, bare_gate_sam 39. The new capacity tests are
+`selftest_a_bare_coordinate_skips_a_file_too_small_for_the_number_sam`,
+`selftest_a_bare_coordinate_a_file_can_hold_is_not_moved_sam`,
+`selftest_an_invisible_file_behaves_like_the_old_most_recent_rule_sam`,
+`selftest_no_capable_file_keeps_the_most_recent_name_rather_than_inventing_one_sam`, and
+`selftest_a_single_entry_section_survives_a_render_round_trip_sam`. Library: `cargo test -p fibmalloc-core --lib` 422
+passed / 0 failed, and `cargo test -p fibmalloc-core` (all targets) **470 passed / 0 failed / 1 ignored**. The 471
+total is not a surprise to be narrated, it is checked: `#[test]`/`#[rstest]` attributes per tracked tree give 462 at
+`37a733a`, 470 at `3335484`, 471 at HEAD, and 470 passed + 1 ignored = 471 at HEAD, so attributes still stand in for
+the compiled set exactly. The board's earlier 461/455 pair was true of `37a733a`; the tracked deltas are +8 attributes
+between `37a733a` and `3335484` and +1 between `3335484` and `7a802d7`, which is all this paragraph claims, because
+`3335484`'s subject says "the 20 reachable zero-entry public trait impls" and that is a count of impls entered, not of
+tests added - reading a commit subject as a test count is the same invention this section is about. **My first draft of this line said 465, carried over from a
+session summary rather than a run - the same stale-count failure `AGENTS.md` section 10 is about, caught here by
+summing the per-binary `test result` lines instead of trusting the headline.** fmt drift: `cargo fmt --all -- --check`
+from the library root reports exactly the accepted 14 blocks, distributed 6 in `arena_test.rs`, 7 in `config.rs`, 1 in
+`gate.rs`, and nothing in the generated register module. `cargo clippy --workspace --all-targets -- -D warnings` exit
+0. Citation screen `hard=0 soft=720`, quote screen `out_of_range=0` (4301 citations, 262 spans, 18 mismatches), bare
+screen 59 files / 5497 citations / 0 range failures. (First draft quoted `hard=0` from a `tail -1` of the citation
+binary, which prints a work-count line rather than the summary. The summary row is the `hard=` / `soft=` line, and
+that is what is quoted now.)
+
+README gained a `## Citations and the register` section.
+The insert starts at what was HEAD line 142 (`## License`), so the library README's own inbound citations to lines 25,
+26 and 36 are unaffected; it is 149 -> 188 lines after the semantics correction, and the register rows that name
+`README.md:214` and `:231` resolve
+to upstream's 404-line README, which holds both. (Self-check: my first draft of this paragraph named five tests, two of
+which did not exist and one of which I had paraphrased into a different test. Rule for anyone appending here: take a
+test name from `rg -n '^fn ' <test file>` in the same session you cite it, never from the summary of the session that
+wrote it.)

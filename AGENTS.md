@@ -439,13 +439,27 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   several hundred anchor misses already on the board a new one is invisible by eye too: removing two stale
   references from the FREE and ALLOC round docs moved `anchor_miss` by exactly 2 and left every other counter
   untouched, which is the only reason the effect was visible at all. So a wrong-but-in-range line number is not
-  caught, and `files=86` includes the tools sources. The corpus is narrower than the repo, which matters for
-  status prose. Reconstructed to match `files=86` exactly: `repo::root()` resolves to the **library** checkout
+  caught, and `files=91` includes the tools sources. The corpus is narrower than the repo, which matters for
+  status prose. Reconstructed to match `files=91` exactly: `repo::root()` resolves to the **library** checkout
   (`REPO_DIR = "rs-fibmalloc"`), never the workspace, so `SCAN_DIRS` (`docs-sam`, `fibmalloc-core/src`,
-  `probes-sam`, `scripts`) are library-relative. The 92 files with a `SCAN_EXTS` extension are those four
-  directories, plus `rs-fibmalloc/README.md` from `ROOT_SCAN_FILES` (pushed directly rather than through
-  `collect`, because `collect` runs at `min_depth(1)` and a plain file would add nothing), plus
-  `fibmalloc-sam-tools/src`; minus the six `wip` / `arena-recovered-sam` probes `is_quarantined` drops = 86.
+  `probes-sam`, `scripts`) are library-relative. The 97 files with a `SCAN_EXTS` extension are those four directories,
+  plus `rs-fibmalloc/README.md` from `ROOT_SCAN_FILES` (pushed directly rather than through `collect`, because
+  `collect` runs at `min_depth(1)` and a plain file would add nothing), plus `fibmalloc-sam-tools/src`; minus the seven
+  `is_quarantined` drops (six `wip` / `arena-recovered-sam` probes, plus the generated register module) = 91. Per
+  component: 27 `docs-sam`, 18 `fibmalloc-core/src`, 18 `probes-sam`, 7 `scripts`, 20 `fibmalloc-sam-tools/src`, 1
+  README. Read the two lists as two questions: `SCAN_EXTS` (`rs`, `md`, `cpp`, `sh`) is which files are *read for*
+  citations, `TARGET_EXTS` (`rs md cpp hpp h cc cxx c toml sh py txt`) is what a citation may *name*. So the three
+  `mutate-bin-sam.py:NN` coordinates in `mutate.rs` (14 across all `.py` targets there) are resolved and
+  range-checked, while `mutate-bin-sam.py`'s own comments are never scanned for coordinates. That is also what section
+  13 means when it says a `.py` edit can regress drift: the file is a target, so shifting its lines breaks the
+  coordinates that point at it, whatever its extension.
+  **This number was `files=86` here for about 45 hours (`c102b15` is dated 2026-12-22 02:48Z), and the drift was
+  silent in exactly the way section 10 is about:** three tools sources (`register.rs`, `bin/fib-register-sam.rs`,
+  `bin/fib-fast-sam.rs`) and two library
+  files (`docs-sam/fibmalloc-coverage-faq-sam.md`, `scripts/locks-sam-test-sam.sh`) entered the corpus, and a third
+  library file (`fibmalloc-core/src/citation_register_sam.rs`) entered and was dropped again by a quarantine rule
+  added after the pin. 86 + 3 + 2 = 91 closes it. The reconstruction above is the durable part; if you cannot
+  reproduce the total from the components, the components are what to re-measure, not the total to re-pin.
   `fibmalloc-sam-tools/tests/` is outside the scan, only its `src` is taken. Consequence: the workspace root's
   `AGENTS.md`, `README.md` and `STATE-RUST-PORT-sam.md` are not scanned at all, because every root they could be
   relative to is the library. Verified rather than assumed: appending a stale `mutate.rs` line range to a line in
@@ -667,3 +681,74 @@ because the audit trail is the only thing that makes the earlier corrections wor
   stack address where ours returns null. So the second deployment works, and `e057278` pins the preconditions for
   it (one strong definition per entry point, no weak one, owned by a `fibmalloc_abi` member) by injecting both a
   weak and a duplicate-strong `malloc` into the archive and watching each fire a different assertion.
+
+## 15. A copied binary points at the tree it was built in, not the tree you copied it to (2026-12-23)
+
+`register::workspace_root` reads `FIBMALLOC_WORKSPACE`, then `std::env::var_os("CARGO_MANIFEST_DIR")`, then
+`option_env!("CARGO_MANIFEST_DIR")`. Each candidate is accepted only if it has a `fibmalloc-sam-tools` child, and that
+last one is a **compile-time** constant, so a `target/` directory copied into a scratch tree brings the *original*
+absolute workspace path with it. Consequence, hit live: running
+`fib-register-sam reset --force` inside `$JCODE_SCRATCH_DIR/regen2-sam/...` emptied
+`citation-register-sam/register-sam.md` in the **real** workspace. Recoverable only because the file is committed
+(`git checkout --` restored 2760 entries, and the library's macro file too), which is the argument for tracking the
+register rather than generating it on demand.
+
+- Never run a register verb from a copied `target/` without exporting `FIBMALLOC_WORKSPACE` to the scratch root, and
+  verify the effect with a checksum of the real register taken *before* the run. `reset --force` is not scoped by CWD.
+- An empty `FIBMALLOC_WORKSPACE=` is not a safe way to say "unset": `PathBuf::from("")` passes the child-directory
+  guard whenever the CWD happens to sit at a workspace root, and is then returned as a **relative** root. Upstream
+  discovery walks ancestors of that root, and a relative path has none, so `find_upstream` returns nothing and a
+  `check` reports the *no-upstream* counters while appearing to succeed. Use `env -u FIBMALLOC_WORKSPACE`. This
+  produced a bogus 1272 `coord_unverified` reading before it was caught; the true landed figure was 88.
+- The CLI has no workspace argument (`usage: fib-register-sam <verb> [path ...]`), so trailing paths are file
+  filters, not roots. `fib-register-sam . migrate` fails with `unknown verb .`, which is the correct refusal.
+- **Rebuild in the scratch tree, do not copy `target/`.** `files_changed=0` on a pristine tree was this hazard, not a
+  broken rule; the same library call (`migrate_surface`) on the same files returned `coords=3378 files=15`. When a
+  CLI and an in-process call disagree, suspect the root the CLI resolved before you suspect the engine.
+
+## 16. Bare-coordinate attribution is a capacity question, and `build` regenerates the register document (2026-12-23)
+
+The migration's bare-continuation rule was "the most recently cited filename". In a file that cites several headers
+that is wrong: `arena.rs`'s opening prose cites `arena.hpp`, then `fib_runs.hpp:308-315`, then a bare `:859`, and
+recency inherited `fib_runs.hpp`, which is 322 lines. The register therefore asserted `fib_runs.hpp:859`, a
+coordinate that cannot exist, and `coord_out_of_range` stayed 0 because an invisible file is `coord_unverified`, not
+checked - **a soft count going down is not the finding being repaired, it is the finding being hidden.**
+
+- The rule is now `register::target_from_stack`: walk the authored names newest-first and take the first whose line
+  count can hold the number; an unknown file counts as capable, so a synthetic root reproduces the old behaviour
+  exactly; if no cited file can hold it, keep the most recent name rather than re-pointing at an unrelated large
+  file. `migrate_file_caps` / `migrate_code_line_caps` carry the oracle, and the plain entry points delegate with a
+  caps-free closure so every existing caller and test keeps its behaviour.
+- **Measured on the pristine pre-migration tree, 384 rows moved, all of them justified:** 0 rows whose old target
+  could hold the line were touched, 0 rows moved to a target too small for the line. `coord_verified` went 2897 ->
+  3253, `coord_anchor_miss` 388 -> 4, `coord_unverified` 88 -> 116, `coord_out_of_range` stayed 0, and accounting
+  closes twice over: 3253+4+116+5 = 3378, and the 384 moved rows split exactly into the 356 newly verified plus the 28
+  newly unverified. Those 28 are targets absent from all three roots - 15 `memory/mmap_bits.hpp`, 12 `mman.hpp`, 1
+  `runs.hpp` - so `unverified` there means "not vendored, cannot range-check", which is honest where the old row
+  claimed a file that was too short to hold the line. Counting visibility by basename only mis-scored 5 further rows
+  that are path-qualified (`docs-sam/fibmalloc-buddy-tree-and-runs-sam.md`): the tool resolves a path or a basename, a
+  census that indexes basenames alone must strip the directory first or it reports a regression that is not there.
+  The basename-only split (351 moved between two visible files, 33 to invisible) plus those 5 path rows is the
+  356/28 the audit reports, so the two measurements agree rather than compete.
+- **The repair changes attribution only, never prose or line counts.** Regenerating the whole surface from the
+  pristine pre-migration tree reproduced 20 of the 21 tracked sources byte-identical; the exception is the generated
+  macro surface, which differs on exactly 384 lines and no others, and its total stays at 67354 lines. The register
+  document stays at 14383 lines and 2760 entries. That is the check that separates a rule fix from a rewrite: if the
+  sources move, the migration stopped being inert text surgery.
+- **`build` and `migrate` both call `refresh`, which rewrites the register *document*, not only the macros.** So a
+  transplant of a regenerated doc is not final until a `build` has round-tripped it. It nearly lost a section:
+  `parse_register` closed an entry on the next `###` and grouped it under the heading current *then*, so a section
+  holding one entry migrated into the following section and its heading disappeared (15 sections -> 14). Fixed by
+  tracking the opening name; the regression test is
+  `selftest_a_single_entry_section_survives_a_render_round_trip_sam`, and the mutant that reproduces the bug is to
+  group on the current heading again (verified: that one line turns the test red and nothing else).
+- Upstream discovery has one owner, `citation::find_upstream`, now `pub(crate)` and called by `register::Roots::discover`
+  so the register and the citation screen resolve the same tree rather than keeping two rules that can drift. The
+  three roots are library, workspace, and the vendored `fibmalloc-upstream-sam` tree, which sits at the *session root*,
+  beside `davidmarceau-projects-sam`, not inside the workspace - a capacity census that `find`s only the workspace
+  misses every header and invents a phantom invisible-file population. `bare.rs` still carries its own private
+  `find_upstream`, so "one rule" covers citation and register only, not all three screens.
+- A name that resolves to several files takes the **largest** line count, because the question is only "could this
+  line exist somewhere this name denotes". `Repo::open` already puts the tools crate in the scan for the same
+  reason; a basename is not unique in this tree (`README.md` is upstream's 404-line file, the workspace's, and the
+  library's).
