@@ -1808,6 +1808,9 @@ const POST_CAPTURE_FILES: &[&str] = &[
     "docs-sam/fibmalloc-build-sam.md",
     "docs-sam/fibmalloc-coverage-faq-sam.md",
     "docs-sam/fibmalloc-implementation-status-sam.md",
+    // The evidence witness, added when 5d2ad7e split the README's stamp history out into docs-sam. It carries
+    // file:line coordinates, so it belongs to the bare-citation sweep rather than being exempt from it.
+    "docs-sam/fibmalloc-progress-evidence-sam.md",
     "docs-sam/fibmalloc-requirements-traceability-sam.md",
     "docs-sam/fibmalloc-test-harness-sam.md",
     "docs-sam/fibmalloc-unit-map-sam.md",
