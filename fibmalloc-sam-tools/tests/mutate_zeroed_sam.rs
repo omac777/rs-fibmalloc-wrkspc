@@ -103,10 +103,10 @@ fn zeroed_rounds_resolve_against_the_current_source_sam() {
 fn zeroed_expectations_are_recorded_and_stated_sam() {
     assert_eq!(
         zeroed::TOTAL,
-        24,
+        25,
         "five core anchors swept against three batteries (unit witness, level-0 scenario, level-1 core matrix), \
          plus five facade anchors, plus two width anchors swept against two batteries (facade matrix and core \
-         scenario)"
+         scenario), plus the guard anchor swept against the interpreter"
     );
     for r in zeroed::all() {
         assert_eq!(
@@ -276,6 +276,7 @@ fn zeroed_rounds_are_not_counted_in_the_generated_catalogue_sam() {
         "zeroed-scenario",
         "zeroed-width-core",
         "zeroed-core-matrix",
+        "zeroed-miri",
     ] {
         assert!(
             !names.contains(&n),
@@ -368,6 +369,121 @@ fn zeroed_core_matrix_full_sweep_sam() {
     let mut runner = mutate::Runner::default();
     core_matrix_only(&mut runner);
     sweep_round(r, &mut runner, "zeroed core matrix");
+}
+
+/// The interpreter sweep. Named without `full_sweep` on purpose: the always-run tier invokes this file with
+/// `--skip full_sweep` so no live sweep runs by accident, and this one is slow enough (one Miri build per mutant)
+/// that it should be reachable only when asked for. `sweep_round` still refuses to run unless
+/// `FIBMALLOC_MUTATE_FULL=1` and the round selector names it, so opting in is deliberate twice over.
+///
+/// The runner points at the Miri driver rather than at `cargo`, because `Runner::args` cannot express `cargo miri
+/// test` (see the module note on `ZEROED_MIRI`). Everything else - the anchor, the classifier, the restore - is the
+/// ordinary engine.
+#[test]
+fn zeroed_miri_battery_sam() {
+    let r = &zeroed::ZEROED_MIRI;
+    let mut runner = mutate::Runner {
+        program: miri_driver(),
+        pkg: "fibmalloc-core".to_string(),
+        lib: false,
+        extra: vec!["--test".to_string(), "uc10_zeroed_miri_sam".to_string()],
+    };
+    sweep_round(r, &mut runner, "zeroed miri tier");
+}
+
+/// Path to the Miri driver binary, as cargo builds it for this crate's tests.
+fn miri_driver() -> String {
+    env!("CARGO_BIN_EXE_fib-miri-sam").to_string()
+}
+
+/// The driver has to be handed what `Runner::args` actually produces, so pin the shape instead of trusting the
+/// doc comment. A future change to `args` that moved the leading subcommand would break every Miri round, and a
+/// driver that silently passed a wrong argv to cargo would report a build error as a mutant verdict.
+#[test]
+fn miri_driver_takes_the_runners_own_argv_sam() {
+    let runner = mutate::Runner {
+        program: miri_driver(),
+        pkg: "fibmalloc-core".to_string(),
+        lib: false,
+        extra: vec!["--test".to_string(), "uc10_zeroed_miri_sam".to_string()],
+    };
+    let argv = runner.args(&["zeroed_null_answer_writes_through_no_pointer".to_string()]);
+    assert_eq!(
+        argv[0], "test",
+        "the driver rejects anything whose first argument is not `test`, so a change to args() must be a change \
+         to the driver too"
+    );
+    assert!(
+        !argv.iter().any(|a| a == "--lib"),
+        "--lib would build only the library target and the Miri tier lives under tests/, so the sweep would run \
+         an empty battery and report it as a pass"
+    );
+    let named = argv
+        .windows(2)
+        .any(|w| w[0] == "--test" && w[1] == "uc10_zeroed_miri_sam");
+    assert!(
+        named,
+        "the Miri round must name its one target, or cargo runs every target and stops at the first failure: {argv:?}"
+    );
+}
+
+/// The driver's own argument check: a bad argv is an error, not a silent fallback to a hardware run.
+#[test]
+fn miri_driver_refuses_an_argv_it_cannot_rewrite_sam() {
+    let out = std::process::Command::new(miri_driver())
+        .arg("build")
+        .arg("-p")
+        .arg("fibmalloc-core")
+        .output()
+        .expect("driver is executable");
+    assert!(
+        !out.status.success(),
+        "the driver accepted a non-`test` argv; it would have run `cargo miri build` and reported that as a \
+         battery result"
+    );
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("expected argv[1]"),
+        "the driver failed without naming the contract it enforces: {text}"
+    );
+    assert!(
+        !text.contains("Undefined Behavior"),
+        "a rejected invocation must not look like a Miri finding: {text}"
+    );
+}
+
+/// The filter rule, same reason as `zeroed_matrix_filters_reach_only_the_matrix_sam`: the interpreter round reads
+/// one target's result, so its filter has to resolve to a case in the Miri tier and to nothing anywhere else that
+/// the same `cargo miri test` invocation could fail on first.
+#[test]
+fn zeroed_miri_filter_reaches_only_the_tier_sam() {
+    let root = repo_root();
+    let tier = std::fs::read_to_string(root.join("fibmalloc-core/tests/uc10_zeroed_miri_sam.rs"))
+        .expect("miri tier readable");
+    let r = &zeroed::ZEROED_MIRI;
+    assert_eq!(r.filters.len(), 1, "one oracle, one filter");
+    for f in r.filters {
+        assert!(
+            tier.lines().any(|l| l.contains("fn ") && l.contains(f)),
+            "filter {f:?} matches no test in the Miri tier, so the sweep runs an empty battery and calls the \
+             clean result a kill"
+        );
+        for other in [
+            "fibmalloc-core/tests/uc10_zeroed_test.rs",
+            "fibmalloc-core/tests/uc_slice_test.rs",
+            "fibmalloc-core/src/arena_test.rs",
+        ] {
+            let text = std::fs::read_to_string(root.join(other)).expect("other battery readable");
+            assert_eq!(
+                text.lines()
+                    .filter(|l| l.contains("fn ") && l.contains(f))
+                    .count(),
+                0,
+                "filter {f:?} also matches a test in {other}, so cargo would stop at whichever target failed \
+                 first and the interpreter verdict would be attributed to the wrong battery"
+            );
+        }
+    }
 }
 
 /// The level-1 matrix round claims one oracle: every filter must resolve to a case inside

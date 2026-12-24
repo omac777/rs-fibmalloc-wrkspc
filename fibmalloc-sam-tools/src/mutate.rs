@@ -1698,6 +1698,15 @@ pub fn failing_tests(out: &str) -> Vec<String> {
 /// its numbers decide. No summary plus a compile error means the edit was illegal, unless it carried the
 /// `[compile]` label. No summary plus a crash marker means the mutant killed the process, which is a runtime
 /// kill and not an invalid mutant, because "did it compile" is the only question that separates the two.
+///
+/// One case the original ordering got wrong, measured 2026-12-24 on the release facade sweep: cargo runs several
+/// test binaries, stops at the first one that dies, and a binary that dies by crashing prints no `test result:`
+/// line of its own. Summing the lines that *did* appear then reported `tests ran, 4 ok` and graded the mutant a
+/// survivor, while the same output ended in `error: test failed` plus `process didn't exit successfully` and
+/// cargo's own exit status was 101. A run the toolchain declared failed is not a clean run, so those markers are
+/// checked before the totals are trusted. The same class already had the opposite direction recorded (a
+/// segfaulting mutant classified `BAD-MUT vacuous run` because other targets still printed zero-count summaries);
+/// both come from the same mistake, which is reading a partial set of summaries as the whole result.
 pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, String) {
     let summaries: Vec<(u32, u32)> = test_result_re()
         .captures_iter(out)
@@ -1714,6 +1723,16 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
                 format!("{failed} test(s) failed: {}", names.join(", "))
             };
             return (Status::KilledRuntime, detail);
+        }
+        // A target that died mid-run contributes no summary, so `failed == 0` over the summaries that exist does
+        // not mean nothing failed. cargo says so directly, and it says it whether or not any summary was printed.
+        if let Some(marker) = aborted_target_marker(out) {
+            return (
+                Status::KilledRuntime,
+                format!(
+                    "{passed} passed in the targets that reported, but a test binary failed without a summary ({marker})"
+                ),
+            );
         }
         if passed == 0 {
             return (
@@ -2135,6 +2154,26 @@ pub fn mask_against_baseline(
     } else {
         (status, fresh, masked)
     }
+}
+
+/// cargo's own statement that a test binary failed, independent of libtest's summary lines.
+///
+/// A test binary that dies before libtest can print a summary contributes no `test result:` line at all, so the
+/// totals over the lines that *do* exist can read clean while cargo still exits non-zero. These markers are how
+/// the run says so. Both are anchored at the start of a line (with cargo's own `Caused by:` indent allowed) so a
+/// battery test that prints cargo output as part of its own report cannot manufacture a kill: `mutate_gate_sam.rs`
+/// carries fixture strings that contain this wording, and an unanchored match would read such a test's stdout as
+/// an aborted target. Build failure is deliberately absent - `could not compile` and `error[E..]` belong to the
+/// compile branch below, which has to stay reachable, and cargo compiles every test target before running any of
+/// them, so a build failure never leaves summaries behind to confuse the two.
+fn aborted_target_marker(out: &str) -> Option<&str> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| {
+        Regex::new(r###"(?m)^(error: test failed|\s*process didn't exit successfully)"###)
+            .expect("aborted target regex is valid")
+    });
+    re.captures(out)
+        .map(|c| c.get(1).expect("group 1 exists").as_str())
 }
 
 /// Verify every scope and every anchor against the text on disk, without writing anything.

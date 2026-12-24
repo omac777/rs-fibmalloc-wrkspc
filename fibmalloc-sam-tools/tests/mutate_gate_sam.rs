@@ -676,6 +676,115 @@ const CONST_ERR: &str = "error[E0015]: cannot call non-const fn in constants\n\
                          --> fibmalloc-core/src/arena_test.rs:440:19\n";
 const NOTCONST_ERR: &str = "error[E0015]: cannot use a non-const fn\n\
                             --> fibmalloc-core/src/arena.rs:4030:13\n";
+/// Captured verbatim (message text, not whitespace) from `cargo +nightly miri test` on
+/// `uc10_zeroed_miri_control_sam.rs` under `miri 0.1.0 (bd0fb336e8 2026-12-21)`, 2026-12-24 19:01Z. The shape
+/// that matters is that a miri UB report prints `error:` lines with **no** `test result:` summary, because the
+/// interpreter aborts the process before libtest finishes the run.
+const MIRI_ABORT: &str = "running 1 test\ntest null_write_of_nonzero_length_is_diagnosed ... \
+                          error: Undefined Behavior: memory access failed: attempting to access 1 byte, \
+                          but got null pointer\n  --> fibmalloc-core/tests/uc10_zeroed_miri_control_sam.rs:56:18\
+                          \nerror: aborting due to 1 previous error\n\
+                          error: test failed, to rerun pass `-p fibmalloc-core --test uc10_zeroed_miri_control_sam`\n";
+
+#[test]
+fn a_miri_ub_abort_classifies_as_a_kill_not_invalid_sam() {
+    // This is what makes "add a miri round" a data change rather than a futility. A miri report has no
+    // `test result:` line, so the summary path cannot see it, and `compile_re()` matches a bare `^error`, which
+    // is the branch that would otherwise file a genuine kill as a compile failure. It has to land on the crash
+    // arm instead: `crashed && !build_failed && codes.is_empty()`, where `build_failed` is the two literal
+    // build-failure banners and `codes` are `error[E####]` numbers - a miri report has neither, because the
+    // program compiled and then aborted at interpretation.
+    let (s, d) = classify_output(MIRI_ABORT, Classify::Runtime, Labels::default());
+    assert_eq!(s, Status::KilledRuntime, "detail was: {d}");
+    assert!(d.contains("aborted"), "detail should say aborted: {d}");
+    // And it must not be mistaken for a mutant that cannot be written.
+    assert_ne!(
+        classify_output(MIRI_ABORT, Classify::Runtime, Labels::default()).0,
+        Status::Invalid
+    );
+}
+
+#[test]
+fn a_miri_summary_line_still_reads_as_survived_sam() {
+    // The other half of the same fact: the tier's baseline prints a normal summary (`1 passed; 0 failed`), and a
+    // surviving mutant under miri looks exactly like that. Without this, a miri round could not tell "interpreter
+    // agrees" from "interpreter never ran".
+    let ok = "running 1 test\ntest zeroed_null_answer_writes_through_no_pointer ... ok\n\
+              test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert_eq!(
+        classify_output(ok, Classify::Runtime, Labels::default()).0,
+        Status::Survived
+    );
+}
+
+#[test]
+fn a_target_that_died_without_a_summary_is_not_a_survivor_sam() {
+    // Captured shape from the 2026-12-24 release facade sweep, `null grant reported as a block`. cargo runs
+    // several test binaries; one of them segfaulted before libtest could print its summary, so the output has
+    // clean `ok` summaries from the earlier binaries and then cargo's own failure statement. The classifier used
+    // to sum only what it could see and report `tests ran, 4 ok` - a survivor for a mutant that had in fact
+    // killed the run, with cargo exiting 101. This is the false-survivor direction of the same bug that filed a
+    // segfaulting core mutant as `BAD-MUT vacuous run`: a partial set of summaries read as the whole result.
+    let aborted_target = "running 4 tests\n....\n\
+        test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\
+        running 0 tests\n\
+        test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s\n\
+        running 1 test\n\
+        error: test failed, to rerun pass `-p fibmalloc --test facade_surface_sam`\n\
+        Caused by:\n\
+        process didn't exit successfully: `facade_surface_sam-9b1c (\"signal: 11\", SIGSEGV: invalid memory reference)`\n";
+    let (s, d) = classify_output(aborted_target, Classify::Runtime, Labels::default());
+    assert_eq!(
+        s,
+        Status::KilledRuntime,
+        "a run cargo declared failed cannot be graded clean; detail was: {d}"
+    );
+    assert!(
+        d.contains("without a summary"),
+        "the row has to say the kill came from an aborted target, not from a counted failure: {d}"
+    );
+    // And a baseline carrying the same text must not be called clean, or masking would credit the mutant with a
+    // failure the unmutated tree already had.
+    let (bs, _) = classify_output(aborted_target, Classify::Runtime, Labels::default());
+    assert_ne!(bs, Status::Survived);
+}
+
+#[test]
+fn a_clean_multi_target_run_still_survives_sam() {
+    // The other half: the fix must not turn every multi-binary run into a kill. Transcribed from the unmutated
+    // release baseline for the same filters on 2026-12-24 - ten target summaries, 4+0+0+0+1+1+0+6+1+0 = 13
+    // passed, and no cargo failure statement. The same 13 is what the sweep's `grant extent assertion reversed`
+    // row reported, and that row was a genuine survivor rather than a truncated read: reversing a
+    // `debug_assert!` comparison cannot fail a release build, because the assertion is not compiled into it, so
+    // every target ran to completion.
+    let clean = "running 4 tests\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\
+                 running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s\n\
+                 running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s\n\
+                 running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s\n\
+                 running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s\n\
+                 running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n\
+                 running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\
+                 running 6 tests\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n\
+                 running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\
+                 running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    let (s, d) = classify_output(clean, Classify::Runtime, Labels::default());
+    assert_eq!(s, Status::Survived, "detail was: {d}");
+    assert!(d.contains("13 ok"), "sums every target that reported: {d}");
+}
+
+#[test]
+fn a_battery_printing_cargo_wording_does_not_fabricate_a_kill_sam() {
+    // The markers are anchored at line start on purpose. A gate test that echoes cargo output inside a passing
+    // run's stdout must not read as an aborted target, or the classifier would manufacture kills from prose.
+    let quoted = "running 2 tests\ntest echoes_cargo_wording ... ok\n\
+                  note: captured report said: error: test failed, to rerun pass `-p fibmalloc --test x`\n\
+                  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert_eq!(
+        classify_output(quoted, Classify::Runtime, Labels::default()).0,
+        Status::Survived,
+        "an indented mention inside a test's own output is not cargo's failure line"
+    );
+}
 
 #[test]
 fn classifies_pass_fail_and_panic_sam() {

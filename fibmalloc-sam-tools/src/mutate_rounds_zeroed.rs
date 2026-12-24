@@ -104,24 +104,24 @@ pub static ZEROED: Round = Round {
 };
 
 pub const ZEROED_CORE_MUTANTS: &[Mutant] = &[
-    // ------------------------------------------------------ the zeroing pass, `arena.rs:7543`
+    // ------------------------------------------------------ the zeroing pass, `arena.rs:7547`
     Mutant::new(
         "grant not cleared",
         "push_zeroed",
-        "unsafe { core::ptr::write_bytes(c.ptr, 0, c.len) };",
+        "unsafe { core::slice::from_raw_parts_mut(c.ptr, c.len) }.fill(0);",
         "",
     ),
     Mutant::new(
         "clear the request not the grant",
         "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, n)",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len)",
+        "core::slice::from_raw_parts_mut(c.ptr, n)",
     ),
     Mutant::new(
         "clear half the grant",
         "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, c.len / 2)",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len)",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len / 2)",
     ),
     // ------------------------------------------------------ the grant source, `arena.rs:7520`
     Mutant::new(
@@ -244,14 +244,14 @@ const ZEROED_EDGE_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "clear one page of the grant",
         "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, 4096usize.min(c.len))",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len)",
+        "core::slice::from_raw_parts_mut(c.ptr, 4096usize.min(c.len))",
     ),
     Mutant::new(
         "clear one byte past the grant",
         "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, c.len + 1)",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len)",
+        "core::slice::from_raw_parts_mut(c.ptr, c.len + 1)",
     ),
 ];
 
@@ -314,6 +314,48 @@ pub static ZEROED_CORE_MATRIX: Round = Round {
     mutants: ZEROED_CORE_MUTANTS,
 };
 
+/// The interpreter tier: one edit, judged by Miri rather than by a hardware run.
+///
+/// This round is why `src/bin/fib-miri-sam.rs` exists. `Runner::args` hardcodes the leading `"test"`
+/// (`mutate.rs:1486`-`:1497`), so no `extra` value can put `miri` in front of it, and the build also
+/// needs an empty `RUSTFLAGS` because the target-scoped flags in `.cargo/config.toml` carry
+/// `-C instrument-coverage`, which Miri cannot build against.
+///
+/// Why the interpreter and not another runtime battery: `null guard dropped` was invisible to every
+/// runtime oracle for most of this row's life, because the only write the mutant can reach has length
+/// zero. Measured 2026-12-24 on the raw form (`write_bytes(c.ptr, 0, c.len)`), it survived the core
+/// unit witness, the level-0 scenario, both breadth matrices, the facade matrix, and the Miri tier,
+/// while rustc documents a null base as an invalid `write_bytes` argument regardless of length: the
+/// mutant was unsound and undetected at once. Expressing the same write through
+/// `core::slice::from_raw_parts_mut` moved it into a checked contract, and this round is the durable
+/// half of that claim. A debug runtime run also catches it now, through std's own precondition check,
+/// and a release run does not, because that check is compiled out - see the release rows in
+/// `docs-sam/fibmalloc-progress-evidence-sam.md`. The interpreter is the detector that does not depend
+/// on a profile, so it is the one recorded as the kill.
+///
+/// The filter names the tier's single test exactly rather than by prefix, for the reason already
+/// pinned by `zeroed_matrix_filters_reach_only_the_matrix_sam`: the sweep reads one target's result,
+/// and a filter that reaches a second target reads whichever fails first.
+pub static ZEROED_MIRI: Round = Round {
+    name: "zeroed-miri",
+    files: &[ARENA],
+    targets: ZEROED_CORE_TARGETS,
+    filters: &["zeroed_null_answer_writes_through_no_pointer"],
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: ZEROED_MIRI_MUTANTS,
+};
+
+/// The guard edit, by itself. A name shared with `ZEROED_CORE_MUTANTS` is deliberate: this is the
+/// same edit judged by a different oracle, which is what makes it a second battery rather than a
+/// second mutant.
+const ZEROED_MIRI_MUTANTS: &[Mutant] = &[Mutant::new(
+    "null guard dropped",
+    "push_zeroed",
+    "if c.ptr.is_null() {",
+    "if false {",
+)];
+
 /// The hand-authored row 5 rounds, kept apart from the generated catalogue on purpose.
 pub fn all() -> Vec<&'static Round> {
     vec![
@@ -323,6 +365,7 @@ pub fn all() -> Vec<&'static Round> {
         &ZEROED_SCENARIO,
         &ZEROED_WIDTH_CORE,
         &ZEROED_CORE_MATRIX,
+        &ZEROED_MIRI,
     ]
 }
 
@@ -354,8 +397,11 @@ pub static ZEROED_SCENARIO: Round = Round {
 /// Mutant sweeps across the row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays a
 /// check on the port. Rounds deliberately re-apply edits that another round also makes, each against a different
 /// battery: `ZEROED_EDGE` re-applies two width edits judged by the facade matrix, `ZEROED_SCENARIO` re-applies all
-/// five core edits judged by the level-0 scenario, and `ZEROED_CORE_MATRIX` re-applies the same five judged by the
-/// level-1 core matrix. So this counts *sweeps*, not distinct edits, and the gate below pins the arithmetic so the
-/// overlap stays stated rather than silent.
-pub const TOTAL: usize =
-    ZEROED_CORE_MUTANTS.len() * 3 + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len() * 2;
+/// five core edits judged by the level-0 scenario, `ZEROED_CORE_MATRIX` re-applies the same five judged by the
+/// level-1 core matrix, and `ZEROED_MIRI` re-applies the guard edit judged by the interpreter. So this counts
+/// *sweeps*, not distinct edits, and the gate below pins the arithmetic so the overlap stays stated rather than
+/// silent. Distinct edits are twelve: five core, five facade, two width.
+pub const TOTAL: usize = ZEROED_CORE_MUTANTS.len() * 3
+    + ZEROED_FACADE_MUTANTS.len()
+    + ZEROED_EDGE_MUTANTS.len() * 2
+    + ZEROED_MIRI_MUTANTS.len();
