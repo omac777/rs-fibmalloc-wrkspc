@@ -223,7 +223,7 @@ fn zeroed_rounds_are_not_counted_in_the_generated_catalogue_sam() {
         .iter()
         .map(|r| r.name)
         .collect();
-    for n in ["zeroed", "zeroed-facade"] {
+    for n in ["zeroed", "zeroed-facade", "zeroed-edge"] {
         assert!(
             !names.contains(&n),
             "{n} leaked into the generated catalogue"
@@ -245,13 +245,28 @@ fn zeroed_core_full_sweep_sam() {
     sweep_round(r, &mut runner, "zeroed core");
 }
 
-/// The facade sweep: same engine, different package and target, so a `Runner` built for `fibmalloc --lib`.
+/// The facade sweep. `lib = false` is deliberate: `--lib` excludes `fibmalloc/tests/`, and the UC-10 integration
+/// witnesses are the ones that assert the answers several facade mutants break. A first sweep ran with `--lib`
+/// and reported three survivors, which measured the battery's scope rather than the code.
 #[test]
 fn zeroed_facade_full_sweep_sam() {
     let r = &zeroed::ZEROED_FACADE;
     let mut runner = mutate::Runner::default();
     runner.pkg = "fibmalloc".to_string();
+    runner.lib = false;
     sweep_round(r, &mut runner, "zeroed facade");
+}
+
+/// The width sweep: edits the core file, judged by the breadth battery for the reason given on `ZEROED_EDGE`. A
+/// 64-byte grant cannot separate a one-page clear from a whole-grant clear, so the core unit witness is the wrong
+/// oracle for these two and the matrix is the right one.
+#[test]
+fn zeroed_edge_full_sweep_sam() {
+    let r = &zeroed::ZEROED_EDGE;
+    let mut runner = mutate::Runner::default();
+    runner.pkg = "fibmalloc".to_string();
+    runner.lib = false;
+    sweep_round(r, &mut runner, "zeroed edge");
 }
 
 /// Shared sweep body: lease, preconditions, one round, byte-exact restore asserted whatever it measured.

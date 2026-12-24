@@ -123,18 +123,6 @@ const ZEROED_CORE_MUTANTS: &[Mutant] = &[
         "core::ptr::write_bytes(c.ptr, 0, c.len)",
         "core::ptr::write_bytes(c.ptr, 0, c.len / 2)",
     ),
-    Mutant::new(
-        "clear one page of the grant",
-        "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, 4096usize.min(c.len))",
-    ),
-    Mutant::new(
-        "clear one byte past the grant",
-        "push_zeroed",
-        "core::ptr::write_bytes(c.ptr, 0, c.len)",
-        "core::ptr::write_bytes(c.ptr, 0, c.len + 1)",
-    ),
     // ------------------------------------------------------ the grant source, `arena.rs:7520`
     Mutant::new(
         "grant source returns empty",
@@ -159,13 +147,25 @@ const ZEROED_FACADE_TARGETS: &[Target] = &[Target::body(
     "pub fn alloc_zeroed_in(arena: &mut Arena, layout: Layout) -> *mut u8 {",
 )];
 
-/// The facade battery: the `fibmalloc` lib tests whose names cover the zeroed route. The gate overrides
-/// `Runner::pkg` to `fibmalloc` and `Runner::lib` to true for this round.
+/// The facade battery: the `fibmalloc` lib tests plus the UC-10 integration witnesses. The gate sets
+/// `Runner::pkg = "fibmalloc"` and `Runner::lib = false` for this round, and the `lib = false` part is the whole
+/// point: a first sweep ran `--lib` only, which excludes `fibmalloc/tests/` entirely, so the matrix never saw a
+/// single mutant and three facade mutants survived on a battery that had not looked at them.
 pub static ZEROED_FACADE: Round = Round {
     name: "zeroed-facade",
     files: &[FACADE],
     targets: ZEROED_FACADE_TARGETS,
-    filters: &["alloc_zeroed", "zero_size_block"],
+    filters: &[
+        "alloc_zeroed",
+        "zero_size",
+        "oversized_and_zero",
+        "object_array",
+        "mass_calloc",
+        "every_rung",
+        "an_aligned_zeroed",
+        "zeroing_a_grant",
+        "uc10_calloc",
+    ],
     classify: Classify::Runtime,
     neuter: None,
     mutants: ZEROED_FACADE_MUTANTS,
@@ -208,11 +208,60 @@ const ZEROED_FACADE_MUTANTS: &[Mutant] = &[
     ),
 ];
 
+/// Mutant width claims, judged by the *breadth* battery instead of the core unit witness.
+///
+/// The core witness cannot decide these two, and the reason is arithmetic rather than a matter of luck: its grant
+/// is 64 bytes (`assert_eq!(g.len, 64)`), so `4096usize.min(c.len)` evaluates to `c.len` and the one-page mutant is
+/// the identity at that input; and a `c.len + 1` clear writes one byte that the witness never reads, because it
+/// asserts over `g.len` only. What can see them is a battery holding grants wider than a page next to live
+/// neighbours, which is what the UC-10 matrix measures (a 65536-byte request grants 86008 bytes; 8192 grants
+/// 12280), so this round edits the core file and runs the matrix.
+pub static ZEROED_EDGE: Round = Round {
+    name: "zeroed-edge",
+    files: &[ARENA],
+    targets: ZEROED_EDGE_TARGETS,
+    filters: &[
+        "every_rung",
+        "zeroing_a_grant",
+        "object_array",
+        "mass_calloc",
+        "an_aligned_zeroed",
+        "uc10_calloc",
+        "alloc_zeroed",
+    ],
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: ZEROED_EDGE_MUTANTS,
+};
+
+const ZEROED_EDGE_TARGETS: &[Target] = &[Target::body(
+    "push_zeroed",
+    0,
+    "pub fn push_zeroed(&mut self, n: usize) -> Chunk {",
+)];
+
+const ZEROED_EDGE_MUTANTS: &[Mutant] = &[
+    Mutant::new(
+        "clear one page of the grant",
+        "push_zeroed",
+        "core::ptr::write_bytes(c.ptr, 0, c.len)",
+        "core::ptr::write_bytes(c.ptr, 0, 4096usize.min(c.len))",
+    ),
+    Mutant::new(
+        "clear one byte past the grant",
+        "push_zeroed",
+        "core::ptr::write_bytes(c.ptr, 0, c.len)",
+        "core::ptr::write_bytes(c.ptr, 0, c.len + 1)",
+    ),
+];
+
 /// The hand-authored row 5 rounds, kept apart from the generated catalogue on purpose.
 pub fn all() -> Vec<&'static Round> {
-    vec![&ZEROED, &ZEROED_FACADE]
+    vec![&ZEROED, &ZEROED_FACADE, &ZEROED_EDGE]
 }
 
-/// Mutants across both row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays
-/// a check on the port and nothing else.
-pub const TOTAL: usize = ZEROED_CORE_MUTANTS.len() + ZEROED_FACADE_MUTANTS.len();
+/// Mutants across the row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays a
+/// check on the port. `ZEROED_EDGE` deliberately re-applies two edits that `ZEROED` also makes, against a
+/// different battery: the count is of sweeps, and the two rounds answer different questions.
+pub const TOTAL: usize =
+    ZEROED_CORE_MUTANTS.len() + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len();
