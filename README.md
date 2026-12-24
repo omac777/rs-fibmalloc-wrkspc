@@ -71,7 +71,7 @@ export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam   # tmpfs for bui
 cd rs-fibmalloc
 mitts build --release
 mitts test -v
-mitts test --offline --release --test uc_slice_test -v   # expect 8 passed / 1 ignored (teardown)
+mitts test --offline --release --test uc_slice_test -v   # expect 9 passed / 0 ignored
 
 # 2. the full gate pipeline (all four profiles: default + run-batch, debug + release)
 MITTS=/path/to/patched/mitts ./scripts/run-gates-sam.sh

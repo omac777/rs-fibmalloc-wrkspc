@@ -1741,3 +1741,21 @@ crust equivalences, one 10-point alignment matrix) rather than inheriting core's
 
 D1 is **built and not ratified**. The code took options (a)+(b) while the decision stays open, and §3.2 says an
 agent should not pick it, so `API-SPEC-sam.md` got the implementation state recorded and the decision left alone.
+
+Two refinements to 13.5, both from finishing the measurement rather than stopping at the first count.
+
+The 363/364 gap is not a profile difference. `-- --list` gives the same 37 citation test names in debug and in
+release, and the gate suites total **348 passed / 2 ignored in both**, not 347; the tooling crate is **364 in
+both**, and both-repo totals are **884 in debug / 882 in release**. The single missing test in the runner's
+number is `gate_drift_against_head_sam`, excluded by an explicit `--skip` at `run-gates-sam.sh:783` because a
+drift gate that runs while an edit is uncommitted can only fail on the edit it is validating. Running it
+separately against this tree: 1 passed. `docs-sam/fibmalloc-test-harness-sam.md` carries the corrected per-suite
+table, and `docs-sam/citation-runs-sam.md` gains an appendix superseding its "250 tests across the seven gate
+suites", which was true on 2026-12-23 and is now eleven suites and 348.
+
+And 13.5 overstates one point. It said the present-tense sentences in the workspace README and the evidence
+witness "still described the pre-UC-09 suite". The witness line does re-measure in place ("now runs 9 ... The
+8/1-ignored figure stamped 05:51 below ... is history"), and the README says the same in prose, so neither was
+asserting the old figure as current. What was actually stale was the README's reproduce step, which told a reader
+to expect "8 passed / 1 ignored" - a correct run would have looked like a failure. That comment now reads
+"9 passed / 0 ignored".
