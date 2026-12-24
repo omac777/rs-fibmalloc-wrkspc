@@ -139,6 +139,37 @@ The README also has a policy gate (`gate_readme_policy_holds_in_the_real_tree_sa
 coordinates in a README outright, and it failed my first version. So the coordinates belong in the RTM, and the
 README keeps prose. Check that gate after any README edit.
 
+## Error 7: an `ast-grep` pattern that cannot match, used as proof of presence
+
+Measured 16:22Z with `ast-grep 0.51.4`. Asking whether a method exists, written the way you would write it:
+
+```sh
+ast-grep run -l rust -p 'pub fn push_zeroed(&mut self, n: usize) -> Chunk' fibmalloc-core/src/arena.rs
+# exit 0, no output - ZERO matches, and the method is right there at arena.rs:7516
+```
+
+Adding the body makes it match:
+
+```sh
+ast-grep run -l rust -p 'pub fn push_zeroed(&mut self, n: usize) -> Chunk { $$$ }' fibmalloc-core/src/arena.rs
+# fibmalloc-core/src/arena.rs:7516
+```
+
+The reason is that `-p` matches a whole *node* of the requested kind, and a `function_item` node in Rust includes
+its block, so a signature alone is a pattern no node satisfies. `--strictness relaxed` and `--selector
+function_signature` did not help either (the latter is for extracting a sub-part of a pattern, not for narrowing
+what is matched). Two more things learned in the same probe: several `-p` flags do not OR, so a pattern list
+matching nothing looks identical to a codebase missing the construct; and `--kind` is mutually exclusive with
+`--pattern`, so the kind-only fallback needs its own call.
+
+This is the same failure mode as the `fn push_zeroed` versus `pub fn push_zeroed` anchor from error 3, one level
+up: an anchor that matches nothing silently invalidates whatever it was checking. The rule that generalizes is to
+prove the pattern against a known-present input before trusting a null result, in this exact order:
+
+1. Write the pattern with the shape the node has (`{ $$$ }` for a function item).
+2. Run it against a file where you already know the answer.
+3. Only then run it as evidence, and only then read an empty result as absence.
+
 ## What to do differently, in order
 
 1. Before writing any test, gate, or sweep in this workspace, read `AGENTS.md` sections 2 and the harness rule,
@@ -156,6 +187,48 @@ README keeps prose. Check that gate after any README edit.
    witness runs in that profile and the mutated expression differs at the witness's input.
 7. Re-measure every line anchor from the file you are citing, and run the citation gate after README edits -
    coordinates are barred there by policy, not by taste.
+8. Give every `ast-grep run -p` item pattern its body (`{ $$$ }`), and validate the pattern on a known-present
+   file before treating an empty result as absence. See error 7.
+9. Name the test target (`--test <target>`) in any round that claims an integration oracle, and check every kill
+   name against the tests that exist in the file the round claims. Do not infer a target from a `::` prefix; see
+   error 8, where my own rule about prefixes was wrong.
+10. Do not read `bad=0` or `killed=N` as proof the oracle ran. Both held while the claim was false.
+
+## Error 8: a sweep that reports kills from a battery that never ran
+
+The generalisable failure, and the one that survived rule 6 above. Rule 6 says to state which binaries the runner
+can see and which test would kill each mutant. I did that, and the experiment still measured nothing.
+
+I added a core-altitude scenario and a round to judge the core edits by it. The round filtered on `push_zeroed_`
+and `uc10_zeroed`, the gate swept with `lib = false`, and the report came back `killed=4 survived=1` with a clean
+restore. Every number in it was true. The kills named
+`arena::arena_test::push_zeroed_commits_the_whole_grant_not_just_the_request`, the *unit* witness, a second time.
+`cargo test` stops at the first failing test **target**, so the lib target failed, the integration binary never
+started, and the sweep re-reported the old battery's results as the new one's. Two filters that both match is not
+two oracles.
+
+The same shape was in a round I had already written up. `ZEROED_EDGE` claims the breadth matrix as its oracle and
+reported `killed=2`. Those kills named `tests::alloc_zeroed_clears_the_whole_grant_not_just_the_request`, which is
+a lib test - the inline `mod tests` at `fibmalloc/src/lib.rs:971` - caught by the filter `alloc_zeroed`, a name
+that also matches four non-test items in that file. The six matrix cases never ran, and the docs credited them
+with the kills.
+
+A note on reading these names, because I got it wrong while writing this entry. An integration binary prints its
+cases **bare** (`every_rung_clears_the_committed_extent_after_reuse`), and a lib target prints a module path
+(`arena::arena_test::push_zeroed_...`, `tests::alloc_zeroed_...`). But `tests::` is not evidence of an integration
+target: it is just what an inline `mod tests` looks like, and here it meant the opposite. Match the name against
+the file, not against the prefix.
+
+The fix is to name the target: `--test <target>` in `Runner.extra`, filter after `--`. Re-measured, `zeroed-edge`
+is still 2/2 and now names three matrix cases against a 5-ok baseline, and the new `zeroed-width-core` is 2/2 on
+the core scenario alone, which is evidence row 5 did not previously have.
+
+One more way the same bug hides: a crash can be filed as "nothing to measure". When the core scenario segfaulted
+under `c.len + 1`, the other targets in the package still ran and each printed `0 passed; 0 failed`.
+`classify_output` sums the `test result:` lines and returns before the crash branch when any summary parsed, so
+the mutant came back `BAD-MUT: vacuous run, nothing was measured` while the scenario had in fact died. Run by hand
+with `--test uc_slice_test`, the identical mutant reports `KILLED-RUNTIME, test process aborted`. A vacuous
+summary outranked a segfault.
 
 ## Related state, so this is not mistaken for finished work
 

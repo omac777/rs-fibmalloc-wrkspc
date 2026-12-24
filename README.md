@@ -53,21 +53,40 @@ handback is asserted at the facade, not at core, and `API-SPEC-sam.md` has no UC
 there is no scenario for S to satisfy - the same reason rows 11 and 12 cannot clear S by writing a test.
 B stays ✗: no level-1 matrix and no mutation sweep targets these entries.
 
-Re-scored 16:05Z for row 5 (`7d5f6c3`, `42884ea`, `c1aa505`, `bcb6843` in the library repo; rounds in
-`fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88. `M ½→✓` because zeroing moved into the core as
-`Arena::push_zeroed`, which commits the whole grant rather than the request, and `alloc_zeroed_in` routes through
-it; the core witness `push_zeroed_commits_the_whole_grant_not_just_the_request` measures a 64-byte grant for a
-32-byte request, so the committed extent is twice what was asked. `S ✗→✓` on the level-0 scenario
-`uc10_calloc_sam.rs` plus `uc10_calloc_matrix_sam.rs`, six cases, 6 passed 0 failed. `B stays ½`, which is the
-honest ceiling and not a credit withheld: 11 of 12 mutants die across three Rust rounds (core 4/5, facade 5/5,
-width 2/2) but the survivor is a real one, and its character is now measured rather than argued. With the null
-guard dropped the zero-length path calls `core::ptr::write_bytes(null, 0, 0)`; miri rejects that shape outright -
-"calling this function with a null pointer is undefined behavior, even if the result of the function is unused"
-(`#[deny(invalid_null_arguments)]`, probed in a throwaway crate) - while the same code runs harmlessly at runtime,
-so no runtime battery can kill it and the sweep has no miri wiring. That makes the guard load-bearing for
-soundness, which is the opposite of an equivalence. The matrix drives zeroing through `alloc_zeroed_in`, so there
-is no core-level breadth battery, and level-2 (release, asm, miri) is untouched. Line-level citations for this row
-live in the RTM under UC-10, not here, because the README policy bars coordinates.
+Re-scored 16:05Z and re-measured 16:47Z for row 5 (`7d5f6c3`, `42884ea`, `c1aa505`, `bcb6843` in the
+library repo; five Rust rounds in `fibmalloc-sam-tools/src/mutate_rounds_zeroed.rs`): 50 to 88.
+`M ½→✓` because zeroing moved into the core as `Arena::push_zeroed`, which clears the extent the arena
+committed rather than the size the caller asked for, and `alloc_zeroed_in` routes through it. `S ✗→✓` on a
+scenario that enters at the core: `uc10_zeroed_grant_is_cleared_across_its_committed_extent` in
+`fibmalloc-core/tests/uc_slice_test.rs` calls `push_zeroed` directly, with no facade, no ABI and no
+`GlobalAlloc` in the path. The facade scenario `uc10_calloc_sam.rs` proves `E` and not `S`, by this
+dashboard's own rule, so the credit rests on the core test; `uc10_calloc_matrix_sam.rs` is the level-1
+layer (six cases, measured 6 passed 0 failed, 10 passed 0 failed at core).
+
+`B stays ½`, on one narrow reason rather than on absent coverage. Twelve distinct edits are swept nineteen
+times across five rounds, because two tables are deliberately judged twice, once per battery. Per round the
+measurement is core 4/5, facade 5/5, matrix-width 2/2, scenario 4/5, core-width 2/2: seventeen kills, `bad=0`,
+`restored=yes` in every round. The two survivors are the same edit, the null guard, in the two rounds that
+sweep it. Eleven of the twelve distinct edits die. What survives is measured rather than argued: with the
+guard dropped the zero-length path calls `core::ptr::write_bytes(null, 0, 0)`, and
+miri rejects that shape outright - "calling this function with a null pointer is undefined behavior, even if
+the result of the function is unused" (`#[deny(invalid_null_arguments)]`, probed in a throwaway crate) -
+while the same code runs harmlessly at runtime, so no runtime battery can kill it and the sweep has no miri
+wiring. That makes the guard load-bearing for soundness, which is the opposite of an equivalence. The level-0
+scenario now also carries the width claim at core altitude, killing `clear one page` and `clear one byte
+past the grant` on its own, so the core grant's width no longer depends on facade tests for its evidence.
+
+Three attribution errors were found and fixed while measuring this, and they are worth recording because each
+produced clean numbers for work that had not happened. A first scenario sweep filtered on both the unit
+witness and the scenario; `cargo test` stops at the first failing *target*, so the lib target failed, the
+scenario binary never ran, and the sweep reported the unit witness's four kills a second time as if the
+scenario had produced them. The width round had the same shape in the other crate: `lib = false` runs every
+target in `fibmalloc`, the facade crate's own unit witness failed first, and six breadth cases were credited
+with kills they never saw. Both rounds now name exactly one test target, which is what `classify_output`
+needs to read the right result, and a static gate asserts the scenario rounds match nothing under `src/`. One
+survivor of that re-measurement is a genuine gain: with the matrix pinned as the only oracle it kills both
+width mutants itself, three named cases. The third error was prose, not measurement - I wrote that two named
+facade kills "both" came from the matrix; one lives in `facade_surface_sam.rs`, and the RTM says so now.
 
 Two things moved out of this table, both on purpose. The evidence columns (*where a capability surfaces*, *what
 closes it*) and the three-layer rollup now live in
@@ -94,7 +113,7 @@ export CARGO_TARGET_DIR=/mnt/rust-ramdisk/target-fibmalloc-sam   # tmpfs for bui
 cd rs-fibmalloc
 cargo build --release
 cargo test -v
-cargo test --offline --release --test uc_slice_test -v  # expect 9 passed / 0 ignored
+cargo test --offline --release --test uc_slice_test -v  # expect 10 passed / 0 ignored
 
 # 2. the full gate pipeline (all four profiles: default + run-batch, debug + release)
 ./scripts/run-gates-sam.sh

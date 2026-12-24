@@ -86,7 +86,7 @@ const FACADE: FileSpec = FileSpec {
 /// The core mechanism: the zeroing pass and the grant it is handed. Scoped by signature, never by line number, so
 /// the round survives `arena.rs` growing. The trailing ` {` is load-bearing: `fn_span` compares the trimmed line
 /// for equality and then seeks the brace on it.
-const ZEROED_CORE_TARGETS: &[Target] = &[Target::body(
+pub const ZEROED_CORE_TARGETS: &[Target] = &[Target::body(
     "push_zeroed",
     0,
     "pub fn push_zeroed(&mut self, n: usize) -> Chunk {",
@@ -103,7 +103,7 @@ pub static ZEROED: Round = Round {
     mutants: ZEROED_CORE_MUTANTS,
 };
 
-const ZEROED_CORE_MUTANTS: &[Mutant] = &[
+pub const ZEROED_CORE_MUTANTS: &[Mutant] = &[
     // ------------------------------------------------------ the zeroing pass, `arena.rs:7543`
     Mutant::new(
         "grant not cleared",
@@ -255,13 +255,67 @@ const ZEROED_EDGE_MUTANTS: &[Mutant] = &[
     ),
 ];
 
+/// The two width edits, judged by the level-0 scenario rather than the facade matrix.
+///
+/// This is the core-altitude half of the width claim, and it existed as a gap first: `ZEROED_EDGE` judges
+/// "clear one page" and "clear one byte past the grant" through `fibmalloc/tests/uc10_calloc_matrix_sam.rs`, so
+/// the evidence that the *core* clears its whole grant came from a battery in another crate. The scenario now in
+/// `fibmalloc-core/tests/uc_slice_test.rs` asks for 5000 bytes, which is not a rung, so the committed extent
+/// measures above a page and wider than the request: a one-page clear leaves bytes the scenario reads, in the
+/// core's own test file, with no facade between the two.
+///
+/// Single oracle for the same reason as `ZEROED_SCENARIO`: the filter names only the scenario, because cargo stops
+/// at the first failing test target and a lib-target match would mask it.
+pub static ZEROED_WIDTH_CORE: Round = Round {
+    name: "zeroed-width-core",
+    files: &[ARENA],
+    targets: ZEROED_EDGE_TARGETS,
+    filters: &["uc10_zeroed"],
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: ZEROED_EDGE_MUTANTS,
+};
+
 /// The hand-authored row 5 rounds, kept apart from the generated catalogue on purpose.
 pub fn all() -> Vec<&'static Round> {
-    vec![&ZEROED, &ZEROED_FACADE, &ZEROED_EDGE]
+    vec![
+        &ZEROED,
+        &ZEROED_FACADE,
+        &ZEROED_EDGE,
+        &ZEROED_SCENARIO,
+        &ZEROED_WIDTH_CORE,
+    ]
 }
 
+/// The same five core edits, judged by the level-0 scenario alone.
+///
+/// This round exists to answer one measured question, and it was written before knowing the answer: does
+/// `uc10_zeroed_grant_is_cleared_across_its_committed_extent` (`fibmalloc-core/tests/uc_slice_test.rs`) kill what
+/// the 64-byte core unit witness does not?
+///
+/// The filter names *only* the scenario, and that is the whole point of the round being separate. A first draft
+/// filtered on `push_zeroed_` as well, which matches the unit witness in `src/arena_test.rs`; the harness runs one
+/// `cargo test` per mutant and cargo stops at the first failing target, so the lib target failed, the integration
+/// binary never ran, and the sweep reported the unit witness's four kills a second time while claiming to measure
+/// the scenario. Same filter twice is not a second oracle. With the scenario alone, the lib target matches nothing,
+/// passes vacuously, and `tests/uc_slice_test` is genuinely executed.
+///
+/// The scenario asks for 5000 bytes, which is not a Fibonacci rung, so the committed extent measures wider than the
+/// request and above a page: a short clear leaves a byte it reads.
+pub static ZEROED_SCENARIO: Round = Round {
+    name: "zeroed-scenario",
+    files: &[ARENA],
+    targets: ZEROED_CORE_TARGETS,
+    filters: &["uc10_zeroed"],
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: ZEROED_CORE_MUTANTS,
+};
+
 /// Mutants across the row 5 rounds, kept separate from the generated `TOTAL` so the catalogue parity gate stays a
-/// check on the port. `ZEROED_EDGE` deliberately re-applies two edits that `ZEROED` also makes, against a
-/// different battery: the count is of sweeps, and the two rounds answer different questions.
+/// check on the port. Two rounds deliberately re-apply edits that another round also makes, each against a
+/// different battery: `ZEROED_EDGE` re-applies two width edits judged by the breadth matrix, and `ZEROED_SCENARIO`
+/// re-applies all five core edits judged by the level-0 scenario. So this counts *sweeps*, not distinct edits,
+/// and the gate below pins the arithmetic so the overlap stays stated rather than silent.
 pub const TOTAL: usize =
-    ZEROED_CORE_MUTANTS.len() + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len();
+    ZEROED_CORE_MUTANTS.len() * 2 + ZEROED_FACADE_MUTANTS.len() + ZEROED_EDGE_MUTANTS.len() * 2;

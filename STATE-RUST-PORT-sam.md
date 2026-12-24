@@ -704,7 +704,11 @@ stale, the staleness is called out rather than silently patched.
   did not bump the gitlink (shared tree, other lanes active). Consequence for the U10 commit plan: the parent
   bump will carry two changes at once (the docs commit plus the U10 commit), which is fine but must be said.
 - Still true from section 1: `arena.rs` dirty, `+204/-0`, single hunk `@@ -7017,0 +7018,204 @@`.
-- New files since the snapshot: `fibmalloc-core/tests/uc_slice_test.rs` (300 lines, 9 use-case tests),
+- New files since the snapshot: `fibmalloc-core/tests/uc_slice_test.rs` (300 lines, 9 use-case tests)
+  **[16:50Z, dromedary: accurate as the 2026-12-21 snapshot, stale as a present-tense reading of that file.
+  Measured now: 453 lines, 10 `#[test]` functions, the tenth being row 5's `uc10_zeroed_grant_is_cleared_across_its_committed_extent`,
+  which is the core-altitude scenario for `Arena::push_zeroed`. `cargo test --release --test uc_slice_test` is
+  10 passed, 0 failed, 0 ignored.**],
   `API-SPEC-sam.md` (339 lines), `docs-sam/citation-runs-sam.md` (297 lines).
 - Modified since the snapshot: both READMEs (workspace dashboard; library README split).
 - Nothing committed by me, nothing pushed. `resize` verified absent at `HEAD` by content, not memory:

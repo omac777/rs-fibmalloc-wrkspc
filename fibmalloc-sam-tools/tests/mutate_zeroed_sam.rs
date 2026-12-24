@@ -103,8 +103,9 @@ fn zeroed_rounds_resolve_against_the_current_source_sam() {
 fn zeroed_expectations_are_recorded_and_stated_sam() {
     assert_eq!(
         zeroed::TOTAL,
-        12,
-        "seven core anchors plus five facade anchors"
+        19,
+        "five core anchors swept against two batteries (unit witness and level-0 scenario), plus five facade \
+         anchors, plus two width anchors swept against two batteries (facade matrix and core scenario)"
     );
     for r in zeroed::all() {
         assert_eq!(
@@ -139,17 +140,61 @@ fn zeroed_expectations_are_recorded_and_stated_sam() {
     }
 }
 
+/// Mutant names must be unique *within* a round, because `apply_mutant` resolves an edit by its scope key and
+/// occurrence inside the round's own table.
+///
+/// Across rounds the overlap here is intentional and is pinned rather than hidden: `ZEROED` and `ZEROED_SCENARIO`
+/// carry the same five core edits on purpose, because the question being measured is whether a second battery kills
+/// what the first one does not. Same edit, different oracle, so same name. Any *other* cross-round duplicate is a
+/// copy-paste accident and fails.
 #[test]
 fn zeroed_mutant_names_are_unique_sam() {
-    let names: Vec<&str> = zeroed::all()
+    for r in zeroed::all() {
+        let names: Vec<&str> = r.mutants.iter().map(|m| m.name).collect();
+        let uniq: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+        assert_eq!(
+            uniq.len(),
+            names.len(),
+            "round {} has a duplicate mutant name, so a sweep row could not be attributed to one edit",
+            r.name
+        );
+    }
+
+    // And the only allowed cross-round repetitions are the two deliberately re-swept tables: the core edits judged
+    // by two batteries, and the width edits judged by two batteries.
+    let shared: std::collections::BTreeSet<&str> = zeroed::ZEROED_CORE_MUTANTS
         .iter()
-        .flat_map(|r| r.mutants.iter().map(|m| m.name))
+        .chain(zeroed::ZEROED_EDGE.mutants.iter())
+        .map(|m| m.name)
         .collect();
-    let uniq: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+    for r in zeroed::all() {
+        for m in r.mutants {
+            *counts.entry(m.name).or_default() += 1;
+        }
+    }
+    let repeated: Vec<&str> = counts
+        .iter()
+        .filter(|(_, n)| **n > 1)
+        .map(|(k, _)| *k)
+        .collect();
+    let unexpected: Vec<&str> = repeated
+        .iter()
+        .copied()
+        .filter(|n| !shared.contains(n))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "only the core table (two batteries) and the width table (two batteries) may repeat across rounds; \
+         unexpected duplicates: {unexpected:?}"
+    );
     assert_eq!(
-        uniq.len(),
-        names.len(),
-        "duplicate mutant name across the row 5 rounds"
+        repeated.len(),
+        shared.len(),
+        "every shared edit is expected to repeat, so a sweep tier cannot silently drop one of its batteries; \
+         got {} of {}",
+        repeated.len(),
+        shared.len()
     );
 }
 
@@ -223,7 +268,13 @@ fn zeroed_rounds_are_not_counted_in_the_generated_catalogue_sam() {
         .iter()
         .map(|r| r.name)
         .collect();
-    for n in ["zeroed", "zeroed-facade", "zeroed-edge"] {
+    for n in [
+        "zeroed",
+        "zeroed-facade",
+        "zeroed-edge",
+        "zeroed-scenario",
+        "zeroed-width-core",
+    ] {
         assert!(
             !names.contains(&n),
             "{n} leaked into the generated catalogue"
@@ -251,22 +302,128 @@ fn zeroed_core_full_sweep_sam() {
 #[test]
 fn zeroed_facade_full_sweep_sam() {
     let r = &zeroed::ZEROED_FACADE;
-    let mut runner = mutate::Runner::default();
-    runner.pkg = "fibmalloc".to_string();
-    runner.lib = false;
+    let mut runner = mutate::Runner {
+        pkg: "fibmalloc".to_string(),
+        lib: false,
+        ..Default::default()
+    };
     sweep_round(r, &mut runner, "zeroed facade");
 }
 
-/// The width sweep: edits the core file, judged by the breadth battery for the reason given on `ZEROED_EDGE`. A
-/// 64-byte grant cannot separate a one-page clear from a whole-grant clear, so the core unit witness is the wrong
-/// oracle for these two and the matrix is the right one.
+/// The width sweep: the two width edits judged by the breadth matrix, which is what `ZEROED_EDGE` says it does.
+///
+/// The runner names the matrix target explicitly for the reason recorded on `scenario_only`. A first version set
+/// only `lib = false`, which runs every target in `fibmalloc`, and cargo stops at the first failing one: the
+/// facade crate's own `tests::alloc_zeroed_clears_the_whole_grant_not_just_the_request` failed first, the matrix
+/// binary never ran, and the report credited six breadth cases with kills they did not produce. What exposed it is
+/// that the named test lives in `src/lib.rs` (inline `mod tests` at `:971`) rather than in the matrix file - not
+/// the `tests::` prefix, which is only what an inline `mod tests` looks like and would read backwards here.
 #[test]
 fn zeroed_edge_full_sweep_sam() {
     let r = &zeroed::ZEROED_EDGE;
-    let mut runner = mutate::Runner::default();
-    runner.pkg = "fibmalloc".to_string();
-    runner.lib = false;
+    let mut runner = mutate::Runner {
+        pkg: "fibmalloc".to_string(),
+        lib: false,
+        extra: matrix_target_args(),
+        ..Default::default()
+    };
     sweep_round(r, &mut runner, "zeroed edge");
+}
+
+/// The level-0 scenario sweep: the same five core edits as `zeroed_core_full_sweep_sam`, judged by the core
+/// scenario rather than the unit witness. `lib = false` so the integration target runs, which is the point: a
+/// 64-byte grant cannot separate a one-page clear from a whole-grant clear, and this sweep measures whether the
+/// scenario's wider extent can.
+#[test]
+fn zeroed_scenario_full_sweep_sam() {
+    let r = &zeroed::ZEROED_SCENARIO;
+    let mut runner = mutate::Runner::default();
+    // Only the scenario binary, not every target in the package.
+    scenario_only(&mut runner);
+    sweep_round(r, &mut runner, "zeroed scenario");
+}
+
+/// The core-altitude width sweep: the two width edits judged by the level-0 scenario instead of the facade matrix.
+/// Same isolation rule as the scenario sweep, so the scenario is genuinely the oracle.
+#[test]
+fn zeroed_width_core_full_sweep_sam() {
+    let r = &zeroed::ZEROED_WIDTH_CORE;
+    let mut runner = mutate::Runner::default();
+    scenario_only(&mut runner);
+    sweep_round(r, &mut runner, "zeroed core width");
+}
+
+/// Point the battery at exactly one integration target, and why that is load-bearing.
+///
+/// `Runner::default()` is `-p fibmalloc-core` with `lib` toggled off, which runs *every* test target in the
+/// package. `classify_output` sums the `test result:` lines across them, so a mutant that crashes the scenario
+/// binary before libtest prints its own summary is read from the other targets instead: they match the filter
+/// zero times, report `0 passed; 0 failed`, and the sweep files the mutant as `BAD-MUT, vacuous run` while the
+/// scenario actually segfaulted. Measured by hand: with `c.len` written as `c.len + 1` and `--test uc_slice_test`
+/// the run ends in `signal: 11, SIGSEGV`, which the crash arm scores as a runtime kill; without it the same
+/// mutant is reported as never having been tested. Naming the target removes the other summaries from the
+/// picture, so a crash is the outcome the classifier sees.
+fn scenario_only(runner: &mut mutate::Runner) {
+    runner.lib = false;
+    runner.extra.push("--test".to_string());
+    runner.extra.push("uc_slice_test".to_string());
+}
+
+/// Same rule for the facade crate's breadth matrix: name the one target so its own result is what gets read.
+fn matrix_target_args() -> Vec<String> {
+    vec!["--test".to_string(), "uc10_calloc_matrix_sam".to_string()]
+}
+
+/// The trap that made the first scenario sweep measure nothing, pinned so it cannot come back.
+///
+/// The harness runs one `cargo test` per mutant, and cargo stops at the first failing test *target*. So if a round
+/// that means to judge an integration oracle also filters on a name that matches a lib-target test, the lib target
+/// fails first, the integration binary never runs, and the report shows the lib test's kills as if the scenario had
+/// produced them. The numbers look clean and mean nothing. Same filter twice is not a second oracle.
+///
+/// This asserts the scenario round's filters resolve to tests in `tests/` and to nothing inside `src/`, which is
+/// the property the round depends on.
+#[test]
+fn zeroed_scenario_filters_reach_the_integration_target_sam() {
+    let unit = repo_root().join("fibmalloc-core/src/arena_test.rs");
+    let unit_text = std::fs::read_to_string(&unit).expect("unit witness file readable");
+    let scenario = repo_root().join("fibmalloc-core/tests/uc_slice_test.rs");
+    let scenario_text = std::fs::read_to_string(&scenario).expect("scenario file readable");
+    // Both rounds that claim the scenario as their oracle.
+    for r in [&zeroed::ZEROED_SCENARIO, &zeroed::ZEROED_WIDTH_CORE] {
+        assert_eq!(
+            r.filters.len(),
+            1,
+            "round {} is meant to have exactly one oracle",
+            r.name
+        );
+        let f = r.filters[0];
+        let in_scenario = scenario_text
+            .lines()
+            .filter(|l| l.contains("fn ") && l.contains(f))
+            .count();
+        let in_unit = unit_text
+            .lines()
+            .filter(|l| l.contains("fn ") && l.contains(f))
+            .count();
+        assert!(
+            in_scenario >= 1,
+            "round {}: filter {f:?} matches no test in the scenario file, so the sweep runs an empty battery",
+            r.name
+        );
+        assert_eq!(
+            in_unit, 0,
+            "round {}: filter {f:?} also matches {} test(s) in src/arena_test.rs, so cargo's fail-fast would \
+             stop at the lib target and the scenario binary would never run",
+            r.name, in_unit
+        );
+        // And the scenario must be able to run at all: an `#[ignore]`d witness reports as a pass and would make
+        // every "kill" a fiction. Kept as file inspection so this tier still runs no cargo, per this file's contract.
+        assert!(
+            !scenario_text.contains("#[ignore"),
+            "the scenario file carries an #[ignore], so a filter match there may not actually run",
+        );
+    }
 }
 
 /// Shared sweep body: lease, preconditions, one round, byte-exact restore asserted whatever it measured.

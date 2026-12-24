@@ -51,6 +51,7 @@ The reference tree is `/home/fedora/milkv-titan-f45-vibe-jcode/fibmalloc-upstrea
   failed grow leaves the original block owned by the caller. (`arena.hpp:1187`-`:1224`)
 - **P4 - Zeroed allocation.** `calloc(num, size)` returns zero-filled memory and saturates rather than wraps on
   overflow. (`malloc.hpp:593`, `tests/abi/standalone.c` proves the shape end-to-end)
+  **[16:20Z, dromedary: "saturates" is not what upstream does - `malloc.hpp:598` calls `check_mul_overflow` and returns null, so both sides refuse an overflowing product and nothing saturates; the RTM P4 row carries the same correction plus the witnesses. The zero-fill half of this promise is now tested at level 0 and level 1 against the core grant mechanism; see the UC-10 row.]**
 - **P5 - Alignment.** `aligned_alloc(a, s)` requires a power-of-two `a` and `s` a multiple of `a`. The page and
   super-page classes are naturally aligned because windows are aligned and Fibonacci splits preserve alignment.
   (`malloc.hpp:676`, README `:292`)
@@ -98,13 +99,14 @@ one test that proves the Rust port does it. Deliberately one scenario per row - 
 | UC-07 | Trust the alignment for the size class | `tests/alignment.cpp`; `tests/rigor/abcmalloc_c_aligned.cpp` | `uc07_page_class_grants_are_page_aligned` | **new** |
 | UC-08 | Churn: allocate/free repeatedly, no aliasing, no exhaustion | `tests/core/abcmalloc_leak.cpp`; `tests/fib/reuse.cpp` | `uc08_churn_alloc_and_free_without_aliasing` | **new** |
 | UC-09 | Destroy the arena, return its memory | `tests/fib/teardown.cpp`; `~__arena()` `arena.hpp:866` | `uc09_arena_teardown_returns_its_memory` | **NOT A TEST: body is `drop(a)` with no assertion (RTM U6); either assert or delete and record UC-09 as HELD pending U11** |
-| UC-10 | `calloc`: zeroed memory for an object array | `tests/abi/standalone.c` (`calloc(32,1)`, check `p[31]==0`) | none | **absent** - needs the top layer (§3.2) |
+| UC-10 | `calloc`: zeroed memory for an object array | ~~`tests/abi/standalone.c` (`calloc(32,1)`, check `p[31]==0`)~~ the fuller witness is `is_zeroed.cpp:24-38` (cited bare, as elsewhere in these docs - the file is not vendored in this tree), with the caveat that `is_zeroed.cpp:26` shows upstream swapped the `calloc` line for `abc::malloc`, so it proves *fresh memory arrives zeroed*, not that `calloc` zeroes | ~~none~~ `uc10_calloc_sam.rs` (level 0, `c1aa505`); `uc10_calloc_matrix_sam.rs` (level 1, six cases, `bcb6843`) | ~~**absent** - needs the top layer (§3.2)~~ **[16:20Z, dromedary: tested at level 0 and level 1, committed and passing, and zero-fill is a core mechanism via `Arena::push_zeroed`, so the capability no longer depends on the crust to be real. D2 is NOT settled and this row must not be read as settling it: §3.2 defines D2 as per-thread arena resolution (`:208`) and says it is "the single decision that unblocks UC-10 to UC-13" (`:212`). What the two tests actually do is enter through the two facade routes that exist today, measured rather than assumed - `Allocator::alloc_zeroed` (`fibmalloc/src/lib.rs:606`) goes through `with_arena` (`:577`), which is a single process-wide arena behind `GLOBAL_ARENA.lock`, i.e. neither of D2's two written options; `Heap::alloc_zeroed` (`:775`) is the caller-owned-arena shape, which is the second option. So the row is evidence about the mechanism and about both candidate routes, not a ruling on the resolution question. The drop-in `calloc` symbol stays pending D1, which §2 records as built but not ratified (`:114`). Also correcting the witness this cell originally rested on: `is_zeroed.cpp` proves fresh memory arrives zeroed, not that `calloc` zeroes. Sweep numbers are in RTM §UC-10.]** |
 | UC-11 | Aligned allocation for SIMD/page structures | `tests/rigor/abcmalloc_align_predicate.cpp`; README `:263`-`:292` | none | **absent** - API-A05 unstarted |
 | UC-12 | Free from a different thread than the allocator | `tests/fib/remote_poll.cpp`, `queue.cpp`; P7 above | none | **absent** - U12, and needs the concurrency contract |
 | UC-13 | Pre-warm a worker's arena before the latency-critical loop | README `:214` (`__boot_abcmalloc`, `FIBMALLOC_BYTES_PER_WORKER`) | partly, as `boot()` machinery | **API-level entry absent** |
 
-UC-01 to UC-08 run against `Arena` directly. UC-10 to UC-13 could not until the facade and ABI crates landed;
-they now have a top-level API to run against, which the note below records, and their tests are still unwritten.
+UC-01 to UC-08 run against `Arena` directly. UC-11 to UC-13 could not until the facade and ABI crates landed;
+~~UC-10 to UC-13 could not until the facade and ABI crates landed~~ **[16:20Z: UC-10 is no longer in that set - it can, does, and both its tests are committed; see its row]** they now have a top-level API to run against,
+which the note below records, and their tests are still unwritten.
 
 > **Status note, 05:12Z.** The sentence above said "there is no top-level API yet - that is the substance of
 > §3.2", which the tree no longer supports: `fibmalloc` provides `Allocator` (`impl GlobalAlloc`), `Heap`, and
@@ -339,7 +341,7 @@ table.
 Three notes on reading this table against §2:
 
 - The `abi/` group is the only place the *drop-in* promise is exercised, and it is the group we cannot port at
-  all until D1 and D2 are ruled. That is why UC-10..UC-13 have no tests rather than weak tests.
+  all until D1 and D2 are ruled. That is why UC-10..UC-13 have no tests rather than weak tests. **[16:18Z, dromedary: false for UC-10 as of `c1aa505`/`bcb6843`; UC-11 to UC-13 still have none, and the reasoning holds for them.]**
 - `threading.cpp`, `soak_mt_realloc.cpp`, `remote_poll.cpp`, `queue.cpp`, `workers.cpp`, `worker_failure.cpp`
   are all facets of one promise (P7, cross-thread free) that is one use case (UC-12) with a large level-1
   drill-down. Do not let their count inflate the UC list; do let it size the breadth work.
