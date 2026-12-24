@@ -2890,7 +2890,8 @@ fn naming_a_target_keeps_the_build_flags_that_precede_it_sam() {
          claims to have tested: {argv:?}"
     );
     assert!(
-        argv.windows(2).any(|w| w[0] == "--test" && w[1] == "uc10_calloc_matrix_sam"),
+        argv.windows(2)
+            .any(|w| w[0] == "--test" && w[1] == "uc10_calloc_matrix_sam"),
         "naming a target must still name it: {argv:?}"
     );
 
@@ -2900,7 +2901,11 @@ fn naming_a_target_keeps_the_build_flags_that_precede_it_sam() {
         ..base.clone()
     }
     .with_target("uc10_calloc_matrix_sam");
-    assert_eq!(profiled.profile(), "release", "naming a target must not reset the profile");
+    assert_eq!(
+        profiled.profile(),
+        "release",
+        "naming a target must not reset the profile"
+    );
 
     // A build flag has to precede the `--` filter separator, or cargo reads it as a test name and the
     // instrumentation is silently not applied.
@@ -2911,7 +2916,10 @@ fn naming_a_target_keeps_the_build_flags_that_precede_it_sam() {
         .expect("filters follow a separator");
     let argv = profiled.args(&["some_filter".into()]);
     let rel = argv.iter().position(|a| a == "--release").unwrap();
-    assert!(rel < sep, "--release after the filter separator is not a cargo flag: {argv:?}");
+    assert!(
+        rel < sep,
+        "--release after the filter separator is not a cargo flag: {argv:?}"
+    );
 }
 
 #[test]

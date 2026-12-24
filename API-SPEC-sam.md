@@ -315,7 +315,7 @@ blocked on him.
   `rigor/abcmalloc_{realloc,sizes,aligned,huge_boundary,cross_sized,persistent,cache_grants,core_allocators}.cpp`,
   `doctor/{wild,faults,dtor_order}.cpp`.
 - Rust port: `fibmalloc-core/src/{lib,arena,config,va,region,runs,gate,mpsc}.rs`, `tests/{gate_test,mpsc_test}.rs`
-  (`gate` here is the upstream C++ `__fib_gate` primitive, not a process artifact).
+  (`gate` here is the upstream C++ `__fib_gate` allocator primitive).
 
 ---
 
