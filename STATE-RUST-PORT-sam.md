@@ -1638,7 +1638,7 @@ coordinates (`region.rs:431`, `arena.rs:2313`, `config.rs:402`) plus a bare `:11
 columns of rows 3 and 4. Those columns also caused the tall-row rendering the owner had asked about. Both are fixed
 by the same move: the table is seven columns, and the evidence text went verbatim into a new dedicated file,
 `docs-sam/fibmalloc-progress-evidence-sam.md` (**65** lines, stamped, linked from the library README's doc table
-in place so that file still holds 149). Workspace README 121 -> **113** lines, with **zero** coordinates and zero
+in place so that file still holds 149). Workspace README 121 -> **120** lines, with **zero** coordinates and zero
 bare `:NN` continuations, confirmed by `rg -o '[A-Za-z0-9_.-]+\.(rs|md|hpp|py|sh|toml):[0-9]+'` returning no
 match on both READMEs.
 
