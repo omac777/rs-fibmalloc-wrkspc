@@ -23,20 +23,28 @@ entry point, scenario test, breadth (✓ cleared, ½ partial, ✗ absent; `%` is
 
 | # | Capability | M | E | S | B | % |
 |---|---|---|---|---|---|---|
-| 1 | allocate `n` usable bytes | ✓ | ✗ | ✓ | <mark>✓</mark> | <mark>**75**</mark> |
-| 2 | free it | ✓ | ✗ | ✓ | <mark>✓</mark> | <mark>**75**</mark> |
-| 3 | grow a block, keep its bytes | ✓ | ✗ | ✓ | <mark>✓</mark> | <mark>**75**</mark> |
-| 4 | shrink a block in place | ✓ | ✗ | ✓ | ✓ | **75** |
-| 5 | zeroed allocation (`calloc`) | ½ | ✗ | ✗ | ✗ | **13** |
-| 6 | aligned allocation (the 5 C entry points) | ✓ | ✗ | ½ | ✗ | **38** |
-| 7 | heap introspection (`musage`-style) | ✓ | ½ | ½ | ½ | **63** |
-| 8 | pre-warm a worker before a hot loop | ½ | ✗ | ½ | ✗ | **25** |
-| 9 | hand the memory back (teardown) | ✓ | ✗ | ✓ | ✗ | **50** |
+| 1 | allocate `n` usable bytes | ✓ | ✓ | ✓ | ✓ | **100** |
+| 2 | free it | ✓ | ✓ | ✓ | ✓ | **100** |
+| 3 | grow a block, keep its bytes | ✓ | ✓ | ✓ | ✓ | **100** |
+| 4 | shrink a block in place | ✓ | ✓ | ✓ | ✓ | **100** |
+| 5 | zeroed allocation (`calloc`) | ½ | ✓ | ✗ | ½ | **50** |
+| 6 | aligned allocation (the 5 C entry points) | ✓ | ✓ | ½ | ½ | **75** |
+| 7 | heap introspection (`musage`-style) | ✓ | ✓ | ½ | ½ | **75** |
+| 8 | pre-warm a worker before a hot loop | ½ | ✓ | ½ | ✗ | **50** |
+| 9 | hand the memory back (teardown) | ✓ | ✓ | ✓ | ✗ | **75** |
 | 10 | free from another thread | ½ | ✗ | ✗ | ✗ | **13** |
-| 11 | be the process allocator (`GlobalAlloc`) | ✗ | ✗ | ✗ | ✗ | **0** |
-| 12 | replace `libc` symbols for C programs | ✗ | ✗ | ✗ | ✗ | **0** |
+| 11 | be the process allocator (`GlobalAlloc`) | ✓ | ✓ | ✗ | ½ | **63** |
+| 12 | replace `libc` symbols for C programs | ✓ | ✓ | ✗ | ½ | **63** |
 | 13 | batch allocate (`balloc` family) | ½ | ✗ | ✗ | ✗ | **13** |
 | 14 | hardening (redzones, laundering) | ✗ | ✗ | ✗ | ✗ | **0** |
+
+Re-scored 05:00Z for the facade/ABI pass (`24f562a`, `51a5548`, `57248ca`, `0797855`): the entry-point gate moved
+on eleven rows - `E ✗→✓` on 1-6, 8 and 9, `E ½→✓` on 7, and rows 11-12 off 0 now that `fibmalloc` implements
+`GlobalAlloc` and `fibmalloc-abi` exports 13 C symbols with interposition verified. Breadth moved `✗→½` on rows
+5, 6, 11 and 12 on the crust evidence recorded in `rs-fibmalloc/docs-sam/fibmalloc-test-harness-sam.md`: four ABI
+mutation kills, two documented crust equivalences, and a 10-point alignment matrix. Rows 10, 13 and 14 are
+unchanged because nothing in that pass touched them. S stayed where the evidence puts it: a facade or ABI test
+proves an entry works, which is E, not a level-0 scenario in `uc_slice_test.rs`.
 
 Two things moved out of this table, both on purpose. The evidence columns (*where a capability surfaces*, *what
 closes it*) and the three-layer rollup now live in
@@ -44,8 +52,10 @@ closes it*) and the three-layer rollup now live in
 one entry per row, because a README states what stands where and nothing else: no coordinates, no citation
 material, and no prose wide enough to render a score row many lines tall. The scores themselves stay here.
 
-The scenario column is real, not aspirational: the slice suite runs 8 green user-level slices (allocate, grow,
-shrink, foreign-refusal, zero-null, usage, alignment, churn) as measured 05:51. The three layers of progress
+The scenario column is real, not aspirational: the slice suite runs 9 green user-level slices (allocate, grow,
+shrink, foreign-refusal, zero-null, usage, alignment, churn, teardown) re-measured 05:14Z. The ninth is UC-09,
+un-ignored by `d36fcf3` (U7 teardown) together with its absence-sentinel, so "8 passed, 1 ignored" as measured at
+05:51 no longer describes the suite. The three layers of progress
 disagree because phases 1-4 built the machine under the API; the product decisions that convert it are held by
 the owner - see `API-SPEC-sam.md` §3.2 and the doc map below.
 

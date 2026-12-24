@@ -103,8 +103,17 @@ one test that proves the Rust port does it. Deliberately one scenario per row - 
 | UC-12 | Free from a different thread than the allocator | `tests/fib/remote_poll.cpp`, `queue.cpp`; P7 above | none | **absent** - U12, and needs the concurrency contract |
 | UC-13 | Pre-warm a worker's arena before the latency-critical loop | README `:214` (`__boot_abcmalloc`, `FIBMALLOC_BYTES_PER_WORKER`) | partly, as `boot()` machinery | **API-level entry absent** |
 
-UC-01 to UC-08 run against `Arena` directly. UC-10 to UC-13 cannot, because there is no top-level API yet -
-that is the substance of §3.2.
+UC-01 to UC-08 run against `Arena` directly. UC-10 to UC-13 could not until the facade and ABI crates landed;
+they now have a top-level API to run against, which the note below records, and their tests are still unwritten.
+
+> **Status note, 05:12Z.** The sentence above said "there is no top-level API yet - that is the substance of
+> §3.2", which the tree no longer supports: `fibmalloc` provides `Allocator` (`impl GlobalAlloc`), `Heap`, and
+> free functions, and `fibmalloc-abi` exports 13 `extern "C"` symbols as a `cdylib`/`staticlib` with `LD_PRELOAD`
+> interposition verified by test. UC-10 (`calloc`), UC-11 (aligned allocation) and UC-13 (pre-warm) therefore have
+> an API now; their Rust-test column still reads `none` because nobody has written the tests. UC-12 (cross-thread
+> free) has no entry point either way. Note what this does *not* mean: D1 is **built but not ratified**. The code
+> took options (a)+(b) while the decision stands open, and §3.2 says an agent should not pick it, so the decision
+> is left to the owner with the implementation state recorded, not closed.
 
 ### 2.1 Measured run of the vertical slice (05:51, this draft)
 

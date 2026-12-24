@@ -1696,3 +1696,48 @@ The generalisable part: a screen that reads its own source tree audits its comme
 worst place for a self-inflicted finding to land, because it can only ever show up as an unexplained number in
 a summary. If a soft counter moves and nobody can say why, look for a coordinate-shaped example written by the
 change that moved it.
+
+## 13. Addendum 05:18Z - the facade/ABI rescore, and three names I had invented
+
+The dashboard was stale, not wrong: `24f562a`, `51a5548`, `57248ca`, `0797855` shipped a user-facing surface and
+the rows kept reading "nothing". Re-scoring it from the tree rather than carrying the old mean forward moved
+capability 36.8 -> 62.5 (35.0 of 56 gates; displayed 877 over 14 = 62.6) and product 0 % -> 50 %. Eleven rows
+moved on E, four on B. S did not move anywhere: a crust test proves an entry works, which is what E *is*.
+
+Three claims I wrote into these docs were falsified by going and looking, which is the part worth recording:
+
+- **`Arena::allocate_aligned` does not exist.** No `pub fn` mentioning `align` is in `arena.rs` at all.
+  Alignment is emergent, exactly as the old row said: `grant_bytes` reserves `size + TAG_SIZE + align`
+  (`fibmalloc/src/lib.rs:134`) and `tag` rounds the payload up (`:139`). I replaced a true row with a false one
+  because the true one read awkwardly next to the new entries.
+- **There is no `impl Drop for Heap`.** The facade has no `Drop` impl anywhere; a `Heap` returns its memory
+  because it owns an `Arena` field and `impl Drop for Arena` is the one that runs. Also true of the re-export:
+  `Arena::teardown` reaches a facade user through `pub use fibmalloc_core::arena::...`, which is *why* it works,
+  and I had written the outcome without the mechanism.
+- **`mallopt` does not validate anything.** It returns 0 for every option, on a documented reason: the topology
+  is computed at compile time, so accepting a runtime tunable would claim a capability the port does not have.
+  Listing it among "exported and validated" entries made an honest refusal look like support.
+
+The row-4 credit needed a different kind of checking. `realloc_in` has a same-address arm (`fibmalloc/src/lib.rs:402`)
+and the public shrink test used it, but that test asserts the *payload survives*, which a copy-and-free
+implementation also passes. Row 4 promises "in place", so the assertion was added (the grow direction already had
+its own same-address case, `realloc_ptr_grows_within_the_grant_without_moving`), and the facade suite is 50
+passing where it was 49.
+
+Two inherited claims also broke on measurement. `uc_slice_test.rs` now runs 9 green, not "8 passed, 1 ignored":
+`d36fcf3` un-ignored UC-09 and deleted the absence-sentinel that pinned it, and the present-tense sentences in the
+workspace README and the evidence witness still described the pre-UC-09 suite. And both Product cells said the
+intended consumer "still ships jemalloc", which came from outside these repos and was wrong twice over - the
+dependency there is an optional feature the default set does not enable, and it does not depend on fibmalloc at
+all. Product's half is now what these trees can prove: scanning every `Cargo.toml` under the session root, the
+only edge onto these crates is internal (`fibmalloc-abi` -> `fibmalloc`).
+
+The convention questions the previous pass left open resolved as follows. E means *reachable and advertised*, so
+`extern "C"` and `GlobalAlloc` methods count and eleven rows moved. S is level-0 in `uc_slice_test.rs` specifically,
+so rows 11/12 cannot bank it from crust tests - and the legend now says the sharper thing: those two rows have no
+UC in `API-SPEC-sam.md` at all, so their S is ✗ for want of a scenario, not for want of a test. B is judged at the
+level the promise lives, which is why crust rows take crust evidence (four ABI mutation kills, two documented
+crust equivalences, one 10-point alignment matrix) rather than inheriting core's sweeps.
+
+D1 is **built and not ratified**. The code took options (a)+(b) while the decision stays open, and §3.2 says an
+agent should not pick it, so `API-SPEC-sam.md` got the implementation state recorded and the decision left alone.
