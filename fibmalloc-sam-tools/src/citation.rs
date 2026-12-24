@@ -3043,9 +3043,9 @@ pub fn widest_cell(row: &str) -> Option<usize> {
 
 /// True when a colon at `at` begins a bare coordinate rather than a time, a port, or a named cluster.
 ///
-/// `arena.rs:26`, `23:33Z` and `https://host:8443/` are all excluded: the first is a named cluster that
-/// `parse_clusters` already reports, the others are clock times and URLs. Only a colon at the start of a token
-/// reads as a coordinate continuation.
+/// A file token followed by colon-digits, a clock time, and a URL authority are all excluded: the first is a
+/// named cluster `parse_clusters` already reports, the others are times and ports. Only a colon at a token start
+/// reads as a continuation. Shapes are named, not written out: this crate's sources are scanned by their own screen.
 fn colon_is_bare(text: &str, at: usize) -> bool {
     match at.checked_sub(1).map(|j| text.as_bytes()[j]) {
         None => true,
