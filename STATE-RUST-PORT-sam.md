@@ -1671,3 +1671,28 @@ from `rg -n '^fn ' <test file>` in the same session you cite it, take a line cou
 and take a claim about what a screen sees from a screen run, never from which files you believe it reads. A
 `rg -c` that returns 0 on a flag the tool does not have is not a measurement: my first attempt here used
 `--show` with no value and `--all`, which does not exist, and read the resulting silence as "not in corpus".)
+
+### 24 Dec 01:33Z: the 720/583 pair above is superseded by 719/582, and the cause was mine
+
+Not a rewrite of the paragraph above, which was a true reading of the tree at 01:08Z. Two coordinates that
+this round's own work left behind were retired, and both were soft, so no run failed over either:
+
+1. `citation.rs:1066` cited in `docs-sam/citation-runs-sam.md`. The file grew twice since the number was
+   taken and line 1066 holds a closing brace, so the anchor missed. Replaced with `read_provenance`, which
+   cannot drift when lines are inserted above it.
+2. A doc comment in `fibmalloc-sam-tools/src/citation.rs` that illustrated the bare-coordinate exclusion by
+   spelling out one named file and line. `Repo::open` puts that crate in the scanned corpus, so the screen
+   parsed the example as a reference and raised `ANCHOR_MISS` on it. The comment now names the shapes in
+   words. This one was *added* by the README-gate round, which is why the same board read 720, then 721,
+   then 719 within ninety minutes.
+
+Post-repair sweep, one run, from `rs-fibmalloc`: `hard=0 soft=719` with `findings=719 out_of_range=0
+unresolved=0 unvendored=119 external=18 anchor_miss=582`, so the two-bucket total closes (582+119+18=719) and
+only `anchor_miss` moved. Quote is unchanged at `4319 citations / out_of_range=0 / 262 spans / 18 mismatches`
+and the register at `violations=0 left=0 macro_in_sync=true attached=true`, which is the check that the repair
+did not disturb anything else. `files=92`, `coords` 3346.
+
+The generalisable part: a screen that reads its own source tree audits its comments, and a soft kind is the
+worst place for a self-inflicted finding to land, because it can only ever show up as an unexplained number in
+a summary. If a soft counter moves and nobody can say why, look for a coordinate-shaped example written by the
+change that moved it.
