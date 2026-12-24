@@ -1759,3 +1759,18 @@ witness "still described the pre-UC-09 suite". The witness line does re-measure 
 asserting the old figure as current. What was actually stale was the README's reproduce step, which told a reader
 to expect "8 passed / 1 ignored" - a correct run would have looked like a failure. That comment now reads
 "9 passed / 0 ignored".
+
+13.6 Verification, 01:27Z. A full whole-board run (`run-gates-sam.sh full`, log kept at
+`~/.jcode/scratch/fib-gates-vs-final.log`) reports `GATES: all passed` and
+`PIPELINE_COMPLETE test=0 clippy=0 release=0 linker=0 clippy_cold=0 doc=0 features=0 fmt=0 footprint=0 banner=0
+citations=0 citations_checked=4340 cite_selftest=0 bare_citations=0 bare_checked=5509 bare_files=60 orphan=0
+pins=0 coordination=0 collisions=0 gate_tests=0 gate_tests_passed=363 gate_clippy=0 gate_fmt=0` at
+0396faf / 8a3546f. It was run against the committed tree rather than the working tree, so the numbers above are
+the numbers this revision produces. Nothing in the rescore depended on the run: rows 11 and 12 moved on
+inspection of the shipped surface, and the run is the check that the rescore did not break the board.
+
+One environment note worth keeping: `/mnt/rust-ramdisk` was absent when this session started, which is the target
+dir every gate in this family writes to. It is a tmpfs with no `fstab` entry and no systemd unit, so it does not
+survive a reboot, and a cold run without it fails in ways that look like test failures rather than like a missing
+mount. Remounted with `mount -t tmpfs -o size=24G,uid=$(id -u),gid=$(id -g),mode=755 rust-ramdisk /mnt/rust-ramdisk`
+and the target dir recreated. The absence of persistence is a real trap for the next lane.
