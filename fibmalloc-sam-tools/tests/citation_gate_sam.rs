@@ -1641,3 +1641,123 @@ fn shift_refuses_no_change_and_untracked_sites_sam() {
     );
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---------------------------------------------------------------------------
+// README policy: the owner's ruling of 2026-12-24, encoded.
+//
+// A README states how to use the library, how to test it, and what is done and not done. It carries no citation
+// coordinates and no evidence prose. Both halves were violated at once, in the same table, and the evidence half
+// was also the cause of a rendering complaint (rows that wrapped many lines tall), which is why a rule about
+// noise has a width clause in it.
+// ---------------------------------------------------------------------------
+
+/// The two READMEs the policy applies to, resolved from this crate's manifest directory.
+///
+/// Deliberately not a `SKIP`: a path that fails to resolve would otherwise read as a clean sweep, which is the
+/// exact shape of false green this repository keeps having to relearn.
+fn readme_pair_sam() -> (PathBuf, PathBuf) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    (
+        root.join("README.md"),
+        root.join("rs-fibmalloc").join("README.md"),
+    )
+}
+
+/// Width budget for a dashboard row. Measured, not chosen: the score-row cells that broke the layout were 453,
+/// 639 and 702 characters; the widest score-row cell in either README after the repair is 44. 200 sits far from
+/// both so a normal capability name passes and a sentence does not.
+const README_CELL_LIMIT: usize = 200;
+
+#[test]
+fn gate_readme_policy_holds_in_the_real_tree_sam() {
+    let (ws, lib) = readme_pair_sam();
+    for path in [ws, lib] {
+        assert!(path.exists(), "README not found at {}", path.display());
+        let v = citation::readme_violations(&path, README_CELL_LIMIT).expect("read README");
+        assert!(
+            v.is_empty(),
+            "README {} breaks the citation policy: {:?}",
+            path.display(),
+            v.iter()
+                .map(|x| format!("{} {} {}", x.line, x.kind, x.detail))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn gate_readme_policy_detects_a_planted_coordinate_sam() {
+    let root = synth_repo_sam("readme", &[("docs-sam/target.rs", 40)]);
+    let path = root.join("README.md");
+    std::fs::write(&path, "call `target.rs:24` for the details\n").expect("write readme");
+    let v = citation::readme_violations(&path, README_CELL_LIMIT).expect("read");
+    assert_eq!(v.len(), 1, "planted coordinate missed: {v:?}");
+    assert_eq!(v[0].kind, citation::ReadmeBreach::Coordinate);
+    assert_eq!(v[0].line, 1);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn gate_readme_policy_detects_a_bare_continuation_sam() {
+    let root = synth_repo_sam("readmebare", &[("docs-sam/target.rs", 40)]);
+    let path = root.join("README.md");
+    // No file name in front of `:1185`, so this is the shape that attributes to the last named file and then
+    // range-checks against the wrong one. It must be caught even though no cluster names a file.
+    std::fs::write(&path, "`target.rs:12` then a bare `:1185`-`:1217` range\n").expect("write");
+    let v = citation::readme_violations(&path, README_CELL_LIMIT).expect("read");
+    let kinds: Vec<String> = v.iter().map(|x| x.kind.to_string()).collect();
+    assert!(
+        kinds.iter().any(|k| *k == "bare-coordinate"),
+        "bare continuation not flagged: {v:?}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn gate_readme_policy_ignores_times_urls_and_ports_sam() {
+    let root = synth_repo_sam("readmenon", &[]);
+    // `synth_repo_sam` only mkdirs for the files it is handed, so with an empty list the root itself
+    // does not exist yet. Create it rather than teach the helper a case it was never meant to cover.
+    std::fs::create_dir_all(&root).expect("mkdir root");
+    let path = root.join("README.md");
+    std::fs::write(
+        &path,
+        "swept 23:33Z at https://example.invalid:8443/x and 11:40 local\n",
+    )
+    .expect("write");
+    let v = citation::readme_violations(&path, README_CELL_LIMIT).expect("read");
+    assert!(
+        v.is_empty(),
+        "clock time or port read as a coordinate: {v:?}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn gate_readme_policy_flags_a_wide_score_row_only_sam() {
+    let root = synth_repo_sam("readerow", &[]);
+    // `synth_repo_sam` only mkdirs for the files it is handed, so with an empty list the root itself
+    // does not exist yet. Create it rather than teach the helper a case it was never meant to cover.
+    std::fs::create_dir_all(&root).expect("mkdir root");
+    let path = root.join("README.md");
+    let long = "x".repeat(300);
+    std::fs::write(
+        &path,
+        format!(
+            "| # | Capability | M | E | S | B | % |\n|---|---|---|---|---|---|---|\n| 1 | allocate | \u{2713} | \u{2717} | \u{2713} | \u{2713} | **{long}** |\n| Doc | Notes |\n|---|---|\n| usage | {long} |\n"
+        ),
+    )
+    .expect("write");
+    let v = citation::readme_violations(&path, README_CELL_LIMIT).expect("read");
+    let wide: Vec<u32> = v
+        .iter()
+        .filter(|x| x.kind == citation::ReadmeBreach::WideCell)
+        .map(|x| x.line)
+        .collect();
+    // Line 3 is the score row carrying the oversized cell. Line 6 is the same text in a navigation table, which
+    // the policy wants to allow: prose belongs in a doc map, just not in a dashboard. My first draft of this
+    // assertion said line 5, which is the separator of that second table - the fixture is numbered from the
+    // header, and the failure message showed the engine had it right and I did not.
+    assert_eq!(wide, vec![3], "width rule hit the wrong rows: {v:?}");
+    std::fs::remove_dir_all(&root).ok();
+}

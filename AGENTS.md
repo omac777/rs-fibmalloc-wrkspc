@@ -496,7 +496,11 @@ Lessons from replacing the frozen `quote_mismatch=104` pin (2026-12-21). All of 
   cheap disambiguation is to match on content rather than count: `grep -n '^| 4 | shrink' README.md` returns 26
   in both the old and the new tree (the leading `|` is literal in BRE; do not write `^\| 4 \|`, which with BRE
   alternation matches every line and I had to delete that from this very entry), and the table is row N at line
-  22+N. The general shape worth remembering: a
+  22+N. **That last clause was a property of one tree, not a rule, and it is now false in both READMEs it could
+  mean.** Re-measured 24 Dec: the workspace dashboard moved to `25 + N` when the two evidence columns left the
+  table, and the library README is `33 + N` in the same tree, so the same phrase `| 4 | shrink` sits on line 29
+  and line 37 depending on which file a bare `README.md` resolves to. The content match survives; the arithmetic
+  does not, and there is nothing to infer the offset from. The general shape worth remembering: a
   `-U0` hunk `@@ -L,C` covers lines L through L+C-1, and a count of 2 is easy to misread as a single line while
   half-expecting to find a mistake.
 - **When I go to fix a phrase and rg cannot find it, that is a finding about my notes, not a no-op.** The

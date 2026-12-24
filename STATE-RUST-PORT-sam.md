@@ -1622,11 +1622,52 @@ screen 59 files / 5497 citations / 0 range failures. (First draft quoted `hard=0
 binary, which prints a work-count line rather than the summary. The summary row is the `hard=` / `soft=` line, and
 that is what is quoted now.)
 
-README gained a `## Citations and the register` section.
-The insert starts at what was HEAD line 142 (`## License`), so the library README's own inbound citations to lines 25,
-26 and 36 are unaffected; it is 149 -> 188 lines after the semantics correction, and the register rows that name
-`README.md:214` and `:231` resolve
-to upstream's 404-line README, which holds both. (Self-check: my first draft of this paragraph named five tests, two of
-which did not exist and one of which I had paraphrased into a different test. Rule for anyone appending here: take a
-test name from `rg -n '^fn ' <test file>` in the same session you cite it, never from the summary of the session that
-wrote it.)
+README and the register: added, then moved out at the owner's instruction.
+The section first went into `rs-fibmalloc/README.md` as `## Citations and the register`, inserted at what was HEAD
+line 142 (`## License`) so inbound citations to lines 25, 26 and 36 stayed put, growing the file 149 -> 188. **The
+owner then restated the policy this session had been missing: a README carries how to use the library, how to test
+it, and the progress dashboard - and nothing else, no citation material and no coordinates.** So the section is
+removed again, so the only change left against `7a802d7` is one doc-table row (line 140) that lists the new evidence
+file, edited **in place** so the file still holds 149 lines and the inbound citations to lines 25, 26 and 36 cannot
+move. Verified with `git diff 7a802d7 -- README.md`, which prints exactly that one hunk - not by counting. Its
+substance now lives in `docs-sam/citation-runs-sam.md`, appended after the
+last existing line (398 -> **426**) so the one inbound line citation into that file at `:196` stays valid.
+
+The same rule caught a second violation that predates this session: the workspace README's dashboard carried three
+coordinates (`region.rs:431`, `arena.rs:2313`, `config.rs:402`) plus a bare `:1185`-`:1217` range in the evidence
+columns of rows 3 and 4. Those columns also caused the tall-row rendering the owner had asked about. Both are fixed
+by the same move: the table is seven columns, and the evidence text went verbatim into a new dedicated file,
+`docs-sam/fibmalloc-progress-evidence-sam.md` (**65** lines, stamped, linked from the library README's doc table
+in place so that file still holds 149). Workspace README 121 -> **113** lines, with **zero** coordinates and zero
+bare `:NN` continuations, confirmed by `rg -o '[A-Za-z0-9_.-]+\.(rs|md|hpp|py|sh|toml):[0-9]+'` returning no
+match on both READMEs.
+
+Moving prose out of the workspace README into `docs-sam` changed what the screens can see, and it found two real
+defects that had been hiding. Out of corpus, the coordinates were unchecked; in corpus they were not:
+
+- `:1185`-`:1217` was a **bare** range with no file name before it, so it attributed to the last named file,
+  `config.rs`, which is 688 lines. Quote screen: `QUOTE_MISMATCH ... config.rs:402 [return] not on or near that
+  line`, and the count went 18 -> **20**. Fixed by naming the target: `arena.hpp:1185`-`:1217`. The claim was then
+  verified against upstream rather than trusted - `sed -n '1185,1217p' src/arena.hpp | rg -c 'return'` = **7**,
+  1185 is the `resize` signature, and 1202 is the `return nullptr` inside the redzone branch that
+  `if constexpr (!REDZONE)` makes dead, which is exactly what the sentence says.
+- `region.rs:431`-`:457` was an `AnchorMiss`: the span holds none of the tokens the prose names. `region::back`
+  starts at `region.rs:420` and `va::carve_reserved` is at `:429`, so the range now reads `region.rs:420`-`:457`
+  and the sentence names `carve_reserved`. That is a corrected coordinate, not a loosened check.
+
+After both fixes every counter is back at its certified value and one file is added: citation `files=92 coords=3345
+hard=0 soft=720 anchor_miss=583 out_of_range=0 drift=0` (files 91 -> 92 and coords 3338 -> 3345 **because** the new
+file is scanned and carries **7** coordinate forms - five named plus the two bare continuations `:457` and `:1217`
+- the corpus grew, it did not lose reach), quote `4319 citations,
+out_of_range=0, 262 spans, 18 mismatches` (spans and mismatches back to the certified pair; citations 4301 -> 4319
+from the added prose, which AGENTS section 10 says moves with every doc edit), bare `60 files / 5504 citations / 0
+range failures` (59 -> 60 for the same reason), register `violations=0 left=0 macro_in_sync=true attached=true`.
+
+(Self-check, twice on me in one hour: my first draft of this section named five tests, two of which did not exist,
+and I wrote "this file carries inbound line citations, so it waits for an owner ruling" about the workspace README
+without checking - five minutes later I falsified it myself, every `README.md:NN` in the tree resolves to upstream,
+to the library README, or to a `citation_gate_sam.rs` fixture. Rule for anyone appending here: take a test name
+from `rg -n '^fn ' <test file>` in the same session you cite it, take a line count from `wc -l` in the same session,
+and take a claim about what a screen sees from a screen run, never from which files you believe it reads. A
+`rg -c` that returns 0 on a flag the tool does not have is not a measurement: my first attempt here used
+`--show` with no value and `--all`, which does not exist, and read the resulting silence as "not in corpus".)

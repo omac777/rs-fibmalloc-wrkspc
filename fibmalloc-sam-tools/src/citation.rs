@@ -2968,3 +2968,157 @@ pub fn shift(repo: &Repo, target_rel: &Path, baseline: &str, apply: bool) -> Res
     }
     Ok(out)
 }
+
+/// Which half of the README policy a line breaks.
+///
+/// The owner's ruling, 2026-12-24: a README states how to use the library, how to test it, and what is done and
+/// not done. Nothing else. Two mechanically checkable prohibitions follow: no citation coordinates, and no table
+/// cell carrying evidence prose.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ReadmeBreach {
+    /// A `file.ext:NN` coordinate the citation screens would treat as a live reference.
+    Coordinate,
+    /// A bare `:NNNN` continuation with no file name in front of it. The dangerous one: it attributes to whichever
+    /// file was named last, so a range check passes against a file the prose never mentioned.
+    BareCoordinate,
+    /// A table cell long enough to wrap, which is what made the dashboard rows render many lines tall.
+    WideCell,
+}
+
+impl fmt::Display for ReadmeBreach {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ReadmeBreach::Coordinate => "coordinate",
+            ReadmeBreach::BareCoordinate => "bare-coordinate",
+            ReadmeBreach::WideCell => "wide-cell",
+        })
+    }
+}
+
+/// One README line that breaks the policy, carrying enough text to fix it without reopening the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadmeViolation {
+    pub line: u32,
+    pub kind: ReadmeBreach,
+    pub detail: String,
+}
+
+/// True for a table row that scores something, i.e. one carrying a cleared/partial/absent gate glyph.
+///
+/// The width rule is deliberately scoped to these rows. The owner's complaint was that dashboard rows rendered many
+/// lines tall, and the cause is a score row carrying an evidence sentence: a row that is mostly single-character
+/// columns gets a minimum width pinned by one long cell. Navigation and doc-map tables in the same READMEs are
+/// *meant* to hold prose, so a limit that applied to every table would reject content the policy asks for.
+pub fn is_score_row(row: &str) -> bool {
+    row.contains('\u{2713}') || row.contains('\u{2717}') || row.contains('\u{00bd}')
+}
+
+/// The longest table cell on a markdown row, in characters, or `None` if the line is not a row.
+///
+/// Cell length, not column count times width, is the load-bearing number: a column cannot be narrower than its
+/// longest unbreakable token, so a long cell is the one that wraps, and a wrapped cell is the tall row. Measured
+/// on this tree at the time of writing: the score-row cells that caused the complaint were 453, 639 and 702
+/// characters, and after the repair the widest score-row cell is 41 in the workspace README and 44 in the library
+/// one. A separator row reports zero.
+pub fn widest_cell(row: &str) -> Option<usize> {
+    let trimmed = row.trim();
+    if trimmed.len() < 3 || !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+        return None;
+    }
+    // `|a|b|`.split('|') is ["", "a", "b", ""]: drop exactly the two phantom ends, keep real empty cells because
+    // an empty cell still occupies a column.
+    let parts: Vec<&str> = trimmed.split('|').skip(1).collect();
+    let cells: Vec<&str> = parts[..parts.len() - 1].iter().map(|c| c.trim()).collect();
+    if cells.is_empty() {
+        return None;
+    }
+    if cells
+        .iter()
+        .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+    {
+        return Some(0);
+    }
+    Some(cells.iter().map(|c| c.chars().count()).max().unwrap_or(0))
+}
+
+/// True when a colon at `at` begins a bare coordinate rather than a time, a port, or a named cluster.
+///
+/// `arena.rs:26`, `23:33Z` and `https://host:8443/` are all excluded: the first is a named cluster that
+/// `parse_clusters` already reports, the others are clock times and URLs. Only a colon at the start of a token
+/// reads as a coordinate continuation.
+fn colon_is_bare(text: &str, at: usize) -> bool {
+    match at.checked_sub(1).map(|j| text.as_bytes()[j]) {
+        None => true,
+        Some(ch) => {
+            !(ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'/' | b'-' | b'_' | b':' | b')'))
+        }
+    }
+}
+
+/// Check one README against the owner's policy.
+///
+/// Coordinates are found with [`parse_clusters`], the same grammar the screens use, deliberately: the policy is
+/// that an author writes no coordinate in a README at all, so the gate has to reject exactly the forms the screens
+/// would act on. Where [`crate::quote::unexplained_verdicts`] keeps a weaker substring test so it can see a
+/// mis-parsing screen, sharing the grammar here is the point rather than a shortcut.
+pub fn readme_violations(path: &Path, cell_limit: usize) -> io::Result<Vec<ReadmeViolation>> {
+    let lines = read_lines(path)?;
+    let mut out = Vec::new();
+    for (i, text) in lines.iter().enumerate() {
+        let line = (i + 1) as u32;
+        if text.contains(IGNORE_MARKER) {
+            continue;
+        }
+        let site = Site {
+            path: path.to_path_buf(),
+            line,
+            text: text.clone(),
+        };
+        for c in parse_clusters(text, site) {
+            out.push(ReadmeViolation {
+                line,
+                kind: ReadmeBreach::Coordinate,
+                detail: format!(
+                    "{}:{}",
+                    c.qualified,
+                    c.lines()
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            });
+        }
+        let mut start = 0usize;
+        while let Some(pos) = text[start..].find(':') {
+            let at = start + pos;
+            start = at + 1;
+            if !colon_is_bare(text, at) {
+                continue;
+            }
+            let digits = text[at + 1..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
+            if digits >= 3 {
+                out.push(ReadmeViolation {
+                    line,
+                    kind: ReadmeBreach::BareCoordinate,
+                    detail: format!(":{}", &text[at + 1..at + 1 + digits]),
+                });
+            }
+        }
+        if is_score_row(text) {
+            if let Some(w) = widest_cell(text) {
+                if w > cell_limit {
+                    out.push(ReadmeViolation {
+                        line,
+                        kind: ReadmeBreach::WideCell,
+                        detail: format!("{w}-char cell > {cell_limit}"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
