@@ -3109,14 +3109,14 @@ pub fn readme_violations(path: &Path, cell_limit: usize) -> io::Result<Vec<Readm
             }
         }
         if is_score_row(text) {
-            if let Some(w) = widest_cell(text) {
-                if w > cell_limit {
-                    out.push(ReadmeViolation {
-                        line,
-                        kind: ReadmeBreach::WideCell,
-                        detail: format!("{w}-char cell > {cell_limit}"),
-                    });
-                }
+            // The limit rides in the `filter` so this is one `if let` rather than a nested pair, which
+            // `-D clippy::collapsible_if` rejects.
+            if let Some(w) = widest_cell(text).filter(|w| *w > cell_limit) {
+                out.push(ReadmeViolation {
+                    line,
+                    kind: ReadmeBreach::WideCell,
+                    detail: format!("{w}-char cell > {cell_limit}"),
+                });
             }
         }
     }
