@@ -30,7 +30,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |5|zeroed allocation (`calloc`)|✓|✓|✓|✓|**100**|
 |6|aligned allocation (the 5 C entry points)|✓|✓|✓|✓|**100**|
 |7|heap introspection (`musage`-style)|✓|✓|✓|✓|**100**|
-|8|pre-warm a worker before a hot loop|½|✓|½|✗|**50**|
+|8|pre-warm a worker before a hot loop|✓|✓|✓|✓|**100**|
 |9|hand the memory back (teardown)|✓|✓|✓|✓|**100**|
 |10|free from another thread|½|✗|✗|✗|**13**|
 |11|be the process allocator (`GlobalAlloc`)|✓|✓|✗|½|**63**|
@@ -54,8 +54,17 @@ module - union 17 of 20 killed by at least one battery (the matrix alone kills 1
 scenario batteries cannot see an unback or unmap that still clears the field), the other three core edits measured
 equivalences (`release_spare skips the owner gate`, `release_spare runs regardless of HOT`, `drop_spare releases an
 empty spare too`), `bad=0`, `skipped=0`, `masked=0`, and `restored=yes` in every recorded report, which
-`teardown_union_closes_the_row_sam` reads back. The work now is
-rows 8, 10-14: filling the missing S and B columns with tests, not with
+`teardown_union_closes_the_row_sam` reads back. Row 8 is closed the same way: five `prewarm-*` rounds sweep the 20
+distinct pre-warm edits - the twelve `Arena::boot`/`reserve_run`/`allocate` auto-boot edits through the arena unit
+tests, the level-0 scenario, and the level-1 matrix; six byte-budget edits inside the extracted
+`initial_windows(bytes)` curve through the config module; two `Heap::boot` route edits through the facade - union 16
+of 20 killed by at least one battery (the matrix alone kills 9, and is the only battery that kills `boot ignores the
+memo flag`, because after a first successful boot both provisioning loops sit at their bounds so re-entering them is
+invisible to a unit or scenario read), the other four measured equivalences (`boot skips the owner gate`, two demand
+`[equiv]`s sharing the all-zero `CLASS_DEMAND`, `zero-budget guard replaced with a value-equal form`), `bad=0`,
+`skipped=0`, `masked=0`, and `restored=yes` in every recorded report, which `prewarm_union_closes_the_row_sam` reads
+back. The work now is
+rows 10-14: filling the missing S and B columns with tests, not with
 prose.
 
 ## How to verify
