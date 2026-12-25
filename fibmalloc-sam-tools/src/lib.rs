@@ -56,3 +56,7 @@ pub mod mutate_rounds_prewarm;
 /// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_zeroed;
+/// Row 13: the hand-authored BATCH rounds over `Arena::push` and the facade's `balloc_in` / `fetch_in` /
+/// `retire_in` / `pointer_to_grant`, kept out of the generated catalogue for the same reason as the other hand
+/// rows. See the module docs.
+pub mod mutate_rounds_batch;
