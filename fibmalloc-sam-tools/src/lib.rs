@@ -44,6 +44,10 @@ pub mod mutate_rounds_resize;
 /// the ledger writers, the facade's payload arithmetic, and the shim's C conventions - kept out of the
 /// generated catalogue until the sweep has been measured. See the module docs.
 pub mod mutate_rounds_usage;
+/// Row 9: the hand-authored TEARDOWN rounds over `Arena::teardown` / `Arena::release_spare` /
+/// `ArenaState::drop_spare` / `impl Drop for Arena` and the `Heap::release_spare` route, kept out of the
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_teardown;
 /// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
-/// generated catalogue for the same reason as the other three. See the module docs.
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_zeroed;

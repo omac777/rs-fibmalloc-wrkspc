@@ -31,7 +31,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |6|aligned allocation (the 5 C entry points)|✓|✓|✓|✓|**100**|
 |7|heap introspection (`musage`-style)|✓|✓|✓|✓|**100**|
 |8|pre-warm a worker before a hot loop|½|✓|½|✗|**50**|
-|9|hand the memory back (teardown)|✓|✓|✓|✗|**75**|
+|9|hand the memory back (teardown)|✓|✓|✓|✓|**100**|
 |10|free from another thread|½|✗|✗|✗|**13**|
 |11|be the process allocator (`GlobalAlloc`)|✓|✓|✗|½|**63**|
 |12|replace `libc` symbols for C programs|✓|✓|✗|½|**63**|
@@ -48,8 +48,14 @@ heap-introspection edits against the arena unit tests, the level-0 scenario, the
 facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
 measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
 `masked=0`, and `restored=yes` in every recorded report under `fibmalloc-sam-tools/evidence-sam/`, which
-`usage_union_closes_the_row_sam` reads back. The work now is
-rows 8-14: filling the missing S and B columns with tests, not with
+`usage_union_closes_the_row_sam` reads back. Row 9 is closed the same way: four `teardown-*` rounds sweep the 20
+distinct hand-back edits against the arena unit tests, the level-0 scenario, the level-1 matrix, and the facade
+module - union 17 of 20 killed by at least one battery (the matrix alone kills 15, because the field-read unit and
+scenario batteries cannot see an unback or unmap that still clears the field), the other three core edits measured
+equivalences (`release_spare skips the owner gate`, `release_spare runs regardless of HOT`, `drop_spare releases an
+empty spare too`), `bad=0`, `skipped=0`, `masked=0`, and `restored=yes` in every recorded report, which
+`teardown_union_closes_the_row_sam` reads back. The work now is
+rows 8, 10-14: filling the missing S and B columns with tests, not with
 prose.
 
 ## How to verify

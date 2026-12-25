@@ -1,0 +1,62 @@
+round: teardown-core
+profile: test(dev)
+cargo: test -p fibmalloc-core --lib -- release_spare_drops_the_retained_mapping account_stores_the_value_it_is_given purge_forwards_recycle_to_the_discard
+total: 18
+masked: 0
+verdict	teardown drops the release leg	SURVIVED	teardown
+verdict	teardown drains only the head window	SURVIVED	teardown
+verdict	teardown drains only the head dedicated range	SURVIVED	teardown
+verdict	teardown skips the standby arm	SURVIVED	teardown
+verdict	standby backing is never unbacked	SURVIVED	teardown
+verdict	standby descriptor is never unmapped	SURVIVED	teardown
+verdict	idle_window drains only the head	SURVIVED	teardown
+verdict	idle_window descriptor is never unmapped	SURVIVED	teardown
+verdict	idle_window unmap uses the Direct length	SURVIVED	teardown
+verdict	idle_direct drains only the head	SURVIVED	teardown
+verdict	idle_direct descriptor is never unmapped	SURVIVED	teardown
+verdict	release_spare skips the owner gate	SURVIVED	relspare
+verdict	release_spare runs regardless of HOT	SURVIVED	relspare
+verdict	release_spare never reaches drop_spare	KILLED-RUNTIME	relspare
+verdict	drop_spare clears the field but keeps the address	SURVIVED	dropspare
+verdict	drop_spare forgets to reset the field	KILLED-RUNTIME	dropspare
+verdict	drop_spare releases an empty spare too	SURVIVED	dropspare
+verdict	Drop never calls teardown	SURVIVED	drop
+
+SURVIVED        teardown drops the release leg (line 7449) tests ran, 3 ok GAP
+SURVIVED        teardown drains only the head window (line 7441) tests ran, 3 ok GAP
+SURVIVED        teardown drains only the head dedicated range (line 7452) tests ran, 3 ok GAP
+SURVIVED        teardown skips the standby arm (line 7461) tests ran, 3 ok GAP
+SURVIVED        standby backing is never unbacked (line 7466) tests ran, 3 ok GAP
+SURVIVED        standby descriptor is never unmapped (line 7470) tests ran, 3 ok GAP
+SURVIVED        idle_window drains only the head (line 7476) tests ran, 3 ok GAP
+SURVIVED        idle_window descriptor is never unmapped (line 7484) tests ran, 3 ok GAP
+SURVIVED        idle_window unmap uses the Direct length (line 7484) tests ran, 3 ok GAP
+SURVIVED        idle_direct drains only the head (line 7486) tests ran, 3 ok GAP
+SURVIVED        idle_direct descriptor is never unmapped (line 7490) tests ran, 3 ok GAP
+SURVIVED        release_spare skips the owner gate (line 6634) tests ran, 3 ok expected
+SURVIVED        release_spare runs regardless of HOT (line 6633) tests ran, 3 ok expected
+KILLED-RUNTIME  release_spare never reaches drop_spare (line 6636) 1 test(s) failed: arena::arena_test::release_spare_drops_the_retained_mapping
+SURVIVED        drop_spare clears the field but keeps the address (line 6042) tests ran, 3 ok GAP
+KILLED-RUNTIME  drop_spare forgets to reset the field (line 6043) 1 test(s) failed: arena::arena_test::release_spare_drops_the_retained_mapping
+SURVIVED        drop_spare releases an empty spare too (line 6038) tests ran, 3 ok expected
+SURVIVED        Drop never calls teardown (line 7556) tests ran, 3 ok GAP
+
+killed=2 survived=16 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=2 SURVIVED=16
+profile: test(dev)
+baseline: SURVIVED (tests ran, 3 ok)
+needs attention:
+  GAP teardown drops the release leg
+  GAP teardown drains only the head window
+  GAP teardown drains only the head dedicated range
+  GAP teardown skips the standby arm
+  GAP standby backing is never unbacked
+  GAP standby descriptor is never unmapped
+  GAP idle_window drains only the head
+  GAP idle_window descriptor is never unmapped
+  GAP idle_window unmap uses the Direct length
+  GAP idle_direct drains only the head
+  GAP idle_direct descriptor is never unmapped
+  GAP drop_spare clears the field but keeps the address
+  GAP Drop never calls teardown
