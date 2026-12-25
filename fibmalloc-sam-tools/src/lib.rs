@@ -48,6 +48,11 @@ pub mod mutate_rounds_usage;
 /// `ArenaState::drop_spare` / `impl Drop for Arena` and the `Heap::release_spare` route, kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_teardown;
+/// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
+/// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
+/// `initial_windows`, and the `Heap::boot` facade route, kept out of the generated catalogue for the same
+/// reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_prewarm;
 /// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_zeroed;
