@@ -1,0 +1,20 @@
+round: usage-abi
+profile: test(dev)
+cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process
+total: 4
+masked: 0
+verdict	ABI entry answers 0 for everything	KILLED-RUNTIME	cusable
+verdict	ABI entry null guard answers a page	KILLED-RUNTIME	cusable
+verdict	ABI trim reports the other convention	KILLED-RUNTIME	ctrim
+verdict	trim body emptied	SURVIVED	ctrim
+
+KILLED-RUNTIME  ABI entry answers 0 for everything (line 360) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  ABI entry null guard answers a page (line 355) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  ABI trim reports the other convention (line 373) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        trim body emptied (line 373) tests ran, 1 ok expected
+
+killed=3 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=3 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)

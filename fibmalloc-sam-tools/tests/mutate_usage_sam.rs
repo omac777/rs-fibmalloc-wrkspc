@@ -40,8 +40,8 @@
 //!   in `probe_labels_usage_sam.rs` writes each labelled edit into its file and asks `cargo check`), the label set is
 //!   pinned by name, and the reason each remaining one rests on is re-read from the source. A label whose basis has
 //!   been deleted is a claim about behaviour the contract no longer makes.
-//! * An omission is indistinguishable from an oversight unless it is checked, so the two candidate edits this row
-//!   deliberately does not make are pinned to the source facts that justify them.
+//! * An `[equiv]` label is a claim resting on source facts, not a result, so each premise is re-read from the
+//!   sources and a premise that stops holding fails the battery instead of leaving a survivor half-explained.
 
 use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_usage as usage;
@@ -177,10 +177,13 @@ fn usage_expectations_are_recorded_and_stated_sam() {
         .filter(|m| m.labels.equiv)
         .map(|m| m.name)
         .collect();
-    assert!(
-        equiv.is_empty(),
-        "no core edit is claimed equivalent; the release-side reservation confusion is observable because `back` \
-         rounds to a 2 MiB granule while the dedicated witnesses ask for 700,000 and 3,000,000 bytes: {equiv:?}"
+    assert_eq!(
+        equiv,
+        vec!["window lookup rounds the address down a page"],
+        "exactly one core edit is claimed equivalent, and it is the one the sweep measured SURVIVED on all three \
+         core batteries for an arithmetic reason, not a reachability one; the release-side reservation confusion \
+         stays a runtime claim because `back` rounds `reservation` to a 2 MiB granule while the dedicated \
+         witnesses ask 700,000 and 3,000,000 bytes: {equiv:?}"
     );
     assert!(
         usage::USAGE_FACADE_MUTANTS.iter().all(|m| !m.labels.equiv),
@@ -226,8 +229,10 @@ fn usage_expectations_are_recorded_and_stated_sam() {
 #[test]
 fn usage_labels_rest_on_what_the_source_says_sam() {
     let root = repo_root();
-    let arena = std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
-    let facade = std::fs::read_to_string(root.join("fibmalloc/src/lib.rs")).expect("facade readable");
+    let arena =
+        std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
+    let facade =
+        std::fs::read_to_string(root.join("fibmalloc/src/lib.rs")).expect("facade readable");
     let abi = std::fs::read_to_string(root.join("fibmalloc-abi/src/lib.rs")).expect("abi readable");
 
     // The edits the first draft labelled `[compile]` still attack the shapes they name, which is what makes them
@@ -292,6 +297,15 @@ fn usage_labels_rest_on_what_the_source_says_sam() {
         usage::USAGE_ABI.equivalence_names(),
         vec!["trim body emptied"],
         "exactly one shim edit is claimed equivalent"
+    );
+    assert_eq!(
+        usage::all()
+            .iter()
+            .map(|r| Mutant::count_equiv(r.mutants))
+            .sum::<usize>(),
+        4,
+        "four swept equivalence rows over two distinct edits: the page-rounding identity rides the core, scenario \
+         and matrix batteries, the trim body rides the child"
     );
 
     // The one equivalence: `malloc_trim`'s doc says the reclaim is not promised, so an emptied body and a
@@ -372,22 +386,19 @@ fn usage_mutant_names_are_unique_sam() {
     );
     for n in core {
         assert_eq!(
-            counts[n],
-            3,
+            counts[n], 3,
             "core edit {n:?} must ride exactly three batteries: unit, scenario, matrix"
         );
     }
     for n in facade {
         assert_eq!(
-            counts[n],
-            2,
+            counts[n], 2,
             "facade edit {n:?} must ride exactly two batteries: the facade pair and the C route"
         );
     }
     for m in usage::USAGE_ABI_MUTANTS {
         assert_eq!(
-            counts[m.name],
-            1,
+            counts[m.name], 1,
             "shim edit {:?} must appear in exactly one round, since only USAGE_ABI links that crate",
             m.name
         );
@@ -405,9 +416,9 @@ fn usage_anchors_are_unique_within_scope_sam() {
         for t in r.targets {
             let text = std::fs::read_to_string(root.join(r.files[t.file].path))
                 .expect("round file readable");
-            let span = t
-                .span(&text)
-                .unwrap_or_else(|e| panic!("round {} scope {:?} does not resolve: {e}", r.name, t.key));
+            let span = t.span(&text).unwrap_or_else(|e| {
+                panic!("round {} scope {:?} does not resolve: {e}", r.name, t.key)
+            });
             let body: String = text
                 .lines()
                 .skip(span.start_line - 1)
@@ -433,7 +444,8 @@ fn usage_anchors_are_unique_within_scope_sam() {
 #[test]
 fn usage_scope_separation_is_measured_not_assumed_sam() {
     let root = repo_root();
-    let arena = std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
+    let arena =
+        std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
     let abi = std::fs::read_to_string(root.join("fibmalloc-abi/src/lib.rs")).expect("abi readable");
 
     // Twice file-wide, so only the scope separates them. The mapped-bytes writers are *not* in this list: the
@@ -485,7 +497,9 @@ fn usage_mutants_all_apply_and_are_not_no_ops_sam() {
     for r in usage::all() {
         let view = r.select_targets(&[]);
         for m in &view.mutants {
-            let t = view.target(m.target).expect("every mutant names a scope that exists");
+            let t = view
+                .target(m.target)
+                .expect("every mutant names a scope that exists");
             let text = std::fs::read_to_string(root.join(r.files[t.file].path))
                 .expect("the file the mutant's target names is readable");
             let a = apply_mutant(&view, &text, m)
@@ -519,14 +533,14 @@ fn usage_filters_reach_their_own_battery_sam() {
     let surface = read("fibmalloc/tests/facade_surface_sam.rs");
     let child = read("fibmalloc/tests/abi_interpose_sam.rs");
     let global = read("fibmalloc/tests/global_allocator_sam.rs");
-    let has = |text: &str, f: &str| {
-        text.lines()
-            .any(|l| l.contains("fn ") && l.contains(f))
-    };
+    let has = |text: &str, f: &str| text.lines().any(|l| l.contains("fn ") && l.contains(f));
 
     // The unit battery is `usage-core`'s oracle; every one of its filters must be a real test there.
     for f in usage::USAGE_CORE.filters {
-        assert!(has(&unit, f), "core filter {f:?} matches no unit test in arena_test.rs");
+        assert!(
+            has(&unit, f),
+            "core filter {f:?} matches no unit test in arena_test.rs"
+        );
     }
     // And the same edits, judged by the two use-case levels, must reach only their own file.
     for f in usage::USAGE_SCENARIO.filters {
@@ -554,7 +568,10 @@ fn usage_filters_reach_their_own_battery_sam() {
         .lines()
         .filter(|l| l.trim_start().starts_with("fn uc06_"))
         .count();
-    assert!(cases >= 5, "the matrix holds {cases} cases; breadth needs a matrix");
+    assert!(
+        cases >= 5,
+        "the matrix holds {cases} cases; breadth needs a matrix"
+    );
 
     // The facade round spans two batteries, so each filter must resolve in one of them and every witness the row
     // cites must still be present.
@@ -565,7 +582,10 @@ fn usage_filters_reach_their_own_battery_sam() {
         );
     }
     assert!(
-        has(&facade, "heap_introspection_reports_the_payload_not_the_grant"),
+        has(
+            &facade,
+            "heap_introspection_reports_the_payload_not_the_grant"
+        ),
         "the payload-not-grant witness this row adds must exist in the facade's own module, since it is the only \
          exact equality that can see the offset subtraction"
     );
@@ -576,9 +596,16 @@ fn usage_filters_reach_their_own_battery_sam() {
             "route filter {f:?} matches no test in either process-level battery"
         );
     }
-    assert_eq!(usage::USAGE_ABI.filters.len(), 1, "the child is the shim's only oracle");
+    assert_eq!(
+        usage::USAGE_ABI.filters.len(),
+        1,
+        "the child is the shim's only oracle"
+    );
     for f in usage::USAGE_ABI.filters {
-        assert!(has(&child, f), "shim filter {f:?} matches no test in abi_interpose_sam.rs");
+        assert!(
+            has(&child, f),
+            "shim filter {f:?} matches no test in abi_interpose_sam.rs"
+        );
         assert!(
             !has(&facade, f),
             "shim filter {f:?} also matches a facade unit test, so cargo would stop at the lib target and the \
@@ -655,13 +682,23 @@ fn usage_witnesses_still_assert_what_the_claims_need_sam() {
         "the matrix no longer asserts buffer below footprint after a grant"
     );
     // Claim 2: positional class slots.
-    let cl = body(&unit, "total_usage_of_class_matches_the_position_in_upstream_s_table");
+    let cl = body(
+        &unit,
+        "total_usage_of_class_matches_the_position_in_upstream_s_table",
+    );
     assert!(
-        cl.contains("11") && cl.contains("22") && cl.contains("33") && cl.contains("44") && cl.contains("55"),
+        cl.contains("11")
+            && cl.contains("22")
+            && cl.contains("33")
+            && cl.contains("44")
+            && cl.contains("55"),
         "the class witness no longer fills all five slots with distinct values, so a table swap could survive it"
     );
     // Claim 3: the queries separate owners, and an interior byte is not a boundary.
-    let two = body(&unit, "size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s");
+    let two = body(
+        &unit,
+        "size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s",
+    );
     assert!(
         two.contains("b.state.size_of_alloc(ca.ptr)") && two.contains("0"),
         "the two-arena witness no longer asks the *other* arena about a live block"
@@ -672,9 +709,13 @@ fn usage_witnesses_still_assert_what_the_claims_need_sam() {
         "the extent witness no longer asks about an interior byte, which is the only measured zero for the \
          page-aligned-address confusion"
     );
-    let grid = body(&matrix, "uc06_pointer_queries_separate_every_answer_a_caller_can_ask");
+    let grid = body(
+        &matrix,
+        "uc06_pointer_queries_separate_every_answer_a_caller_can_ask",
+    );
     assert!(
-        grid.contains("shared_size_of_alloc") && grid.contains("is_valid_block")
+        grid.contains("shared_size_of_alloc")
+            && grid.contains("is_valid_block")
             && grid.contains("has_provenance"),
         "the grid no longer compares all five pointer queries, so the forwarding arms lose their oracle"
     );
@@ -691,7 +732,10 @@ fn usage_witnesses_still_assert_what_the_claims_need_sam() {
         "the whole-grant charge is no longer pinned to slot 4 by amount with every other slot held at 0, so \
          `whole-grant tier charge uses slot one` survives for want of an assertion"
     );
-    let de = body(&unit, "dedicated_grants_a_region_of_its_own_and_accounts_the_rounded_length");
+    let de = body(
+        &unit,
+        "dedicated_grants_a_region_of_its_own_and_accounts_the_rounded_length",
+    );
     assert!(
         de.contains("mapped_bytes.load(Ordering::Relaxed)")
             && de.contains("tier_bytes[4].load(Ordering::Relaxed)"),
@@ -703,7 +747,10 @@ fn usage_witnesses_still_assert_what_the_claims_need_sam() {
         "the release-side witness no longer pins both counters back to zero, so the release edits lose their oracle"
     );
     // Claim 5: payload not grant, and the C conventions.
-    let pay = body(&facade, "heap_introspection_reports_the_payload_not_the_grant");
+    let pay = body(
+        &facade,
+        "heap_introspection_reports_the_payload_not_the_grant",
+    );
     assert!(
         pay.contains("extent - offset"),
         "the payload witness no longer asserts the exact difference, which is the only equality that sees the \
@@ -726,36 +773,69 @@ fn usage_witnesses_still_assert_what_the_claims_need_sam() {
     );
 }
 
-/// Two candidate edits are deliberately not in the table, each for a reason written on the rounds. An omission is
-/// indistinguishable from an oversight unless it is pinned to the source fact that justifies it.
+/// An `[equiv]` label is a claim resting on source facts, and a claim that goes stale is worse than no claim: the
+/// sweep still prints `SURVIVED` and the row still books it as asserted-equivalent. Each label's premises are
+/// re-read from the sources here, so a premise that stops holding fails this test rather than quietly converting a
+/// proven equivalence into an unmeasured survivor. The direct liveness arm, which an earlier draft of this row
+/// claimed was unobservable, gets checked in the other direction: the edit is in the table, the source still has
+/// the `live` test it removes, and the witnesses that kill it are pinned by
+/// `usage_witnesses_still_assert_what_the_claims_need_sam`.
 #[test]
-fn usage_omissions_stay_true_sam() {
+fn usage_equiv_premises_stay_true_sam() {
     let root = repo_root();
-    let arena = std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
+    let arena =
+        std::fs::read_to_string(root.join("fibmalloc-core/src/arena.rs")).expect("core readable");
 
-    // (a) `extent`'s direct-arm `live` test cannot be attacked, because the release path unpublishes the region from
-    // the flat table before the byte could matter. If the port ever stops unsetting the entry, the arm becomes
-    // observable through the public queries and this round is missing an edit.
-    let view = usage::USAGE_CORE.select_targets(&["drop_direct"]);
-    let text = arena.clone();
-    let m = usage::USAGE_CORE
-        .mutants
-        .iter()
-        .find(|m| m.name == "footprint never released")
-        .expect("release-side edit");
-    let a = apply_mutant(&view, &text, m).expect("release edit applies");
+    // (a) The equivalence's premises, pinned. `window lookup rounds the address down a page` is labelled `[equiv]`
+    // because rounding the address down to a page before floor-dividing the offset by `FIB_UNIT` cannot change the
+    // quotient while `FIB_UNIT == PAGE_SIZE` and every region base is a multiple of `FIB_UNIT`. Both premises are
+    // source facts, and the label is only as good as them: if `FIB_UNIT` ever differs from `PAGE_SIZE`, or a region
+    // is mapped at an address that is not a multiple of `FIB_UNIT`, the mask changes answers and the sweep's
+    // SURVIVED row stops meaning what the label claims.
+    let config = std::fs::read_to_string(root.join("fibmalloc-core/src/config.rs"))
+        .expect("config readable");
     assert!(
-        !a.text.contains("mapped.saturating_sub(bytes)"),
-        "the release edit must remove the subtraction, not merely rewrite it: {:?}",
-        a.before
+        config.contains("pub const FIB_UNIT: usize = PAGE_SIZE;"),
+        "`FIB_UNIT` is no longer defined as `PAGE_SIZE`, so rounding an address down a page can change a unit \
+         index and the `[equiv]` label on `window lookup rounds the address down a page` is a claim about code \
+         that changed"
+    );
+    assert!(
+        arena.contains("let page = (p as usize).wrapping_sub(w.region.base as usize) / FIB_UNIT;"),
+        "the window lookup no longer floor-divides the offset by `FIB_UNIT`, so the equivalence edits nothing it \
+         claims"
+    );
+    // The third premise is the one that could silently break: `base % FIB_UNIT == 0`. It holds because every base
+    // reaches `w.region.base` through `va::carve_reserved`, whose offsets are granule multiples (`rounded` masks
+    // with `!SHEET_ALIGN_MASK`, `bump` advances by that rounded length, `reuse` returns `granule << \
+    // SHEET_ALIGN_LOG2`), or through the granule-trimmed outside path. Pinning the arithmetic is what fails loudly
+    // if a future carve hands back a page-only base.
+    let va = std::fs::read_to_string(root.join("fibmalloc-core/src/va.rs")).expect("va readable");
+    assert!(
+        va.contains("(bytes + SHEET_ALIGN_MASK) & !SHEET_ALIGN_MASK"),
+        "`va::rounded` no longer rounds reservations up to a whole granule, so a carved base could stop being a \
+         multiple of FIB_UNIT and the page-rounding equivalence would need re-deriving"
+    );
+    assert!(
+        va.contains("<< SHEET_ALIGN_LOG2"),
+        "`va::reuse` no longer hands out granule-indexed offsets, so the base-alignment premise of the \
+         page-rounding equivalence needs re-deriving"
     );
     assert!(
         arena.contains("d.live.load(Ordering::Acquire)"),
-        "extent's direct arm no longer tests `live`, so the omission's rationale describes code that is gone"
+        "extent's direct arm no longer tests `live`, so `direct extent answers the mapping, not the grant` \
+         attacks code that is gone and the witness added for it is measuring nothing"
     );
+
+    // The direct liveness claim, the other way round: the arm is attacked, so the witness that kills it must still
+    // be in the battery it was added to. `usage_witnesses_still_assert_what_the_claims_need_sam` re-reads the test
+    // bodies; this pins that the table still carries the edit, which an earlier draft of this file asserted away.
     assert!(
-        !arena.contains("released direct answers like a live one"),
-        "the unobservable arm must stay out of the tables, not be labelled"
+        usage::USAGE_CORE_MUTANTS
+            .iter()
+            .any(|m| m.name == "direct extent answers the mapping, not the grant"),
+        "the direct liveness edit left the table; the measured reason it is observable is documented above the \
+         tables, and leaving it out would hide a real arm behind an omission"
     );
 
     // (b) The C-signature edit is out of scope because `Target::body` has no scope for a type. Pinning the
@@ -788,20 +868,15 @@ fn usage_sweep_loop_classifies_canned_output_sam() {
                 "running 12 tests\ntest alpha ... FAILED\ntest result: FAILED. 9 passed; 3 failed\n".to_string()
             });
         }
-        let expected_kills = r
-            .mutants
-            .iter()
-            .filter(|m| !m.labels.equiv)
-            .count();
+        let expected_kills = r.mutants.iter().filter(|m| !m.labels.equiv).count();
         let expected_equiv = Mutant::count_equiv(r.mutants);
         let expected_compile = Mutant::count_compile(r.mutants);
-        let mut backend = Scripted::new(
-            &outs.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-        );
+        let mut backend = Scripted::new(&outs.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         let rep: Report = sweep(&view, &root, &Default::default(), &mut backend);
         assert_eq!(rep.total, r.mutants.len(), "round {}", r.name);
         assert_eq!(
-            rep.killed, expected_kills,
+            rep.killed,
+            expected_kills,
             "round {}: canned kills: {}",
             r.name,
             rep.summary_line()
@@ -815,7 +890,12 @@ fn usage_sweep_loop_classifies_canned_output_sam() {
             "the equivalence assertion count for the {} round",
             r.name,
         );
-        assert_eq!(rep.unexpected_kills, Vec::<String>::new(), "round {}", r.name);
+        assert_eq!(
+            rep.unexpected_kills,
+            Vec::<String>::new(),
+            "round {}",
+            r.name
+        );
         assert!(rep.restored, "the sweep must leave the tree clean");
         let killed_compile = rep
             .rows
@@ -834,7 +914,11 @@ fn usage_sweep_loop_classifies_canned_output_sam() {
             "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; measured\n",
         ]);
         let rep = sweep(&view, &root, &Default::default(), &mut backend);
-        assert_eq!(rep.killed, 0, "round {}: a zero-test run is not a kill", r.name);
+        assert_eq!(
+            rep.killed, 0,
+            "round {}: a zero-test run is not a kill",
+            r.name
+        );
         assert!(
             rep.invalid > 0 || rep.gaps.len() + rep.equivalences.len() == r.mutants.len(),
             "round {}: a vacuous sweep must be visible as invalid or as an asserted equivalence, not as a clean \
@@ -848,6 +932,14 @@ fn usage_sweep_loop_classifies_canned_output_sam() {
 
 /// Shared sweep body: lease, preconditions, one round, byte-exact restore asserted whatever it measured. Same
 /// discipline as `mutate_align_sam.rs`, including the shared lease file, so two whole-tree sweeps cannot interleave.
+///
+/// The pass criterion is the union across the batteries, not this round alone, which is the row-6 convention
+/// (`mutate_rounds_align.rs` records three rounds where one edit survived and names the battery that killed it).
+/// Each report is written to `evidence-sam/` so `usage_union_closes_the_row_sam` can read all six back and check
+/// that every distinct edit is killed somewhere, labelled with a premise, or a gap. Asserting `gaps.is_empty()`
+/// per round instead would demand what row 6 does not: that each battery independently see every edit, which
+/// reachability says it cannot - a matrix-only shape or a child-only convention cannot kill what its battery
+/// never asks about.
 fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &str) {
     if !full_sweeps_enabled() {
         eprintln!(
@@ -857,7 +949,10 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
         return;
     }
     if !round_selected(r.name) {
-        eprintln!("skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}", r.name);
+        eprintln!(
+            "skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}",
+            r.name
+        );
         return;
     }
     let root = repo_root();
@@ -868,7 +963,9 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
             let path = root.join(f.path);
             let before = std::fs::read(&path).expect("round file readable");
             assert!(
-                !before.windows(b"// mutated:".len()).any(|w| w == b"// mutated:"),
+                !before
+                    .windows(b"// mutated:".len())
+                    .any(|w| w == b"// mutated:"),
                 "{} already carries a mutation marker; another sweep owns this tree",
                 f.path
             );
@@ -894,6 +991,11 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
     let view = r.select_targets(&opts.targets.iter().map(|s| s.as_str()).collect::<Vec<_>>());
     let report: Report = sweep(&view, &root, &opts, runner);
     eprint!("{}", report.text());
+    let evidence = evidence_text(r, runner, &report);
+    // Written before the checks, so a sweep that measures something awkward still leaves its report behind for the
+    // union test and for whoever reads it next; discarding the evidence of a failure is how a row ends up argued
+    // instead of measured.
+    write_evidence(r.name, &evidence);
 
     for (path, before) in &originals {
         let after = std::fs::read(path).expect("round file readable");
@@ -906,23 +1008,297 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
     }
     let _ = std::fs::remove_file(&lease);
     assert_eq!(report.total, r.mutants.len(), "the report saw every mutant");
-    // The row-7 claim is that nothing *unlabelled* survived. A gap, a masked run, or an unexpected kill is not a
-    // pass for this row, and the dashboard number does not move until the report says otherwise.
-    assert!(
-        report.gaps.is_empty(),
-        "{label}: unlabelled survivors (real gaps in the battery): {:?}",
-        report.gaps
-    );
+    // What this round alone must be clean about: every row was measured (no masking, no invalid edit), every
+    // `[equiv]` claim held as an assertion rather than a kill, and the tree came back byte-for-byte. Survivors
+    // are not judged here; the union test judges them.
     assert_eq!(report.masked, 0, "{label}: masked rows were not measured");
-    assert_eq!(report.invalid, 0, "{label}: invalid rows: {}", report.text());
+    assert_eq!(
+        report.invalid,
+        0,
+        "{label}: invalid rows: {}",
+        report.text()
+    );
+    assert!(
+        report.unexpected_kills.is_empty(),
+        "{label}: a labelled equivalence was killed, so the label claims indistinguishability that this battery \
+         disproves: {:?}",
+        report.unexpected_kills
+    );
     assert!(report.restored, "{label}: source not restored");
+}
+
+/// Put a report where the union test and a reader will find it.
+fn write_evidence(round: &str, text: &str) {
+    let p = evidence_path(round);
+    std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
+    std::fs::write(p, text).expect("evidence written");
+}
+
+/// Where a round's measured report is kept, so the union test and a later reader see the same bytes the sweep
+/// printed. Committed rather than scratch: a dashboard number with no report behind it is the thing this row was at
+/// 75 for. Beside the battery rather than under `repo_root()`, which resolves to the library tree - a separate
+/// repository - while these reports are evidence about the tools crate's claim.
+fn evidence_path(round: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("evidence-sam")
+        .join(format!("{round}.txt"))
+}
+
+/// The verbatim report plus the header a later verdict needs. `Report::text()` prints the human rows and the
+/// summary lines but not the round name or the battery, and those are what make a kill attributable
+/// (`usage-facade` and `usage-route` judge the same seven edits through different oracles). The `verdict` lines are
+/// the machine-readable copy of `report.rows`, written from the struct rather than re-parsed from its `Display`
+/// output, because the human line puts a free-form detail and a flag after the name and the names themselves are
+/// multi-word prose. Keeping both means the union test reads what the engine decided and a human still gets the
+/// report the sweep printed.
+fn evidence_text(
+    r: &'static mutate::Round,
+    runner: &mut mutate::Runner,
+    report: &Report,
+) -> String {
+    let args = runner.args(
+        &r.filters
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<String>>(),
+    );
+    let mut s = format!(
+        "round: {}\nprofile: {}\ncargo: {}\ntotal: {}\nmasked: {}\n",
+        r.name,
+        runner.profile(),
+        args.join(" "),
+        report.total,
+        report.masked
+    );
+    for row in &report.rows {
+        s.push_str(&format!(
+            "verdict\t{}\t{}\t{}\n",
+            row.name,
+            row.status.label(),
+            row.target
+        ));
+    }
+    s.push('\n');
+    s.push_str(&report.text());
+    s
+}
+
+/// One recorded round, read back.
+struct RoundEvidence {
+    round: String,
+    cargo: String,
+    summary: String,
+    /// Mutants the report says were not measured. A clean sweep has none; `Report::text()` only mentions masking
+    /// when something was masked, so the header line is what makes the zero readable.
+    masked: Option<usize>,
+    /// edit name to verdict label, with the scope key it was attacked in.
+    rows: Vec<(String, String, String)>,
+}
+
+/// Read a recorded report. Anything that is not a `verdict` line is the human report, kept for the reader; the
+/// summary line is kept because the union test checks it says `bad=0 restored=yes`.
+fn parse_evidence(text: &str) -> RoundEvidence {
+    let mut ev = RoundEvidence {
+        round: String::new(),
+        cargo: String::new(),
+        summary: String::new(),
+        masked: None,
+        rows: Vec::new(),
+    };
+    for l in text.lines() {
+        if let Some(rest) = l.strip_prefix("round: ") {
+            ev.round = rest.trim().to_string();
+        } else if let Some(rest) = l.strip_prefix("cargo: ") {
+            ev.cargo = rest.trim().to_string();
+        } else if let Some(rest) = l.strip_prefix("masked: ") {
+            ev.masked = rest.trim().parse().ok();
+        } else if let Some(rest) = l.strip_prefix("killed=") {
+            ev.summary = rest.trim().to_string();
+        } else if let Some(rest) = l.strip_prefix("verdict\t") {
+            let mut f = rest.split('\t');
+            let name = f.next().unwrap_or_default().to_string();
+            let status = f.next().unwrap_or_default().to_string();
+            let target = f.next().unwrap_or_default().to_string();
+            if !name.is_empty() && !status.is_empty() {
+                ev.rows.push((name, status, target));
+            }
+        }
+    }
+    ev
+}
+
+/// The verdict recorded for one edit in one round, if the round carried it.
+fn verdict_of<'a>(ev: &'a RoundEvidence, name: &str) -> Option<&'a str> {
+    ev.rows
+        .iter()
+        .find(|(n, _, _)| n == name)
+        .map(|(_, s, _)| s.as_str())
+}
+
+/// The row-7 verdict, read off the recorded reports rather than reasoned: every distinct edit in the six rounds is
+/// either killed by at least one battery, labelled `[equiv]` with premises the other tests in this file re-read from
+/// the source, or a gap that fails here. Per-round survivors are expected and are not a defect - a matrix cell, a
+/// child-only convention, and an arena unit test do not all see the same line - so this is where "nothing
+/// unlabelled survived the row" is actually checked. The reports are committed under `evidence-sam/`, so a missing
+/// or short file is a failure rather than a skip: two rounds' evidence must not carry a claim made for six, and the
+/// dashboard number for this row rests on all six being present and consistent with the tables they name.
+#[test]
+fn usage_union_closes_the_row_sam() {
+    let mut by_round: std::collections::BTreeMap<String, RoundEvidence> = Default::default();
+    let mut missing: Vec<&str> = Vec::new();
+    for r in usage::all() {
+        let p = evidence_path(r.name);
+        match std::fs::read_to_string(&p) {
+            Ok(text) => {
+                let ev = parse_evidence(&text);
+                assert_eq!(
+                    ev.rows.len(),
+                    r.mutants.len(),
+                    "{}: the recorded report has {} row(s), the table has {} mutant(s), so the file is not this \
+                     round's report",
+                    r.name,
+                    ev.rows.len(),
+                    r.mutants.len()
+                );
+                by_round.insert(r.name.to_string(), ev);
+            }
+            Err(_) => missing.push(r.name),
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "no recorded report for {missing:?}; row 7's breadth claim needs all six sweeps on file. Re-measure with \
+         FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_usage_sam -- \
+         --exact usage_<round>_full_sweep_sam, which writes evidence-sam/<round>.txt."
+    );
+
+    // Each round's rows must carry the names its table declares, so a stale file from a renamed round cannot be
+    // counted toward the union.
+    for r in usage::all() {
+        let ev = &by_round[r.name];
+        let recorded: std::collections::BTreeSet<&str> =
+            ev.rows.iter().map(|(n, _, _)| n.as_str()).collect();
+        let declared: std::collections::BTreeSet<&str> = r.mutants.iter().map(|m| m.name).collect();
+        assert_eq!(
+            recorded, declared,
+            "{}: the recorded report's rows are not the table's edits",
+            r.name
+        );
+    }
+
+    let mut gaps: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    for table in [
+        ("core", usage::USAGE_CORE_MUTANTS),
+        ("facade", usage::USAGE_FACADE_MUTANTS),
+        ("abi", usage::USAGE_ABI_MUTANTS),
+    ] {
+        for m in table.1 {
+            let rounds: Vec<&str> = usage::all()
+                .iter()
+                .filter(|r| r.mutants.iter().any(|x| x.name == m.name))
+                .map(|r| r.name)
+                .collect();
+            let killed_in: Vec<&str> = rounds
+                .iter()
+                .copied()
+                .filter(|rn| {
+                    verdict_of(&by_round[*rn], m.name).is_some_and(|s| s.starts_with("KILLED"))
+                })
+                .collect();
+            let survived_in: Vec<&str> = rounds
+                .iter()
+                .copied()
+                .filter(|rn| verdict_of(&by_round[*rn], m.name) == Some("SURVIVED"))
+                .collect();
+            let marks: String = rounds
+                .iter()
+                .map(|rn| {
+                    let v = verdict_of(&by_round[*rn], m.name).unwrap_or("ABSENT");
+                    format!(" {rn}={v}")
+                })
+                .collect();
+            lines.push(format!(
+                "  {:<6} {:<50} killed by {}{}",
+                table.0,
+                m.name,
+                if killed_in.is_empty() {
+                    "none".to_string()
+                } else {
+                    format!("[{}]", killed_in.join(", "))
+                },
+                if m.labels.equiv {
+                    "  [equiv]".to_string()
+                } else {
+                    String::new()
+                }
+            ));
+            if !marks.is_empty() {
+                lines.last_mut().expect("just pushed").push_str(&marks);
+            }
+            // An unlabelled edit that no battery killed is a gap; a labelled one that every battery let live is
+            // what `[equiv]` means, and its premises are checked by the other tests in this file.
+            if killed_in.is_empty() && !m.labels.equiv {
+                gaps.push(format!(
+                    "{}/{} survived [{}] and carries no `[equiv]` label",
+                    table.0,
+                    m.name,
+                    survived_in.join(", ")
+                ));
+            }
+            // A labelled equivalence that some battery killed is a contradiction, not a survivor: the label claims
+            // no caller-visible oracle can tell the two forms apart, and one just did.
+            if m.labels.equiv && !killed_in.is_empty() {
+                gaps.push(format!(
+                    "{}/{} is labelled `[equiv]` but {} killed it, so a battery disproves the claim",
+                    table.0,
+                    m.name,
+                    killed_in.join(", ")
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "union over {} rounds:\n{}",
+        usage::all().len(),
+        lines.join("\n")
+    );
+    assert!(
+        gaps.is_empty(),
+        "row 7 is not closed by the union: {}\n",
+        gaps.join("\n")
+    );
+    // And each recorded round was clean in the ways a single round can be: nothing masked, nothing invalid, the
+    // tree restored. The per-round sweep tests assert this for the run they make; re-reading it here means a stale
+    // file cannot claim a pass the summary line does not support.
+    for (name, ev) in &by_round {
+        assert_eq!(
+            ev.round, *name,
+            "{name}: the recorded file names round {:?}, so it came from a different table",
+            ev.round
+        );
+        assert!(
+            ev.summary.contains("bad=0") && ev.summary.contains("restored=yes"),
+            "{name}: the recorded summary is not a clean measurement: {}",
+            ev.summary
+        );
+        assert_eq!(
+            ev.masked,
+            Some(0),
+            "{name}: the recorded report does not state that every mutant was measured"
+        );
+        assert!(
+            !ev.cargo.is_empty(),
+            "{name}: the recorded report does not say which battery ran, so its kills are not attributable"
+        );
+    }
 }
 
 /// The core sweep: the twenty-seven edits, judged by the arena unit tests. `--lib` is the battery, and no target is
 /// named, so cargo runs the unit module the witnesses live in.
 #[test]
 fn usage_core_full_sweep_sam() {
-    let mut runner = mutate::Runner {
+    let runner = mutate::Runner {
         pkg: "fibmalloc-core".to_string(),
         lib: true,
         ..Default::default()

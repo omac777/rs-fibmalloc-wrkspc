@@ -29,7 +29,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |4|shrink a block in place|✓|✓|✓|✓|**100**|
 |5|zeroed allocation (`calloc`)|✓|✓|✓|✓|**100**|
 |6|aligned allocation (the 5 C entry points)|✓|✓|✓|✓|**100**|
-|7|heap introspection (`musage`-style)|✓|✓|½|½|**75**|
+|7|heap introspection (`musage`-style)|✓|✓|✓|✓|**100**|
 |8|pre-warm a worker before a hot loop|½|✓|½|✗|**50**|
 |9|hand the memory back (teardown)|✓|✓|✓|✗|**75**|
 |10|free from another thread|½|✗|✗|✗|**13**|
@@ -43,7 +43,13 @@ Rows 1-5 are closed on behavioral evidence in the instrumented debug build, Miri
 `restored=yes` in every round). Row 6 is closed the same way: five `align-*` rounds sweep the ten facade shift
 edits against the facade unit tests, the level-0 scenario, the level-1 matrix, and the preloaded C child, and the
 eleven ABI entry-point edits through the child - union 10 of 10 on the shift edits, 10 kills plus one measured
-equivalence on the crust. The work now is rows 7-14: filling the missing S and B columns with tests, not with
+equivalence on the crust. Row 7 is closed the same way: six `usage-*` rounds sweep the 38 distinct
+heap-introspection edits against the arena unit tests, the level-0 scenario, the level-1 matrix, the same-process
+facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
+measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
+`masked=0`, and `restored=yes` in every recorded report under `fibmalloc-sam-tools/evidence-sam/`, which
+`usage_union_closes_the_row_sam` reads back. The work now is
+rows 8-14: filling the missing S and B columns with tests, not with
 prose.
 
 ## How to verify

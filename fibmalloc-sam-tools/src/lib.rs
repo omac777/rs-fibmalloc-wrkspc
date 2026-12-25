@@ -40,10 +40,10 @@ pub mod mutate_rounds_free;
 /// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so parity checks stay a
 /// check on the port. See the module docs.
 pub mod mutate_rounds_resize;
-/// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
-/// generated catalogue for the same reason as the other three. See the module docs.
-pub mod mutate_rounds_zeroed;
 /// Row 7: the hand-authored USAGE rounds over the `musage`-style introspection surface - the const queries,
 /// the ledger writers, the facade's payload arithmetic, and the shim's C conventions - kept out of the
 /// generated catalogue until the sweep has been measured. See the module docs.
 pub mod mutate_rounds_usage;
+/// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
+/// generated catalogue for the same reason as the other three. See the module docs.
+pub mod mutate_rounds_zeroed;

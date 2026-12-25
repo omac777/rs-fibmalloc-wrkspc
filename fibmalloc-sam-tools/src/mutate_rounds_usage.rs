@@ -160,13 +160,16 @@
 //!   on it was wrong; the same two accounting tests, which read `mapped_bytes` after the grant and after the drop,
 //!   are expected to kill it.
 //!
-//! One candidate edit is not in the table because it cannot be seen, and the reason is written down rather than
-//! left as a survivor: the `live` arm of `extent`'s direct test. Retiring a descriptor goes through `drop_direct`,
-//! which clears the flat-table entry that `lookup` reads *before* the `live` byte would matter, so no battery on
-//! either crate reaches that arm with a released direct, and an edit there is unobservable through the public
-//! queries by construction. Recording it as `[equiv]` would claim the two forms are indistinguishable, which is
-//! stronger than what was measured; it is left out, and `usage_omissions_stay_true_sam` pins the
-//! table-vs-trace agreement so the omission stays stated.
+//! The note on `extent`'s direct `live` arm was wrong, and the tables contradict it: the arm was in the table
+//! (`direct extent answers the mapping, not the grant`) while the note claimed it could not be reached with a
+//! released direct, because retiring goes through `drop_direct`, which unpublishes the region from the flat table
+//! `lookup` reads first. Measurement says otherwise: `release` on a direct *caches* it (`[arena-release-18]`) rather
+//! than dropping it, so the mapping stays published, `lookup` still resolves the pointer, and the `live` arm is
+//! reached. The sweep result was the symptom, not the claim - the edit SURVIVED all three core batteries - and the
+//! cause was that no battery re-asked a pointer query after freeing a dedicated grant. The level-0 scenario and the
+//! level-1 grid now both take a 3 MiB grant, free it, and ask all five queries (live 3,145,728 / freed 0, both
+//! measured), which kills it. So the honest reading was a missing witness, which is what the fix was, rather than
+//! an equivalence and rather than the unobservability the old note asserted.
 //!
 //! The facade edits:
 //!
@@ -218,6 +221,31 @@
 //! * The C-signature edit is not in the table: the shim's exported `malloc_usable_size` has the signature the C
 //!   header declares, and `Target::body` has no scope for a type, so a change to it is not something this round can
 //!   express. Recorded as an out-of-scope note, not as a mutant.
+//!
+//! # Measured results, 2026-12-25
+//!
+//! All six rounds swept once each, `bad=0`, `skipped=0`, `restored=yes`, `masked=0` in every report, dev profile.
+//! The reports are on file under `evidence-sam/` next to the battery, and `usage_union_closes_the_row_sam` reads
+//! them back: per-round kills are `usage-core` 24/27, `usage-scenario` 19/27, `usage-matrix` 23/27, `usage-facade`
+//! 6/7, `usage-route` 3/7, `usage-abi` 3/4. Over the union, **36 of the 38 distinct edits are killed by at least
+//! one battery and the remaining two are measured equivalences** (`window lookup rounds the address down a page`,
+//! `trim body emptied`), so the row has no unlabelled survivor. Per-round survivors are reachability, not gaps: a
+//! level-0 scenario that never fills five class slots cannot kill a slot swap, and a same-process facade test
+//! cannot see what only the preloaded child asserts. Two predictions need correcting against what was measured:
+//!
+//! * `report answers the buffer` was predicted KILLED outright. It survived `usage-core` - the unit battery reads
+//!   the footprint before any allocation, where `free_pages * FIB_UNIT` equals `mapped_bytes` by construction -
+//!   and died in `usage-scenario` and `usage-matrix`, where the two numbers have separated (61,440 against
+//!   57,344). Left unlabelled: `[equiv]` would claim no battery can tell the forms apart, which the scenario and
+//!   the matrix both disprove.
+//! * `direct extent answers the mapping, not the grant` survived `usage-core` until the freed-direct witnesses
+//!   were added; the scenario and matrix now kill it, as described above. `static trim reclaims live blocks` is
+//!   the mirror case: survived `usage-facade`, killed by the route's live-process witness.
+//!
+//! The facade/route pair and the core trio each re-see the same edits through different oracles, which is what
+//! makes the union meaningful rather than a bigger number: `usage-route` kills the trim edit no facade test
+//! reaches, and `usage-core` kills `class report answers every request` and the two release-side accounting edits,
+//! which no scenario or matrix cell measures. That is the row's B column filled at the altitude the promise lives.
 
 use crate::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -269,8 +297,16 @@ pub const USAGE_CORE_TARGETS: &[Target] = &[
         0,
         "pub fn run_at_shared(w: &Window, p: *const u8) -> Option<&Run> {",
     ),
-    Target::body("present", 0, "pub fn present(&self, p: *const u8) -> bool {"),
-    Target::body("isvalid", 0, "pub fn is_valid_block(&self, p: *const u8) -> bool {"),
+    Target::body(
+        "present",
+        0,
+        "pub fn present(&self, p: *const u8) -> bool {",
+    ),
+    Target::body(
+        "isvalid",
+        0,
+        "pub fn is_valid_block(&self, p: *const u8) -> bool {",
+    ),
     Target::body(
         "prov",
         0,
@@ -428,7 +464,16 @@ pub const USAGE_CORE_MUTANTS: &[Mutant] = &[
         "run_at",
         "let page = (p as usize).wrapping_sub(w.region.base as usize) / FIB_UNIT;",
         "let page = ((p as usize) & !(FIB_UNIT - 1)).wrapping_sub(w.region.base as usize) / FIB_UNIT;",
-    ),
+    )
+    // `.equiv()`, measured, not assumed. `FIB_UNIT == PAGE_SIZE` (`config.rs`: `pub const FIB_UNIT: usize =
+    // PAGE_SIZE;`) and every region base is granule-aligned (`region.rs` rounds up to `SHEET_ALIGN`, which is a
+    // whole multiple of `FIB_UNIT`), so `base ≡ 0 (mod FIB_UNIT)`. Then the offset `a = p - base` satisfies
+    // `a mod FIB_UNIT == p mod FIB_UNIT`, and rounding `p` down by exactly `p mod FIB_UNIT` subtracts a whole
+    // number of units from `a`, which floor division by `FIB_UNIT` cannot see. The two forms are the same
+    // function on every input, including a `p` below `base` (the wrapping case), and the sweep confirms it:
+    // SURVIVED in all three core batteries. `usage_labels_rest_on_what_the_source_says_sam` pins the two
+    // premises so the claim fails loudly if the profile ever changes under it.
+    .equiv(),
     Mutant::new(
         "direct extent answers the mapping, not the grant",
         "ext",

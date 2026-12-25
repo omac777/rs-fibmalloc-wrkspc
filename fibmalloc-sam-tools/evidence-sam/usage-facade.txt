@@ -1,0 +1,28 @@
+round: usage-facade
+profile: test(dev)
+cargo: test -p fibmalloc --lib --test facade_surface_sam -- heap_introspection_reports_the_payload_not_the_grant payload_and_extent_are_different_numbers usage_queries_do_not_consume_the_ledger interior_pointers_are_not_blocks null_and_foreign_pointers_are_refused owns_tracks_the_lifetime_of_a_block heap_release_spare_leaves_live_blocks_alone is_ours_tracks_whether_the_block_is_still_live is_ours_refuses_wild_pointers_without_reading_them ownership_queries_agree_across_a_free
+total: 7
+masked: 0
+verdict	usable keeps the header	KILLED-RUNTIME	usable
+verdict	usable halves the offset	KILLED-RUNTIME	usable
+verdict	usable answers a granule for a pointer it refuses	KILLED-RUNTIME	usable
+verdict	heap accessor answers the grant, not the payload	KILLED-RUNTIME	heapusable
+verdict	ownership test skipped for the extent	KILLED-RUNTIME	grant_extent
+verdict	owns answers for every pointer	KILLED-RUNTIME	isours
+verdict	static trim reclaims live blocks	SURVIVED	spare
+
+KILLED-RUNTIME  usable keeps the header (line 263) 2 test(s) failed: heap_introspection_reports_the_payload_not_the_grant, payload_and_extent_are_different_numbers
+KILLED-RUNTIME  usable halves the offset (line 263) 2 test(s) failed: heap_introspection_reports_the_payload_not_the_grant, payload_and_extent_are_different_numbers
+KILLED-RUNTIME  usable answers a granule for a pointer it refuses (line 259) 5 test(s) failed: heap_introspection_reports_the_payload_not_the_grant, payload_and_extent_are_different_numbers, tests::interior_pointers_are_not_blocks, tests::null_and_foreign_pointers_are_refused, tests::owns_tracks_the_lifetime_of_a_block
+KILLED-RUNTIME  heap accessor answers the grant, not the payload (line 824) 2 test(s) failed: heap_introspection_reports_the_payload_not_the_grant, payload_and_extent_are_different_numbers
+KILLED-RUNTIME  ownership test skipped for the extent (line 205) 3 test(s) failed: heap_introspection_reports_the_payload_not_the_grant, payload_and_extent_are_different_numbers, tests::owns_tracks_the_lifetime_of_a_block
+KILLED-RUNTIME  owns answers for every pointer (line 247) 3 test(s) failed: is_ours_refuses_wild_pointers_without_reading_them, is_ours_tracks_whether_the_block_is_still_live, ownership_queries_agree_across_a_free
+SURVIVED        static trim reclaims live blocks (line 703) tests ran, 10 ok GAP
+
+killed=6 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=6 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 10 ok)
+needs attention:
+  GAP static trim reclaims live blocks

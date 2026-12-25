@@ -24,8 +24,12 @@ fn pkg_for(key: &str) -> &'static str {
 
 /// Build the crate with one edit applied and report whether it type-checked plus the first errors. Restores the
 /// file before returning whatever `cargo` did.
-fn compiles_with_edit(root: &std::path::Path, file_key: &str, path: &std::path::Path, text: &str)
-    -> (bool, String) {
+fn compiles_with_edit(
+    root: &std::path::Path,
+    file_key: &str,
+    path: &std::path::Path,
+    text: &str,
+) -> (bool, String) {
     let before = std::fs::read(path).expect("round file readable");
     std::fs::write(path, text.as_bytes()).expect("write mutant");
     let o = std::process::Command::new("cargo")
@@ -83,8 +87,8 @@ fn usage_compile_labels_measured_sam() {
             let file = &r.files[t.file];
             let path = root.join(file.path);
             let text = std::fs::read_to_string(&path).expect("utf-8 source");
-            let applied =
-                apply_mutant(&view, &text, m).unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
+            let applied = apply_mutant(&view, &text, m)
+                .unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
             let (ok, err) = compiles_with_edit(&root, file.key, &path, &applied.text);
             // A `[compile]` label claims the edit does NOT build; no label claims it does. Either way a
             // disagreement is a label that lies about what the sweep will record.
@@ -170,4 +174,3 @@ fn usage_build_facts_printed_sam() {
         stdout.flush().unwrap();
     }
 }
-
