@@ -99,6 +99,35 @@ fn parses_const_unsafe_and_crate_visible_sam() {
     assert_eq!(p.visibility, "pub(crate)");
 }
 
+/// The ABI clause, added for row 6: `fibmalloc-abi`'s whole surface is `pub unsafe extern "C" fn`, and a round
+/// that attacks an interposition contract has to be able to scope one. A parser that stopped at `unsafe` made
+/// every entry point look like prose, which reads as "signature not found" for a line that is plainly there.
+#[test]
+fn parses_extern_abi_signature_sam() {
+    let c = parse_fn_sig(
+        "pub unsafe extern \"C\" fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void {",
+    )
+    .expect("extern \"C\" fn parses");
+    assert_eq!(c.name, "aligned_alloc");
+    assert!(c.is_unsafe);
+    assert_eq!(c.abi, "C", "the quoted ABI is reported without its quotes");
+
+    // A bare `extern` is the Rust ABI clause, not a quoted one, and must not swallow the `fn`.
+    let bare = parse_fn_sig("extern fn shim() {").expect("bare extern parses");
+    assert_eq!((bare.name.as_str(), bare.abi.as_str()), ("shim", "system"));
+
+    // An `extern "C" {` block is a group of items, not a function definition: scoping it would splice mutants
+    // into whatever brace-balanced region followed, spanning several entry points at once.
+    assert!(parse_fn_sig("extern \"C\" {").is_none());
+    assert!(parse_fn_sig("    pub extern \"C\" {").is_none());
+    // An unterminated quote is not a signature either.
+    assert!(parse_fn_sig("extern \"C fn broken() {").is_none());
+    // And a name that merely starts with the keyword must still resolve through the real `fn` token.
+    let near = parse_fn_sig("fn externator(n: usize) -> usize {").expect("parses");
+    assert_eq!(near.name, "externator");
+    assert!(near.abi.is_empty());
+}
+
 #[test]
 fn parses_generic_and_lifetime_signature_sam() {
     // A lifetime apostrophe must not be read as a char literal, which is the bug the char-literal parser is

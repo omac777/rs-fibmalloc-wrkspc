@@ -28,6 +28,9 @@
 
 pub mod mutate;
 pub mod mutate_rounds;
+/// Row 6: the hand-authored ALIGN rounds over the facade alignment machinery and the ABI aligned entry
+/// points, kept out of the generated catalogue for the same reason as the other four. See the module docs.
+pub mod mutate_rounds_align;
 /// The hand-authored ALLOC round over `Arena::allocate`, kept out of the generated catalogue for the same
 /// reason as `mutate_rounds_resize`. See the module docs.
 pub mod mutate_rounds_alloc;

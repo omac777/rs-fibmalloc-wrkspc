@@ -28,7 +28,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |3|grow a block, keep its bytes|✓|✓|✓|✓|**100**|
 |4|shrink a block in place|✓|✓|✓|✓|**100**|
 |5|zeroed allocation (`calloc`)|✓|✓|✓|✓|**100**|
-|6|aligned allocation (the 5 C entry points)|✓|✓|½|½|**75**|
+|6|aligned allocation (the 5 C entry points)|✓|✓|✓|✓|**100**|
 |7|heap introspection (`musage`-style)|✓|✓|½|½|**75**|
 |8|pre-warm a worker before a hot loop|½|✓|½|✗|**50**|
 |9|hand the memory back (teardown)|✓|✓|✓|✗|**75**|
@@ -40,8 +40,11 @@ What a user can actually do with the port, one promise per row, scored on four e
 
 Rows 1-5 are closed on behavioral evidence in the instrumented debug build, Miri, and mutation batteries in
 `fibmalloc-sam-tools` (dev kills all 24 zeroed-row runtime judgments, miri kills its 1, `bad=0` and
-`restored=yes` in every round). The work now is rows 6-14: filling the missing S and B columns with tests,
-not with prose.
+`restored=yes` in every round). Row 6 is closed the same way: five `align-*` rounds sweep the ten facade shift
+edits against the facade unit tests, the level-0 scenario, the level-1 matrix, and the preloaded C child, and the
+eleven ABI entry-point edits through the child - union 10 of 10 on the shift edits, 10 kills plus one measured
+equivalence on the crust. The work now is rows 7-14: filling the missing S and B columns with tests, not with
+prose.
 
 ## How to verify
 
@@ -52,7 +55,7 @@ cd ..
 cargo test -p fibmalloc-sam-tools   # mutation engine tests + batteries (sweeps are opt-in, see below)
 ```
 
-A live mutation sweep rewrites `arena.rs` between builds, so it stays opt-in with
+A live mutation sweep rewrites sources inside `rs-fibmalloc` between builds, so it stays opt-in with
 `FIBMALLOC_MUTATE_FULL=1`; the ordinary test run checks the rounds catalogue against the current source
 without touching disk.
 

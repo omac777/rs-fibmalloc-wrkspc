@@ -159,6 +159,10 @@ pub struct FnSig {
     pub is_const: bool,
     /// Whether the item is `unsafe fn`.
     pub is_unsafe: bool,
+    /// The ABI clause, without its quotes: `C` for `extern "C" fn`, `system` for a bare `extern fn`, and empty
+    /// for the ordinary Rust ABI. `fn_span` needs it because an interposed allocator's whole surface is
+    /// `pub unsafe extern "C" fn`, and a scope that cannot name one cannot sweep an entry point.
+    pub abi: String,
     /// The function name.
     pub name: String,
 }
@@ -198,6 +202,27 @@ pub fn parse_fn_sig(line: &str) -> Option<FnSig> {
     let (rest, _) = run(space0, rest).ok()?;
     let (rest, is_unsafe) = opt_lit("unsafe")(rest).ok()?;
     let (rest, _) = run(space0, rest).ok()?;
+    // The C ABI clause. `fibmalloc-abi`'s entry points are `pub unsafe extern "C" fn`, and a round that sweeps
+    // an interposition contract has to scope them, so `extern` plus its optional quoted abi string are part of
+    // what may precede `fn`. An `extern "C" {` block still fails below, because the next token must be `fn`.
+    let (rest, is_extern) = opt_lit("extern")(rest).ok()?;
+    let (rest, _) = run(space0, rest).ok()?;
+    let (abi, rest) = if let Some(after_quote) = rest.strip_prefix('"') {
+        match after_quote.find('"') {
+            // `split_at` yields (before, after). The opening quote is already off `rest`, so the closing quote
+            // sits at `end + 1` within it: splitting at `end + 2` keeps the whole quoted token in the consumed
+            // prefix and leaves the whitespace for the `space0` below. No closing quote means the clause is not
+            // a signature at all, and the `tag("fn")` after it will not match, so the whole parse fails.
+            Some(end) => (
+                Some(rest[..end + 2].trim_matches('"')),
+                rest.split_at(end + 2).1,
+            ),
+            None => (Some(""), rest),
+        }
+    } else {
+        (None, rest)
+    };
+    let (rest, _) = run(space0, rest).ok()?;
     let (rest, _) = run(tag("fn"), rest).ok()?;
     // The `fn` keyword must be a whole token. `tag("fn")` matches the first three bytes of `func`, and
     // `take_while1(ident_char)` then returns "unc", so a word starting with fn parsed as a signature naming a
@@ -223,6 +248,16 @@ pub fn parse_fn_sig(line: &str) -> Option<FnSig> {
         visibility: visibility.to_string(),
         is_const: !is_const.is_empty(),
         is_unsafe: !is_unsafe.is_empty(),
+        abi: if is_extern.is_empty() {
+            String::new()
+        } else {
+            // `extern` with no quoted token is the system ABI; `extern "C"` names the target ABI.
+            match abi {
+                Some(name) if !name.is_empty() => name.to_string(),
+                Some(_) => String::new(),
+                None => "system".to_string(),
+            }
+        },
         name: name.to_string(),
     })
 }
