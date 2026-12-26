@@ -175,6 +175,14 @@ not be marked as though it closed them. Check the mark against the register befo
   a count drifts (`*_union_closes_the_row_sam`). The dashboard numbers must be derivable
   from artifacts, not from prose.
 - Dev-profile and release-profile verdicts are different evidence. State the profile.
+- An evidence checker must assert an invariant over the artifacts, never a snapshot of them.
+  Asserting a file count or "this file is the newest" per file looks rigorous and breaks the
+  moment the mechanism works as designed: a re-sweep legitimately adds a report, so a pinned
+  total reads as a regression and a per-file newest check fails on the older artifact that is
+  supposed to stay on disk. Ask of every count in a checker: does the correct behaviour of the
+  system make this number grow? If so it is a floor (`>=`), not an equality, and the real rule
+  belongs in a structural assertion (no bare names, no label wins, older is unread). Seen in
+  my own module 2026-12-26, where two such cells failed on row 12's second sweep.
 
 ## 8. Anti-vacuity
 
