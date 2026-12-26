@@ -166,7 +166,24 @@ Never convert an omission into an `[equiv]` to keep the tally tidy.
   before asserting it. A confident first-pass diagnosis of a defect is the most likely place
   your own tooling is at fault.
 
-## 10. Exit criteria
+## 10. Trust your reading, not your recall
+
+The dominant failure in a long session is not a wrong test, it is a confident sentence about your own
+codebase that was never re-read. Each of these costs a correction cycle, and one cost a retracted claim
+sent to a worker:
+
+- Naming a cargo target, test function, or mutant id from memory. Grep it. A recalled name is often a
+  plausible variant of the real one, which is worse than a blank.
+- Describing a harness API ("the round has a runner field", "edits anchor on markers"). Open the struct
+  definition and read the fields before writing an instruction that names them.
+- Asserting a dependency does not exist ("that package cannot call the facade"). Check how the existing
+  row actually does it, and whether the reference is a compiled call or a source-text match.
+- Reciting what another file claims. Quote the line, with its number.
+
+Recaps and handover summaries are leads, not sources. Treat every identifier in one as unverified until it
+resolves in the tree.
+
+## 11. Exit criteria
 
 Report: edits swept, killed (per reach), measured equivalences with their premises, witnesses
 added with what each pins, remaining blind spots with reasons, and the exact reports a reader
