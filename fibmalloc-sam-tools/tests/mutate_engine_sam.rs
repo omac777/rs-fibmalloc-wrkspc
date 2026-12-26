@@ -56,8 +56,8 @@ use fibmalloc_sam_tools::mutate_rounds as catalogue;
 
 use mutate::{
     Baseline, Classify, FileGuard, FileSpec, Labels, Mutant, Neuter, Report, Round, RoundView,
-    Runner, Scripted, Session, Span, Status, SweepOptions, Target, apply_in_span, apply_mutant,
-    block_end, check_block_anchor, classify_output, dry_run, failing_tests, fn_span,
+    RunBound, Runner, Scripted, Session, Span, Status, SweepOptions, Target, apply_in_span,
+    apply_mutant, block_end, check_block_anchor, classify_output, dry_run, failing_tests, fn_span,
     full_sweeps_enabled, is_code_line, last_ident, mask_against_baseline, options_from_env,
     parse_fn_sig, profile_args, repo_root, round_selected, rounds_from_env, span_between, sweep,
 };
@@ -875,6 +875,9 @@ fn unlabelled_compile_failure_is_invalid_not_a_kill_sam() {
     let lab = Labels {
         equiv: false,
         compile: true,
+        // Not a hang witness. An unlabelled mutant whose run hits the bound has to stay TIMED-OUT (an
+        // unmeasured row), which is the half of the `hangs` rule this fixture keeps on the negative side.
+        hangs: false,
     };
     let (s2, d2) = classify_output(COMPILE, Classify::WithCompile, lab);
     assert_eq!(s2, Status::KilledCompile);
@@ -1166,6 +1169,16 @@ const SWEEP_MUTANTS: &[Mutant] = &[
     Mutant::new("gap", "bin", "let f = |x: usize|", "let f = |y: usize|"),
 ];
 
+/// One mutant labelled `[hangs]`, so the hang-grading paths can be driven without a live child. `Copy` mutants
+/// let a fixture build a labelled variant of an existing anchor rather than inventing a second anchor that might
+/// not exist in `SWEEP_FILES`.
+const HANG_MUTANTS: &[Mutant] = &[Mutant::new("survives", "bin", "f(size)", "f(size + 0)").hangs()];
+
+/// The same edit with no label: the identical observation ("the run did not finish") that must grade the other
+/// way. Keeping the anchor identical between the two tables is the point, because it makes the label the only
+/// variable the test is measuring.
+const SURPRISE_MUTANTS: &[Mutant] = &[Mutant::new("survives", "bin", "f(size)", "f(size + 0)")];
+
 fn sweep_round() -> Round {
     synth_round(
         "synth",
@@ -1233,6 +1246,9 @@ fn baseline_mask_moves_only_pre_existing_failures_out_of_the_kill_sam() {
         crashed: false,
         unusable: false,
         timed_out: false,
+        // The masking rule does not read the baseline's wall-clock; it only exists so `sweep` can derive the
+        // mutant bound from a real measurement.
+        elapsed_secs: 0,
     };
     // Only the pre-existing test failed: not a kill, and not a survivor either.
     let one_old = "test alpha ... FAILED\ntest result: FAILED. 9 passed; 1 failed\n";
@@ -3134,7 +3150,10 @@ fn run_capped_kills_the_whole_group_sam() {
     .expect("spawn sh");
     let elapsed = started.elapsed();
 
-    assert!(timed_out, "a 300s sleep under a 2s bound must report the bound hit");
+    assert!(
+        timed_out,
+        "a 300s sleep under a 2s bound must report the bound hit"
+    );
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "the call returned after {elapsed:?}"
@@ -3249,7 +3268,10 @@ fn sweep_records_a_hung_mutant_and_keeps_going_sam() {
     );
     assert_eq!(report.timed_out, 1, "{}", report.text());
     assert_eq!(report.invalid, 0, "a hang is not a bad edit");
-    assert_eq!(report.survived, 2, "the other two mutants are still measured");
+    assert_eq!(
+        report.survived, 2,
+        "the other two mutants are still measured"
+    );
     let hung = report
         .rows
         .iter()
@@ -3271,8 +3293,15 @@ fn sweep_records_a_hung_mutant_and_keeps_going_sam() {
         "a hung round is not a clean one: {}",
         report.text()
     );
-    assert!(!report.passes(), "an unmeasured mutant blocks a clean verdict");
-    assert!(report.restored, "the hung edit must be put back: {}", report.text());
+    assert!(
+        !report.passes(),
+        "an unmeasured mutant blocks a clean verdict"
+    );
+    assert!(
+        report.restored,
+        "the hung edit must be put back: {}",
+        report.text()
+    );
     for f in round.files {
         assert!(
             !std::fs::read_to_string(dir.join(f.path))
@@ -3301,9 +3330,16 @@ fn sweep_stops_at_a_hung_baseline_and_says_so_sam() {
     };
     let report: Report = sweep(&view, &dir, &opts, &mut backend);
 
-    assert_eq!(backend.calls.len(), 1, "no mutant may run after a hung baseline");
+    assert_eq!(
+        backend.calls.len(),
+        1,
+        "no mutant may run after a hung baseline"
+    );
     assert_eq!(report.timed_out, 1, "{}", report.text());
-    assert_eq!(report.invalid, 3, "the unmeasured mutants are still counted");
+    assert_eq!(
+        report.invalid, 3,
+        "the unmeasured mutants are still counted"
+    );
     let row = report
         .rows
         .iter()
@@ -3326,6 +3362,381 @@ fn sweep_stops_at_a_hung_baseline_and_says_so_sam() {
 /// Asking for a bound from a backend that cannot enforce one must be visible in the report. Silently running
 /// unbounded would let a scripted or third-party fixture produce a sweep that reads hang-safe and is not, which
 /// is the same class of false green as a vacuous run.
+#[test]
+fn a_labelled_hang_grades_as_a_kill_and_closes_the_row_sam() {
+    let dir = write_synth_tree("killedhang");
+    let round = synth_round(
+        "hanground",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        HANG_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // Call 0 is the baseline (passes), call 1 is the labelled mutant (hung).
+    let mut backend = Scripted::bounded(&[PASSED, ""], &[1]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 7,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(report.hangs, 1, "{}", report.text());
+    assert_eq!(report.timed_out, 0, "an expected hang is not a surprise");
+    assert_eq!(report.killed, 1, "the verdict counts as a kill");
+    assert_eq!(report.survived, 0);
+    assert_eq!(
+        report.gaps,
+        Vec::<String>::new(),
+        "a verdict is not an unlabelled gap"
+    );
+    assert_eq!(backend.calls.len(), 2, "no confirmation retry for a label");
+    let row = &report.rows[0];
+    assert_eq!(row.status, Status::KilledHang);
+    assert_eq!(row.flag, "KILLED-HANG");
+    assert!(
+        row.detail.contains("expected deadlock/livelock"),
+        "the row says the hang was the prediction: {:?}",
+        row.detail
+    );
+    assert!(
+        report
+            .kill_paths
+            .iter()
+            .any(|(s, _)| *s == Status::KilledHang),
+        "KILLED-HANG appears in the path tally: {:?}",
+        report.kill_paths
+    );
+    assert_eq!(
+        report.summary_line(),
+        "killed=1 survived=0 bad=0 skipped=0 restored=yes",
+        "the historical summary string must not change: a hang kill rides in `killed`"
+    );
+    assert!(
+        report.timeout_line().contains("hangs_killed=1"),
+        "the verdict is on the timeout line: {:?}",
+        report.timeout_line()
+    );
+    assert!(
+        report.passes(),
+        "an expected hang must close a row, not block a round: {}",
+        report.text()
+    );
+    assert!(report.restored, "the hung edit is still put back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_unlabelled_hang_stays_a_surprise_and_blocks_closure_sam() {
+    let dir = write_synth_tree("surprise");
+    let round = synth_round(
+        "surpriseround",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        SURPRISE_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // Unlabelled, derived bound, and the child never finishes even on the wider confirmation run.
+    let mut backend = Scripted::bounded(&[PASSED, "", ""], &[1, 2]);
+    let opts = SweepOptions {
+        baseline: true,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(
+        report.hangs, 0,
+        "nothing was labelled, so nothing is credited"
+    );
+    assert_eq!(report.killed, 0, "a surprise is not a kill");
+    assert_eq!(report.timed_out, 1, "{}", report.text());
+    assert_eq!(report.rows[0].status, Status::TimedOut);
+    assert_eq!(report.rows[0].flag, "HUNG");
+    assert_eq!(
+        backend.calls.len(),
+        3,
+        "baseline, first attempt, one confirmation: {}",
+        report.text()
+    );
+    assert!(
+        !report.passes(),
+        "an ungraded row cannot close a round: {}",
+        report.text()
+    );
+    assert!(report.restored, "the tree is clean despite the hang");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_slow_build_is_confirmed_and_graded_normally_sam() {
+    let dir = write_synth_tree("confirm");
+    let round = synth_round(
+        "confirmround",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        SURPRISE_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // Hit the derived bound once, then finish when given more room.
+    let mut backend = Scripted::bounded(&[PASSED, "", PASSED], &[1]);
+    let opts = SweepOptions {
+        baseline: true,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(
+        backend.bounds.len(),
+        3,
+        "one retry, not a retry loop: {:?}",
+        backend.bounds
+    );
+    let derived = match backend.bounds[1] {
+        RunBound::Seconds(s) => s,
+        RunBound::None => panic!("mutant runs must be bounded by default"),
+    };
+    assert_eq!(
+        backend.bounds[0],
+        RunBound::Seconds(mutate::BASELINE_CEILING_SECS),
+        "the baseline is bounded too, by a deliberately loose ceiling rather than by itself"
+    );
+    assert_eq!(
+        backend.bounds[2],
+        RunBound::Seconds(derived * mutate::CONFIRM_BOUND_MULT),
+        "the confirmation run is wider by the documented multiple"
+    );
+    assert_eq!(report.timed_out, 0, "{}", report.text());
+    assert_eq!(report.hangs, 0);
+    // A scripted baseline returns instantly, so the timing is floored at one second and the derived mutant
+    // bound is what one second calibrates to - not zero, which is the derive-again sentinel.
+    assert_eq!(
+        backend.bounds[1],
+        RunBound::Seconds(mutate::derive_bound(1)),
+        "mutant runs get the bound derived from the baseline measurement"
+    );
+    assert_eq!(
+        report.rows[0].second,
+        format!(
+            "completed on a confirmation run after a derived-bound timeout at {}s",
+            mutate::derive_bound(1)
+        ),
+        "the row carries its provenance"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_explicit_bound_reaches_the_child_and_is_not_second_guessed_sam() {
+    let dir = write_synth_tree("explicit");
+    let round = synth_round(
+        "explicitround",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        SURPRISE_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::bounded(&[PASSED, ""], &[1]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 42,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(
+        backend.bounds[1],
+        RunBound::Seconds(42),
+        "the caller's number reaches the child verbatim"
+    );
+    assert_eq!(
+        backend.calls.len(),
+        2,
+        "an explicit bound is policy, so a hit on it is already the answer"
+    );
+    assert_eq!(report.timed_out, 1, "{}", report.text());
+    assert!(
+        !report.bound_note.contains("derived"),
+        "an explicit bound must not claim to be derived: {:?}",
+        report.bound_note
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unbounded_passes_no_bound_to_any_child_sam() {
+    let dir = write_synth_tree("unbounded");
+    let round = synth_round(
+        "unboundedround",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        HANG_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::bounded(&[PASSED, PASSED], &[]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: mutate::UNBOUNDED,
+        ..Default::default()
+    };
+    let _report: Report = sweep(&view, &dir, &opts, &mut backend);
+    assert!(
+        backend.bounds.iter().all(|b| *b == RunBound::None),
+        "the opt-out must not hand a bound to any child: {:?}",
+        backend.bounds
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_baseline_still_bounds_children_with_a_named_fallback_sam() {
+    let dir = write_synth_tree("nobaseline");
+    let round = synth_round(
+        "nobaselineround",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        HANG_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::bounded(&[""], &[0]);
+    let opts = SweepOptions {
+        baseline: false,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+    assert_eq!(
+        backend.bounds[0],
+        RunBound::Seconds(mutate::NO_BASELINE_BOUND_SECS),
+        "with no measurement the child still cannot wait forever"
+    );
+    assert_eq!(
+        backend.calls.len(),
+        1,
+        "no baseline run was asked for, so nothing else was spawned"
+    );
+    assert!(
+        report.bound_note.contains("fallback"),
+        "the note distinguishes an unmeasured number from a derived one: {:?}",
+        report.bound_note
+    );
+    assert_eq!(
+        report.hangs,
+        1,
+        "a label is graded even with no baseline pass: {}",
+        report.text()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+// The ordering check at the end is a constant-value assertion on purpose; the allow is here rather than on a
+// block because an attribute is not permitted on a labeled block expression statement.
+#[allow(clippy::assertions_on_constants)]
+fn derive_bound_floors_caps_and_scales_sam() {
+    // A baseline measured at 0s still gets the floor: an unmeasured round must not produce a tight bound.
+    assert_eq!(mutate::derive_bound(0), mutate::MIN_BOUND_SECS);
+    // Past that, the baseline scales, so a genuinely slow round gets a genuinely slow bound.
+    assert_eq!(
+        mutate::derive_bound(1),
+        mutate::MIN_BOUND_SECS + mutate::BOUND_MARGIN_MULT
+    );
+    assert_eq!(
+        mutate::derive_bound(1000),
+        1000 * mutate::BOUND_MARGIN_MULT + mutate::BOUND_MARGIN_SECS
+    );
+    // A cold from-scratch baseline is capped, or the sweep would sit for hours before noticing a hang.
+    assert_eq!(mutate::derive_bound(100_000), mutate::MAX_BOUND_SECS);
+    assert_eq!(
+        mutate::derive_bound(u64::MAX),
+        mutate::MAX_BOUND_SECS,
+        "the arithmetic must saturate, not wrap"
+    );
+    // Deliberately a constant-value assertion (see the `allow` on this test): if a future edit inverts one of
+    // the bound constants, the ceilings contradict each other and this must fail rather than pass vacuously.
+    assert!(
+        mutate::MIN_BOUND_SECS < mutate::MAX_BOUND_SECS
+            && mutate::MAX_BOUND_SECS < mutate::BASELINE_CEILING_SECS
+            && mutate::NO_BASELINE_BOUND_SECS < mutate::BASELINE_CEILING_SECS,
+        "the constants must be ordered or the ceilings contradict each other"
+    );
+}
+
+#[test]
+fn parse_timeout_kw_separates_keywords_numbers_and_garbage_sam() {
+    for kw in ["unbounded", "UNBOUNDED", " none ", "Off"] {
+        assert_eq!(
+            mutate::parse_timeout_kw(Some(kw.into())),
+            mutate::UNBOUNDED,
+            "{kw:?} must opt out of the bound"
+        );
+    }
+    assert_eq!(mutate::parse_timeout_kw(Some("45".into())), 45);
+    assert_eq!(mutate::parse_timeout_kw(Some("".into())), 0);
+    assert_eq!(mutate::parse_timeout_kw(None), 0);
+    assert_eq!(
+        mutate::parse_timeout_kw(Some("soon".into())),
+        0,
+        "garbage falls back to the derived default rather than to unbounded"
+    );
+}
+
+#[test]
+fn killedhang_is_a_kill_between_the_other_paths_and_survived_sam() {
+    assert!(
+        Status::KilledHang.is_kill(),
+        "a verdict must ride in killed"
+    );
+    assert!(!Status::TimedOut.is_kill(), "an unmeasured row must not");
+    assert_eq!(Status::KilledHang.label(), "KILLED-HANG");
+    let rows = vec![
+        mutate::Row {
+            name: "h",
+            target: "bin",
+            status: Status::KilledHang,
+            line: Some(1),
+            detail: String::new(),
+            flag: String::new(),
+            second: String::new(),
+        },
+        mutate::Row {
+            name: "t",
+            target: "bin",
+            status: Status::TimedOut,
+            line: Some(1),
+            detail: String::new(),
+            flag: String::new(),
+            second: String::new(),
+        },
+        mutate::Row {
+            name: "s",
+            target: "bin",
+            status: Status::Survived,
+            line: Some(1),
+            detail: String::new(),
+            flag: String::new(),
+            second: String::new(),
+        },
+    ];
+    let tally = Report::tally_for(&rows);
+    let statuses: Vec<Status> = tally.iter().map(|(s, _)| *s).collect();
+    assert_eq!(
+        statuses,
+        vec![Status::KilledHang, Status::Survived, Status::TimedOut],
+        "the hang kill joins the kill group, ahead of SURVIVED, so recorded sweeps stay comparable"
+    );
+}
+
 #[test]
 fn a_backend_that_cannot_bound_says_so_instead_of_pretending_sam() {
     let dir = write_synth_tree("unbounded");
@@ -3360,26 +3771,36 @@ fn a_backend_that_cannot_bound_says_so_instead_of_pretending_sam() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Zero means "no bound", which has to be the behaviour every recorded sweep in this repository was measured
-/// with: a default that quietly started killing children would make old numbers unreproducible. The env knob is
-/// checked through `parse_timeout` rather than by setting `FIBMALLOC_MUTATE_TIMEOUT`, because `set_var` is
-/// `unsafe` in edition 2024 and these tests run in parallel, so mutating a variable another test may be reading
-/// would be undefined behaviour, not merely a flake.
+/// The default is *derived*, not absent: `timeout_secs == 0` means the sweep times its own baseline run and
+/// bounds every mutant from that measurement (see `SweepOptions::timeout_secs` and `derive_bound`). This is the
+/// change that makes a live sweep guaranteed to terminate, so a recorded number is no longer hostage to one
+/// hang-inducing mutant. The word `unbounded` restores the old wait-forever path for reproducing a sweep recorded
+/// before the bound existed. The env knob is checked through `parse_timeout` rather than by setting
+/// `FIBMALLOC_MUTATE_TIMEOUT`, because `set_var` is `unsafe` in edition 2024 and these tests run in parallel, so
+/// mutating a variable another test may be reading would be undefined behaviour, not merely a flake.
 #[test]
-fn timeout_is_off_unless_asked_for_sam() {
+fn timeout_is_derived_unless_asked_otherwise_sam() {
     assert_eq!(
         SweepOptions::default().timeout_secs,
         0,
-        "the engine's own default must be unbounded"
+        "0 is the derived-bound sentinel: a live sweep must not spawn an unbounded child by default"
     );
-    assert_eq!(mutate::parse_timeout(None), 0, "unset means no bound");
-    assert_eq!(mutate::parse_timeout(Some("".into())), 0, "empty means no bound");
+    assert_eq!(mutate::parse_timeout(None), 0, "unset means derive");
+    assert_eq!(
+        mutate::parse_timeout(Some("".into())),
+        0,
+        "empty means derive"
+    );
     assert_eq!(mutate::parse_timeout(Some("1830".into())), 1830);
-    assert_eq!(mutate::parse_timeout(Some(" 45 ".into())), 45, "surrounding spaces");
+    assert_eq!(
+        mutate::parse_timeout(Some(" 45 ".into())),
+        45,
+        "surrounding spaces"
+    );
     assert_eq!(
         mutate::parse_timeout(Some("not-a-number".into())),
         0,
-        "unparsable falls back to no bound rather than to a guess that could cut a slow build short"
+        "unparsable falls back to the derived bound rather than to a guess that could cut a slow build short"
     );
     assert_eq!(
         mutate::parse_timeout(Some("-5".into())),

@@ -52,6 +52,18 @@ pub mod mutate_rounds_galloc;
 /// Row 12 (spec UC-16): the hand-authored LIBC rounds over the `fibmalloc-abi` C entry points. Kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_libc;
+/// Row 10: the hand-authored MPSC round over `fibmalloc-core/src/mpsc.rs`, the cross-thread free inbox. Kept
+/// out of the generated catalogue for the same reason as the other hand rows, and out of the live sweeps for
+/// one reason of its own: it contains a mutant that genuinely hangs, so it must only be run under a bounded
+/// backend. Its harness does not exist yet, which is part of why the module stays unregistered.
+///
+/// Not declared as a module yet. `src/mutate_rounds_mpsc.rs` is a draft whose anchors and engine shapes were
+/// written against an API that predates the `KilledHang` / derived-bound work, so it does not compile (31
+/// errors, all in that file). Registering it before its anchors are re-verified against the current tree would
+/// make the crate red, and a red crate is what lets a round table claim kills that no sweep ran. The file is
+/// kept on disk as the starting point for the canonical table; this line goes back once it builds and its
+/// dry-run gates pass.
+// pub mod mutate_rounds_mpsc;
 /// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
 /// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
 /// `initial_windows`, and the `Heap::boot` facade route, kept out of the generated catalogue for the same

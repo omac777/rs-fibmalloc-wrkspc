@@ -232,6 +232,8 @@ fn classify_reads_wrapper_output_not_only_cargo_sam() {
     let lab = Labels {
         equiv: false,
         compile: true,
+        // A compile-labelled edit is not a hang witness, so a bound hit on it must stay TIMED-OUT.
+        hangs: false,
     };
     let (s2, d2) = classify_output(MITTS_COMPILE, Classify::Runtime, lab);
     assert_eq!(

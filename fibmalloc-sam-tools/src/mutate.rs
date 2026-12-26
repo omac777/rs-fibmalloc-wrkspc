@@ -704,6 +704,11 @@ pub struct Labels {
     /// is reported as its own bucket so "the design prevents it" stays visible instead of being filed as an
     /// invalid edit.
     pub compile: bool,
+    /// Expected not to terminate: the edit removes the condition a spin loop waits on, so the battery cannot
+    /// return, only stop. A killed-by-timeout child is the designed answer to "does the protocol still make
+    /// progress without this guard?", which is a detection the same way a rejected type is, so it counts as a
+    /// KILL. A hang on a mutant *without* this label stays a surprise and still refuses a clean verdict.
+    pub hangs: bool,
 }
 
 /// One single-edit wrong-logic change inside a scope.
@@ -746,6 +751,7 @@ impl Mutant {
             labels: Labels {
                 equiv: false,
                 compile: false,
+                hangs: false,
             },
         }
     }
@@ -768,6 +774,16 @@ impl Mutant {
         self
     }
 
+    /// Mark a mutant expected to make the battery never return, so the sweep's wall-clock bound is the oracle.
+    ///
+    /// This exists because the alternative was to keep such edits out of the tables entirely: a round that
+    /// cannot survive its own most interesting mutant is a round that quietly stops testing the progress
+    /// property. See `RunBound` for why a timeout is knowable rather than a truncated guess.
+    pub const fn hangs(mut self) -> Self {
+        self.labels.hangs = true;
+        self
+    }
+
     /// How many of these are equivalence-labelled, for the report's asserted-equivalence tally.
     pub fn count_equiv(list: &[Mutant]) -> usize {
         list.iter().filter(|m| m.labels.equiv).count()
@@ -776,6 +792,11 @@ impl Mutant {
     /// How many are compile-labelled.
     pub fn count_compile(list: &[Mutant]) -> usize {
         list.iter().filter(|m| m.labels.compile).count()
+    }
+
+    /// How many are expected not to terminate.
+    pub fn count_hangs(list: &[Mutant]) -> usize {
+        list.iter().filter(|m| m.labels.hangs).count()
     }
 }
 
@@ -1866,6 +1887,15 @@ pub enum Status {
     KilledConst,
     /// Compile failed in the library because the mutant body cannot run in a `const fn`.
     KilledNotConst,
+    /// The edit was labelled `[hangs]` and the run was killed for exceeding the sweep's wall-clock bound: the
+    /// battery could not get past the missing guard, so the progress property that guard provides is dead. This is
+    /// a detection, not a harness defect, which is why it is a kill bucket and not a `TimedOut` row.
+    ///
+    /// The distinction from `TimedOut` is deliberate and is the whole point of the status: `TimedOut` says a
+    /// mutant stopped for a reason nobody predicted and must keep refusing a clean verdict, while `KilledHang`
+    /// says the table asked in advance whether the run would ever return. Collapsing them would let a table
+    /// launder an unexplained hang into a kill, so the label has to be on the mutant *before* the sweep runs.
+    KilledHang,
     /// Compiled and passed.
     Survived,
     /// Not applicable, or the run measured nothing.
@@ -1891,6 +1921,7 @@ impl Status {
                 | Status::KilledCompile
                 | Status::KilledConst
                 | Status::KilledNotConst
+                | Status::KilledHang
         )
     }
 
@@ -1901,6 +1932,7 @@ impl Status {
             Status::KilledCompile => "KILLED-COMPILE",
             Status::KilledConst => "KILLED-CONST",
             Status::KilledNotConst => "KILLED-NOTCONST",
+            Status::KilledHang => "KILLED-HANG",
             Status::Survived => "SURVIVED",
             Status::Invalid => "BAD-MUT",
             Status::TimedOut => "TIMED-OUT",
@@ -2200,6 +2232,11 @@ pub struct Report {
     /// runs. Non-zero means the round was not fully measured on this machine, which is a different finding from
     /// `invalid` (bad edits) and from `masked`.
     pub timed_out: usize,
+    /// Mutants labelled [`Labels::hangs`] whose run hit the bound: the deadlock or livelock the edit was written
+    /// to produce, observed. These are *verdicts*, not unmeasured rows, so they are counted in `killed` and listed
+    /// under `kill paths:` as `KILLED-HANG`. `timed_out` keeps the opposite meaning - an *unlabelled* mutant that
+    /// hit the bound, where the round has an ungraded claim in it.
+    pub hangs: usize,
     /// Equivalences asserted by this run, i.e. `[equiv]` mutants that survived as labelled.
     pub equivalences: Vec<String>,
     /// `[equiv]` mutants that were killed: the claim no longer holds.
@@ -2253,6 +2290,11 @@ impl Report {
     /// recorded round harnesses, and a new bucket must not silently change a historical comparison.
     pub fn timeout_line(&self) -> String {
         let mut parts = Vec::new();
+        // Printed ahead of `timed_out` because it is a verdict count: a reader scanning this line for trouble
+        // must not take expected hang kills for unmeasured rows.
+        if self.hangs > 0 {
+            parts.push(format!("hangs_killed={}", self.hangs));
+        }
         if self.timed_out > 0 {
             parts.push(format!("timed_out={}", self.timed_out));
         }
@@ -2390,6 +2432,9 @@ impl Report {
             Status::KilledCompile,
             Status::KilledConst,
             Status::KilledNotConst,
+            // After the other kill paths and before SURVIVED: `kill paths:` lines are compared across recorded
+            // sweeps, so a new bucket joins its group rather than going at the end.
+            Status::KilledHang,
             Status::Survived,
             Status::Masked,
             Status::TimedOut,
@@ -2417,11 +2462,84 @@ pub struct SweepOptions {
     /// killed, which is the false-positive version of the defect the retired harnesses were written to prevent.
     /// Off by default because the scripted fixtures want one call per mutant; `options_from_env` turns it on.
     pub baseline: bool,
-    /// Wall-clock bound per child run, in seconds; 0 means no bound and the sweep uses `Backend::run` exactly
-    /// as before. This is a knob rather than a policy default because a bound that is too short reports a slow
-    /// build as a hang, which is a worse reading than a long wait: an unmutated-tree baseline that takes hours
-    /// is a build problem, not a mutant finding. A caller opts in per sweep.
+    /// Wall-clock bound per child run, in seconds.
+    ///
+    /// The default, `0`, means *derive it*: the sweep times its own baseline run and gives each mutant
+    /// [`derive_bound`] that many seconds. Not spawning a child without a deadline used to be the default, and
+    /// it is the defect this replaces: one mutant that removes a spin loop's exit condition wedges the whole
+    /// sweep with no way to resume, and it is the reason protocol rounds had to keep their most interesting
+    /// edits out of the table (see the prewarm round's note on `Runner::run`). Deriving from a run of the same
+    /// command on the same tree is what makes the number safe rather than a guess, and the floor plus margins in
+    /// [`derive_bound`] are what stop a slow build from reading as a hang.
+    ///
+    /// A non-zero value is an explicit override and is used verbatim. [`UNBOUNDED`] restores the old
+    /// wait-forever behaviour, which is only correct when reproducing a recorded sweep on a tree that cannot
+    /// loop.
     pub timeout_secs: u64,
+}
+
+/// `SweepOptions::timeout_secs` value meaning "never kill a child, wait as long as it takes".
+///
+/// This used to be `0`, which is now the *derived* default. A caller who genuinely wants the old unbounded
+/// behaviour - reproducing a recorded sweep byte-for-byte on a tree that cannot hang - has to ask for it by
+/// name, because the accidental version of that setting is what let one looping mutant wedge an entire sweep.
+pub const UNBOUNDED: u64 = u64::MAX;
+
+/// Smallest bound the derivation will ever choose, in seconds.
+///
+/// A baseline measured at a few seconds (warm, one test target) cannot by itself justify a bound short enough to
+/// cut a mutant run that happens to relink a whole crate, so the floor, not the multiplier, is what protects a
+/// fast round from false hangs. Measured on this board: one filtered rebuild-plus-run of `mpsc_test` is ~10s warm.
+pub const MIN_BOUND_SECS: u64 = 120;
+
+/// Multiplicative margin applied to the measured baseline when deriving a mutant bound.
+pub const BOUND_MARGIN_MULT: u64 = 6;
+
+/// Additive margin applied to the measured baseline when deriving a mutant bound, in seconds.
+pub const BOUND_MARGIN_SECS: u64 = 120;
+
+/// Largest bound the derivation will ever choose, in seconds.
+///
+/// The multiplier is what protects a *warm* round, and a floor already covers a fast one; this protects the
+/// opposite case. A baseline measured while the crate has to be rebuilt from scratch can cost tens of minutes on
+/// this board, and six times that is a bound so large it no longer guarantees the sweep terminates in a useful
+/// session - a hang would have to sit for hours before the engine noticed. A derived value that hits this ceiling
+/// is recorded in `bound_note` as capped, so a reader can tell "the baseline was slow" apart from "the bound was
+/// tight".
+pub const MAX_BOUND_SECS: u64 = 3 * 60 * 60;
+
+/// How much longer a confirmation re-run gets when an *unlabelled* mutant hits a bound the engine derived for
+/// itself. A derived bound is an estimate of what normal costs on this tree, so one surprise hit on it does not
+/// distinguish a slow relink from an edit that never returns; a single run at this multiple settles it. Bounded
+/// by [`BASELINE_CEILING_SECS`] rather than run open-ended, because past that point a confirmation wait costs a
+/// sweep as much as no bound at all.
+pub const CONFIRM_BOUND_MULT: u64 = 4;
+
+/// Ceiling on the *baseline* run itself, in seconds. The baseline is the one run that cannot be derived from
+/// an earlier measurement, so it gets a deliberately generous fixed ceiling: it exists to stop a wedged sweep,
+/// not to grade a mutant, and exceeding it means the round is unmeasurable rather than that an edit hung.
+pub const BASELINE_CEILING_SECS: u64 = 6 * 60 * 60;
+
+/// Bound used for mutant runs when the sweep has no baseline timing to derive one from, i.e. a live backend
+/// plus `SweepOptions::baseline == false`. Deliberately far above any real mutant run rather than tight: with no
+/// measurement of what normal costs on this machine, a small number would be a guess that reports slow builds as
+/// hangs, and the whole point of the bound is to guarantee a sweep *terminates*, not to make it fast. Recorded in
+/// the report's `bound_note` so a reader knows the number was a fallback and not a derivation.
+pub const NO_BASELINE_BOUND_SECS: u64 = 4 * 60 * 60;
+
+/// Derive a per-mutant wall-clock bound from how long the unmutated baseline actually took.
+///
+/// The reason a fixed number is the wrong knob is that the right number is not knowable from outside the run:
+/// it depends on the target, the cache state, and how loaded the board is (this machine also serves koji). The
+/// baseline is the same command on the same tree one step earlier, so it *is* the measurement of what normal
+/// costs here. A mutant run that takes a large multiple of it is not a slow build, it is a loop.
+pub fn derive_bound(baseline_secs: u64) -> u64 {
+    let scaled = baseline_secs
+        .saturating_mul(BOUND_MARGIN_MULT)
+        .saturating_add(BOUND_MARGIN_SECS);
+    // `clamp` states the order explicitly: the floor protects a warm round from a false hang and the ceiling
+    // protects a cold one from a sweep that never terminates.
+    scaled.clamp(MIN_BOUND_SECS, MAX_BOUND_SECS)
 }
 
 /// How to run one child: unbounded, or bounded and killed on expiry. `Backend::run_timeout` maps this to
@@ -2453,6 +2571,10 @@ pub struct Baseline {
     /// able to say "this round hung before anything was measured" rather than "this round's edits are bad", and
     /// the row status is the first place a reader looks.
     pub timed_out: bool,
+    /// Wall-clock seconds the baseline run took, rounded up. This is the measurement `derive_bound` turns into
+    /// the per-mutant bound: the same command on the same tree one step earlier is what "normal" costs on this
+    /// machine, which no outside constant can know. Zero when the backend did not run anything.
+    pub elapsed_secs: u64,
 }
 
 impl Baseline {
@@ -2493,9 +2615,19 @@ fn read_baseline<B: Backend>(
     round: &Round,
     bound: RunBound,
 ) -> Result<(Baseline, String), String> {
+    // Timed because this run doubles as the calibration for every mutant bound in the sweep (see
+    // `Baseline::elapsed_secs`). Measured around the call rather than read from the child's own report, since
+    // what matters is the wall-clock cost of build-plus-run on this tree at this moment.
+    let started = std::time::Instant::now();
     let (out, timed_out) = backend
         .run_bound(root, filters, bound)
         .map_err(|e| e.to_string())?;
+    let elapsed_secs = {
+        let e = started.elapsed().as_secs();
+        // Round up, and never report zero: a scripted fixture whose baseline returns instantly would otherwise
+        // derive a bound from a zero measurement, and a bound of 0 is the value that means "derive it again".
+        e.max(1)
+    };
     let (status, detail) = classify_output(&out, round.classify, Labels::default());
     let failing = failing_tests(&out);
     // A baseline that was killed for running too long is unusable in the strongest sense: the unmutated tree did
@@ -2523,6 +2655,7 @@ fn read_baseline<B: Backend>(
             crashed: crash_re().is_match(&out),
             unusable,
             timed_out,
+            elapsed_secs,
         },
         note,
     ))
@@ -2535,6 +2668,70 @@ fn secs_of(bound: RunBound) -> u64 {
         RunBound::None => 0,
         RunBound::Seconds(s) => s,
     }
+}
+
+/// Grade a child run that was killed for exceeding the sweep's wall-clock bound.
+///
+/// The same observation - "this run did not finish" - is two opposite findings depending on what the table
+/// predicted, and collapsing them is the failure this splits. A mutant labelled [`Labels::hangs`] exists to
+/// remove a protocol edge (a release store on the wrong side of a payload write, a spin loop whose exit
+/// condition is deleted); a run that never finishes *is* the proof the claim wanted, so it grades as
+/// [`Status::KilledHang`], a kill that closes a row. An unlabelled mutant that hangs is a harness or machine
+/// problem: the edit was never graded, so it stays [`Status::TimedOut`] and keeps blocking `passes()`.
+///
+/// `equiv` is the mutant's own equivalence label: a labelled-equivalent edit that hangs cannot also be a
+/// measured equivalence, so the row is flagged for attention the way an unexpected runtime kill is.
+fn hang_row(m: &Mutant, line: usize, bound: RunBound, out: &str, where_: &str) -> Row {
+    let note = output_tail(out);
+    let second = if note.is_empty() {
+        "no output before the kill".to_string()
+    } else {
+        format!("last output: {note}")
+    };
+    let detail = format!(
+        "run bound of {}s hit{where_}; child killed{}",
+        secs_of(bound),
+        if m.labels.hangs {
+            " - expected deadlock/livelock"
+        } else {
+            ""
+        }
+    );
+    let status = if m.labels.hangs {
+        Status::KilledHang
+    } else {
+        Status::TimedOut
+    };
+    let flag = if status == Status::KilledHang {
+        "KILLED-HANG".to_string()
+    } else {
+        "HUNG".to_string()
+    };
+    Row {
+        name: m.name,
+        target: m.target,
+        status,
+        line: Some(line),
+        detail,
+        flag,
+        second,
+    }
+}
+
+/// Credit a hang row to the report, so the first-pass and retry paths cannot tally it differently.
+fn apply_hang_row(report: &mut Report, row: Row, equiv: bool) {
+    if row.status == Status::KilledHang {
+        report.hangs += 1;
+        // A verdict: counted as a kill so `killed=`, `passes()` and the closure tally all see a graded row
+        // rather than a missing measurement.
+        report.killed += 1;
+        if equiv {
+            report.unexpected_kills.push(row.name.to_string());
+        }
+    } else {
+        report.timed_out += 1;
+    }
+    report.rows.push(row);
 }
 
 /// Take a pre-existing failure out of a runtime kill's evidence.
@@ -2806,14 +3003,31 @@ pub fn sweep<B: Backend>(
     // A bound is honoured only on a backend that enforces one. Asking a scripted fixture to kill a child it never
     // spawned would report a hang that was never measured, so a caller who set `timeout_secs` on such a backend
     // gets the unbounded path plus a line in the report saying the bound was ignored.
-    let bound = if opts.timeout_secs == 0 {
+    //
+    // Two numbers, because the baseline run has a different job from a mutant run. The baseline measures what
+    // normal costs here, so it gets the deliberately loose [`BASELINE_CEILING_SECS`]: exceeding that means the
+    // round is unmeasurable, not that an edit hung. Mutants then get a bound derived from that measurement.
+    let explicit = opts.timeout_secs != 0 && opts.timeout_secs != UNBOUNDED;
+    let calibration_bound = if opts.timeout_secs == UNBOUNDED || !backend.bounds_runs() {
+        // Two different reasons, one value: the caller opted out, or this backend cannot enforce a bound at all
+        // (and asking it to kill a child it never spawned would invent a hang). The second case is reported in
+        // `bound_note` below so a reader can tell them apart.
         RunBound::None
-    } else if backend.bounds_runs() {
+    } else if explicit {
         RunBound::Seconds(opts.timeout_secs)
     } else {
-        RunBound::None
+        RunBound::Seconds(BASELINE_CEILING_SECS)
     };
-    if opts.timeout_secs > 0 && !matches!(bound, RunBound::Seconds(_)) {
+    // The mutant bound, set once the baseline has been timed. Left unbounded until then so a sweep that never
+    // reaches a baseline run cannot silently grade mutants against a bound derived from nothing.
+    let mut bound = RunBound::None;
+    // Whether `bound` came from this sweep's own baseline timing rather than from the caller. This is what makes a
+    // surprise timeout re-runnable for confirmation: a derived number is an estimate of cost, so exceeding it is
+    // ambiguous between "this edit is slow to build" and "this edit never returns", and one longer run settles
+    // it. An explicit `timeout_secs` is a chosen policy, so hitting it is already the answer and there is nothing
+    // to confirm.
+    let mut bound_derived = false;
+    if opts.timeout_secs > 0 && opts.timeout_secs != UNBOUNDED && !backend.bounds_runs() {
         report.bound_note = format!(
             "timeout_secs={} ignored: this backend cannot bound a child run",
             opts.timeout_secs
@@ -2858,7 +3072,7 @@ pub fn sweep<B: Backend>(
     // that already fails would otherwise be credited to each mutant in turn, and a round whose baseline cannot
     // even build or select nothing has no battery to measure against.
     if opts.baseline {
-        match read_baseline(backend, root, &filters, round, bound) {
+        match read_baseline(backend, root, &filters, round, calibration_bound) {
             Ok((b, note)) if b.unusable => {
                 // The tree cannot build, or the filters selected nothing. Running mutants would grade each one
                 // against a baseline that never worked, so the round reports one row and stops.
@@ -2892,6 +3106,26 @@ pub fn sweep<B: Backend>(
             Ok((b, note)) => {
                 report.baseline_note = note;
                 report.pre_existing = b.failing.clone();
+                // The sweep's own calibration: every mutant run from here is bounded by what this baseline took.
+                // `UNBOUNDED` opts out even though a timing now exists, and an explicit `timeout_secs` overrides
+                // the derivation rather than being second-guessed by it.
+                if backend.bounds_runs() {
+                    bound = if opts.timeout_secs == UNBOUNDED {
+                        RunBound::None
+                    } else if explicit {
+                        RunBound::Seconds(opts.timeout_secs)
+                    } else {
+                        RunBound::Seconds(derive_bound(b.elapsed_secs))
+                    };
+                    bound_derived = !explicit && opts.timeout_secs != UNBOUNDED;
+                    if !explicit && opts.timeout_secs != UNBOUNDED {
+                        report.bound_note = format!(
+                            "bound={}s derived from a baseline run of {}s",
+                            secs_of(bound),
+                            b.elapsed_secs
+                        );
+                    }
+                }
                 baseline = b;
             }
             Err(e) => {
@@ -2913,6 +3147,17 @@ pub fn sweep<B: Backend>(
                 return report;
             }
         }
+    } else if backend.bounds_runs() && bound == RunBound::None && explicit {
+        bound = RunBound::Seconds(opts.timeout_secs);
+    } else if backend.bounds_runs() && bound == RunBound::None && opts.timeout_secs != UNBOUNDED {
+        // No baseline pass ran, so there is nothing to derive from. Still bounded: a sweep that cannot terminate
+        // is the defect this whole change exists to remove, so the fallback is a generous constant plus a note
+        // saying the number was not measured.
+        bound = RunBound::Seconds(NO_BASELINE_BOUND_SECS);
+        report.bound_note = format!(
+            "bound={NO_BASELINE_BOUND_SECS}s fallback: no baseline pass to derive from \
+             (set SweepOptions::baseline or timeout_secs)"
+        );
     }
 
     for m in &view.mutants {
@@ -2969,32 +3214,69 @@ pub fn sweep<B: Backend>(
             continue;
         }
         ran += 1;
-        // `bound` is `RunBound::None` unless the caller set `SweepOptions::timeout_secs` *and* this backend says
-        // it can enforce one, so an ordinary sweep is byte-for-byte the old unbounded `run` path.
+        // Set when the first pass hit a derived bound and a confirmation run finished, recording the bound it
+        // exceeded. The shared tail grades the output like any other run; this only annotates the row, so a
+        // reader can see the verdict came from a re-run rather than the first attempt.
+        let mut confirmed_from: Option<u64> = None;
+        // `bound` is `RunBound::None` only when the caller asked for `UNBOUNDED` or this backend says it cannot
+        // enforce one; the default is the bound derived from this sweep's own baseline timing.
         let mut out = match backend.run_bound(root, &filters, bound) {
             Ok((o, false)) => o,
             Ok((o, true)) => {
-                // The child was killed for exceeding the bound. This is a result, not a harness defect: record it
-                // and move on, because the alternative - grading truncated output through `classify_output` -
-                // would let a hang read as a survivor whenever some earlier target happened to print a passing
-                // summary. Restore first, or the hung edit stays on disk for the next mutant's run.
-                let _ = session.restore(t.file);
-                report.timed_out += 1;
-                let note = output_tail(&o);
-                report.rows.push(Row {
-                    name: m.name,
-                    target: m.target,
-                    status: Status::TimedOut,
-                    line: Some(applied.line),
-                    detail: format!("run bound of {}s hit; child killed", secs_of(bound)),
-                    flag: "HUNG".to_string(),
-                    second: if note.is_empty() {
-                        "no output before the kill".to_string()
-                    } else {
-                        format!("last output: {note}")
-                    },
-                });
-                continue;
+                // The child was killed for exceeding the bound. Grading truncated output through `classify_output`
+                // would let a hang read as a survivor whenever some earlier target printed a passing summary, so
+                // the bound hit itself is the verdict - which verdict depends on whether the table predicted a
+                // hang (see `hang_row`).
+                //
+                // A surprise hit on a bound the engine derived for itself is ambiguous, though: this board also
+                // serves koji, so a mutant that merely triggers an expensive relink can exceed an estimate built
+                // from a warm baseline. One confirmation run at a wider bound settles it. The mutated file must
+                // stay on disk for that run - restoring first would re-measure the unmutated tree and turn every
+                // real hang into a false survivor - so the restore happens on each exit from this arm.
+                //
+                // An explicit `timeout_secs` is chosen policy rather than an estimate, and a labelled `hangs`
+                // mutant already has its expected verdict, so neither case pays for a second child.
+                let mut confirmation: Option<String> = None;
+                if bound_derived && !m.labels.hangs {
+                    let confirm = secs_of(bound)
+                        .saturating_mul(CONFIRM_BOUND_MULT)
+                        .min(BASELINE_CEILING_SECS);
+                    eprintln!(
+                        "retry: {} hit the derived {}s bound, confirming once at {}s",
+                        m.name,
+                        secs_of(bound),
+                        confirm
+                    );
+                    match backend.run_bound(root, &filters, RunBound::Seconds(confirm)) {
+                        Ok((o2, false)) => {
+                            // Slow, not stuck: keep the confirmation output and let the shared tail grade it.
+                            confirmed_from = Some(secs_of(bound));
+                            confirmation = Some(o2);
+                        }
+                        Ok((o2, true)) => {
+                            // Hung at the wider bound too, so the original bound was not the problem.
+                            let _ = session.restore(t.file);
+                            let row =
+                                hang_row(m, applied.line, RunBound::Seconds(confirm), &o2, "");
+                            apply_hang_row(&mut report, row, m.labels.equiv);
+                            continue;
+                        }
+                        Err(e) => {
+                            let _ = session.restore(t.file);
+                            push_invalid(&mut report, m.name, m.target, e.to_string());
+                            continue;
+                        }
+                    }
+                }
+                match confirmation {
+                    Some(text) => text,
+                    None => {
+                        let _ = session.restore(t.file);
+                        let row = hang_row(m, applied.line, bound, &o, "");
+                        apply_hang_row(&mut report, row, m.labels.equiv);
+                        continue;
+                    }
+                }
             }
             Err(e) => {
                 let _ = session.restore(t.file);
@@ -3018,15 +3300,15 @@ pub fn sweep<B: Backend>(
             if let Ok((o2, retry_hung)) = backend.run_bound(root, &filters, bound) {
                 if retry_hung {
                     // The first pass looked like a flake and the retry hung instead. The hang is the finding: an
-                    // edit whose rerun does not finish has not been measured, and reporting the first pass's
-                    // "unjudgable" verdict would bury that under a build-failure reading. Kept distinct from the
-                    // non-`Invalid` branches below by counting here rather than re-entering the early-continue
-                    // path, so a hung mutant is counted exactly once either way.
-                    status = Status::TimedOut;
-                    detail = format!(
-                        "run bound of {}s hit on the retry (first pass reported {detail})",
-                        secs_of(bound)
-                    );
+                    // edit whose rerun does not finish has not been graded by the tests, and reporting the first
+                    // pass's "unjudgable" verdict would bury that under a build-failure reading. Graded by the same
+                    // `hang_row` rule as a first-pass hang, so a labelled edit is a KILLED-HANG verdict and an
+                    // unlabelled one is still an unmeasured row. Kept distinct from the non-`Invalid` branches
+                    // below by counting here rather than re-entering the early-continue path, so a hung mutant is
+                    // counted exactly once either way.
+                    let hang = hang_row(m, applied.line, bound, &o2, " on the retry");
+                    status = hang.status;
+                    detail = format!("{} (first pass reported {detail})", hang.detail);
                     out = o2;
                 } else {
                     let (s2, d2) = classify_output(&o2, round.classify, m.labels);
@@ -3061,6 +3343,13 @@ pub fn sweep<B: Backend>(
             ));
         }
         let mut second = String::new();
+        if let Some(prev) = confirmed_from {
+            // Say so on the row: this verdict came from a confirmation run that finished after the derived bound
+            // was exceeded, which is the difference between "this edit is slow to build" and "this edit hung and
+            // the report graded a truncated run as a survivor".
+            second =
+                format!("completed on a confirmation run after a derived-bound timeout at {prev}s");
+        }
         if let Some(n) = round.neuter
             && round.classify == Classify::ConstAware
             && matches!(status, Status::KilledConst | Status::KilledNotConst)
@@ -3071,7 +3360,13 @@ pub fn sweep<B: Backend>(
                     if session.write(n.file, &neutered).is_ok() {
                         if let Ok((o2, false)) = backend.run_bound(root, &filters, bound) {
                             let (s2, d2) = classify_output(&o2, Classify::Runtime, m.labels);
-                            second = format!("runtime alone: {s2} ({d2})");
+                            // Append rather than assign: a confirmed row already carries its provenance note and
+                            // losing it would hide that the verdict came from a re-run.
+                            if second.is_empty() {
+                                second = format!("runtime alone: {s2} ({d2})");
+                            } else {
+                                second = format!("{second}; runtime alone: {s2} ({d2})");
+                            }
                         }
                         let _ = session.restore(n.file);
                     }
@@ -3084,6 +3379,13 @@ pub fn sweep<B: Backend>(
         let mut flag = String::new();
         if status.is_kill() {
             report.killed += 1;
+            if status == Status::KilledHang {
+                // Reached only from the retry-hung path; a first-pass hang leaves by the `continue` above after
+                // `apply_hang_row` already counted it. A hang kill is a verdict on the protocol, so it is not a
+                // `timed_out` row and does not block `passes()` on its own.
+                report.hangs += 1;
+                flag = "KILLED-HANG".to_string();
+            }
             if m.labels.equiv {
                 flag = "UNEXPECTED KILL".to_string();
                 report.unexpected_kills.push(m.name.to_string());
@@ -3270,26 +3572,45 @@ pub fn options_from_env() -> SweepOptions {
         // for a kill, and one extra build per round is cheap against a whole round of false kills: `whole` alone
         // has 44 mutants that would all be credited to `whole_refuses_a_rank_past_the_tables`.
         baseline: baseline_from_env(),
-        // Off unless asked for: `Runner::run`'s unbounded behaviour is what every recorded sweep in this repo was
-        // measured with, and a bound that is too short for the board turns a slow build into a fake hang. Set
-        // FIBMALLOC_MUTATE_TIMEOUT to the seconds you want per child run.
+        // Derived unless asked otherwise. `0` used to mean "no bound", which is how every recorded sweep in this
+        // repo was measured, and it is the defect: a mutant that removes a spin loop's exit condition wedged the
+        // sweep with no way to resume. `0` now means "time the baseline and derive from it" (see
+        // `SweepOptions::timeout_secs`); FIBMALLOC_MUTATE_TIMEOUT overrides the derived number, and
+        // FIBMALLOC_MUTATE_TIMEOUT=unbounded restores the old wait-forever behaviour.
         timeout_secs: timeout_from_env(),
     }
 }
 
-/// Read `FIBMALLOC_MUTATE_TIMEOUT`: the wall-clock bound in seconds for each child run, 0 (the default) meaning
-/// no bound. A board that also serves koji can take a very long time on one build, so the person running the
-/// sweep chooses the number rather than the engine guessing it.
+/// Read `FIBMALLOC_MUTATE_TIMEOUT`: the wall-clock bound in seconds for each child run. 0 (the default) means
+/// derive it from this sweep's own baseline timing rather than leave the child unbounded. The words
+/// `unbounded`, `none` or `off` restore the old wait-forever path, which is what reproducing a sweep recorded
+/// before the bound needs. A board that also serves koji can take a very long time on one build, which is why
+/// the number is derived rather than guessed: the correct bound is a measurement of this tree on this machine.
 pub fn timeout_from_env() -> u64 {
-    parse_timeout(std::env::var("FIBMALLOC_MUTATE_TIMEOUT").ok())
+    parse_timeout_kw(std::env::var("FIBMALLOC_MUTATE_TIMEOUT").ok())
+}
+
+/// The keyword half of `timeout_from_env`, split out so a test can drive `unbounded`/`none`/`off` without
+/// setting a process variable (`set_var` is `unsafe` from edition 2024 and these tests run multi-threaded).
+/// Anything that is not a keyword goes to `parse_timeout`, so a number still means that many seconds and
+/// garbage still means the derived default.
+pub fn parse_timeout_kw(raw: Option<String>) -> u64 {
+    if matches!(
+        raw.as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("unbounded") | Some("none") | Some("off")
+    ) {
+        return UNBOUNDED;
+    }
+    parse_timeout(raw)
 }
 
 /// The parse half of `timeout_from_env`, split out so a test can drive it without mutating the process's
 /// environment (`std::env::set_var` is `unsafe` from edition 2024, and this crate's tests run multi-threaded,
 /// so racing a variable another test is reading would be undefined rather than merely flaky).
 pub fn parse_timeout(raw: Option<String>) -> u64 {
-    raw.and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0)
+    raw.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0)
 }
 
 /// Read `FIBMALLOC_MUTATE_NO_BASELINE`. Set it to a non-zero value to skip the pre-mutation run, which is the
@@ -3319,6 +3640,10 @@ pub struct Scripted {
     /// Whether this fixture claims to enforce a bound at all. `Scripted::bounded` sets it; the plain
     /// constructors leave it false so `sweep` exercises the ignore-the-timeout path too.
     pub enforcing: bool,
+    /// The bound each `run_bound` call was handed, in call order. Without this the fixture would discard the
+    /// number, so a test could prove a hang was graded but not that the sweep derived the bound it claims to
+    /// have derived - which is the difference between a bound policy and a bound that merely exists.
+    pub bounds: Vec<RunBound>,
 }
 
 impl Scripted {
@@ -3329,6 +3654,7 @@ impl Scripted {
             calls: Vec::new(),
             hung: Vec::new(),
             enforcing: false,
+            bounds: Vec::new(),
         }
     }
 
@@ -3359,9 +3685,10 @@ impl Backend for Scripted {
         &mut self,
         root: &Path,
         filters: &[String],
-        _bound: RunBound,
+        bound: RunBound,
     ) -> Result<(String, bool), EngineError> {
         let i = self.calls.len();
+        self.bounds.push(bound);
         let hung = self.hung.contains(&i);
         Ok((self.run(root, filters)?, hung))
     }
