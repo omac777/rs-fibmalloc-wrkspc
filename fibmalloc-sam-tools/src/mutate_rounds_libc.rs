@@ -46,7 +46,7 @@
 //!
 //! The general point survives the specific mistake: an allocator whose promise is "your C program needs no
 //! changes" is exactly where those ten silent paths matter. `realloc(NULL, n)` returning null instead of
-//! allocating, `malloc(usize::MAX)` inventing an address, and four unread `ENOMEM`/`EINVAL` channels are
+//! allocating, `malloc(usize::MAX)` inventing an address, and six unread `ENOMEM`/`EINVAL` channels are
 //! conforming-looking entry points that misreport to a real caller. The sweep turned that reading into measured
 //! evidence, and every survivor stayed in the record as a gap rather than being relabelled an equivalence - the
 //! one failure mode this row must not commit.
@@ -57,11 +57,12 @@
 //! *not* an oracle for any sweep in this module: `fibmalloc` does not depend on `fibmalloc-abi` (a dependency
 //! carrying strong `malloc` definitions would hijack every consumer's process allocator, which is why the symbols
 //! are a separate artifact), so the matrix binary links no ABI code and no edit to `fibmalloc-abi/src/lib.rs` can
-//! change any cell of it. Its job is narrower and is stated per cell: it pins the *premises* the one equivalence
-//! label rests on - that `Allocator::dealloc` ignores a null and a foreign pointer before any entry-point arm is
-//! consulted (`p01`), that the exhaustion arm is reachable from a legal C layout so an ENOMEM arm may never be
-//! labelled equivalent without a new witness (`p02`), and that `Layout::from_size_align` rejects 0 and every
-//! non-power-of-two alignment (`p03`).
+//! change any cell of it. Its job is narrower, and is stated per cell. `p01` is the premise this row's single
+//! equivalence rests on: `Allocator::dealloc` ignores a null and a foreign pointer before any entry-point arm is
+//! consulted, so `free`'s guard is redundant. `p02` is not a premise for any label here, it is the reason there is
+//! only one: it pins the exhaustion arm as reachable from a legal C layout, so no `ENOMEM` arm may be labelled
+//! equivalent without a new witness and the six `errno` survivors stay registered as gaps. `p03` backs an
+//! equivalence in a different row (`power-of-two rule dropped` in `mutate_rounds_align.rs`), not one in this table.
 
 use crate::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -144,7 +145,8 @@ pub static LIBC_ABI: Round = Round {
 /// The nineteen edits, one per decision the artifact makes that no other round can fail. `§n` names a section of
 /// the child body in `fibmalloc/tests/abi_interpose_sam.rs` (the oracle rows 6, 7 and 12 share). Each edit is
 /// annotated with its expected verdict against that one oracle: KILLED (an existing assertion walks the mutated
-/// line), EQUIV (the edit changes nothing observable, with the `p01`/`p02`/`p03` premise named), or GAP (the child
+/// line), EQUIV (the edit changes nothing observable, with its premise named - this row labels exactly one, the
+/// `free` null guard, on `p01`), or GAP (the child
 /// never exercises the path, so a survivor is a coverage hole recorded in `LIBC_GAP_NOTES`, not an innocence).
 pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
     // ---------------------------------------------------------------- malloc
