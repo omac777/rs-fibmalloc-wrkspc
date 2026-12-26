@@ -87,19 +87,29 @@ failed only `push_spills_a_too_big_hot_block_before_serving_a_cached_slot`, beca
 `libc-abi` round (`mutate_rounds_libc.rs`) over 19 distinct ABI edits and 19 sweeps, judged by the preloaded child
 alone (`cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process`) and read back
 by `libc_union_closes_against_the_committed_report_sam`, recorded at
-`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-024806.txt`: measured 8 `KILLED-RUNTIME`, 1 measured
-equivalence, 10 registered coverage gaps, `masked = 0`, `bad = 0`, `restored = yes`, tree byte-exact. The
-equivalence is `free null guard removed`, and its premise is `p01`'s `Allocator::dealloc(std::ptr::null_mut())`,
-which neither faults, writes through, nor disturbs a live block. The ten survivors stay listed with reasons in
-`LIBC_GAP_NOTES` rather than being relabelled: six are the `errno` channel - three where the child asserts a null
-return without reading `errno` (§8, §12, §13), and three where it never makes the refused call at all (`malloc`,
-`calloc`, `realloc` past the arena ceiling; §16 poisons `errno` and reads it back, but only through `memalign` and
-`posix_memalign`), so a removed `set_errno` arm that still returns null is invisible; the other four are paths the
-child never calls (`malloc` past `isize::MAX`, `realloc(NULL, n)`, the `preserved_align` clamp, `c_layout`'s
-zero-size floor). `p02` is what makes the errno survivors gaps rather than equivalences: it pins the exhaustion arm
-as reachable and observes the refusal, so the silence is the oracle's, not the code's. The row was closed against a
-measurement that disagreed with its own prediction table: the first sweep returned 8/1/10 where 9/1/9 had been annotated, and the disagreement was
-resolved by re-reading the child and the crust rather than by moving a survivor into `equiv`. Its S is ✓ because
+`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-064934.txt`: measured 17 `KILLED-RUNTIME`, 1 measured
+equivalence, 1 registered coverage gap, `masked = 0`, `bad = 0`, `restored = yes`, tree byte-exact. The first sweep
+of this table, `libc-abi-20261226-023844.txt`, measured 8/1/10; probes §17-§26 of the child closed nine of those ten
+gaps. The equivalence is `free null guard removed`, and its premise is `p01`'s `Allocator::dealloc(std::ptr::null_mut())`,
+which neither faults, writes through, nor disturbs a live block. Six of the closed gaps were the `errno` channel -
+the child asserted a null return without reading `errno` (§8, §12, §13) or never made the refused call at all
+(`malloc`, `calloc`, `realloc` past the arena ceiling) - and §17, §19, §20, §22, §23 and §24 now poison and read it
+on each of those arms. The remaining three were uncalled paths, closed by §18 (`malloc` past the layout limit), §25
+(`c_layout`'s zero-size floor) and §21b (`realloc(NULL, 0)`). §21b is the interesting one: `realloc(NULL, 64)` does
+*not* kill the edit, because the ABI's null branch and `realloc_ptr`'s own null-means-allocate arm (`fibmalloc/src/lib.rs:486`)
+implement the same C rule twice and agree on every non-zero size, so the two only disagree at size 0 - the input is
+not chosen to suit the mutant, it is where the port's own documented rules contradict each other. The one survivor,
+`preserved_align clamp dropped`, is registered rather than relabelled. §26 grows a 4096-aligned block past the
+ceiling and reports the alignment it gets, and that line is carried into the report under `measure`. The edit still
+SURVIVES, which says the child can observe no difference when the clamp is removed - and that is exactly why it is
+not moved to `equiv`: reading the arm, dropping it changes the grant size handed to the facade, while §14's checks
+are clamp-invariant and payload alignment depends on where the grant landed in the arena, which a caller cannot
+control. So the path is examined and unresolved, not examined and cleared. `p02` is what makes an errno survivor a gap rather than an equivalence: it pins the exhaustion arm as
+reachable and observes the refusal, so the silence is the oracle's, not the code's. The row was closed against
+measurements that disagreed with its own prediction table twice: the first sweep returned 8/1/10 where 9/1/9 had been
+annotated, and §17's attribution was then checked by deleting the probe and re-sweeping
+(`libc-abi-NO17-20261226-062627.txt`) to watch the edit survive again. Both disagreements were resolved by re-reading
+the child and the crust rather than by moving a survivor into `equiv`. Its S is ✓ because
 `UC-16` is now registered in `API-SPEC-sam.md` and `abi_interpose_sam.rs` is that scenario, judged at the altitude
 the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, and `fibmalloc` does not depend on
 it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the

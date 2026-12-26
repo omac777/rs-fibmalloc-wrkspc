@@ -374,12 +374,13 @@ pub const TOTAL: usize = LIBC_ABI_MUTANTS.len();
 pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[
     (
         "preserved_align clamp dropped",
-        "§26 measures the clamp's effect (it changes the grant size handed to the facade) and the child's \
-         `measured, not asserted:` line is carried into every report from this round, but no oracle states a \
-         decidable expected value: §14's checks are clamp-invariant in both directions, and payload alignment \
-         depends on where the grant landed in the arena, which a caller cannot control. So this is a reported \
-         distribution, not an unexamined line - and not an equivalence either, because dropping the clamp does \
-         change what a caller is charged.",
+        "§26 grows a 4096-aligned block past the ceiling and reports the alignment delivered; its \
+         `measured, not asserted:` line is carried into every report from this round. But the edit SURVIVES, \
+         which is the honest evidence that nothing the child can see changes when the clamp goes: §14's checks \
+         are clamp-invariant in both directions, and payload alignment also depends on where the grant landed in \
+         the arena, which a caller cannot control. So this is a reported observation, not a demonstrated \
+         equivalence - reading the arm, dropping it changes the grant size handed to the facade, and no oracle \
+         here states an expected value for that size.",
     ),
 ];
 
