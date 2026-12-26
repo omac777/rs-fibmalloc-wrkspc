@@ -128,7 +128,11 @@ pub const PREWARM_CORE_TARGETS: &[Target] = &[
         0,
         "pub fn reserve_run(&mut self, rank: u8) -> Option<NonNull<Run>> {",
     ),
-    Target::body("alloc", 0, "pub fn allocate(&mut self, n: usize) -> Chunk {"),
+    Target::body(
+        "alloc",
+        0,
+        "pub fn allocate(&mut self, n: usize) -> Chunk {",
+    ),
 ];
 
 /// The pure byte-budget curve, extracted from the shipped `INITIAL_WINDOWS` const.
@@ -139,8 +143,11 @@ pub const PREWARM_BUDGET_TARGETS: &[Target] = &[Target::body(
 )];
 
 /// The facade route; its body is the single forward `self.arena.boot()`.
-pub const PREWARM_FACADE_TARGETS: &[Target] =
-    &[Target::body("heapboot", 0, "pub fn boot(&mut self) -> bool {")];
+pub const PREWARM_FACADE_TARGETS: &[Target] = &[Target::body(
+    "heapboot",
+    0,
+    "pub fn boot(&mut self) -> bool {",
+)];
 
 /// The ten edits inside `boot` and `reserve_run`, plus the two at `allocate`'s auto-boot call site.
 pub const PREWARM_CORE_MUTANTS: &[Mutant] = &[
@@ -404,4 +411,3 @@ pub const TOTAL: usize =
 pub const fn expected_sweeps() -> usize {
     PREWARM_CORE_MUTANTS.len() * 3 + PREWARM_BUDGET_MUTANTS.len() + PREWARM_FACADE_MUTANTS.len()
 }
-

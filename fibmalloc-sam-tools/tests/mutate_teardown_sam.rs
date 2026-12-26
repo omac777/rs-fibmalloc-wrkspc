@@ -56,8 +56,8 @@ use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_teardown as teardown;
 
 use mutate::{
-    apply_mutant, block_len, dry_run, full_sweeps_enabled, options_from_env, repo_root,
-    round_selected, sweep, Mutant, Report, Scripted, Status,
+    Mutant, Report, Scripted, Status, apply_mutant, block_len, dry_run, full_sweeps_enabled,
+    options_from_env, repo_root, round_selected, sweep,
 };
 
 /// A throwaway tree containing only the files `r` edits, under a unique per-process temp dir. The canned sweep
@@ -202,7 +202,10 @@ fn teardown_expectations_are_recorded_sam() {
         "TOTAL counts distinct edits (twenty), each counted once"
     );
     assert_eq!(
-        teardown::all().iter().map(|r| r.mutants.len()).sum::<usize>(),
+        teardown::all()
+            .iter()
+            .map(|r| r.mutants.len())
+            .sum::<usize>(),
         18 * 3 + 2,
         "fifty-six sweeps over the four rounds: eighteen core edits x three batteries + two facade edits x one"
     );
@@ -361,7 +364,9 @@ fn teardown_scope_separation_is_measured_not_assumed_sam() {
     // The two idle unmaps differ only in the type argument, so the pair is what makes the length-swap edit
     // meaningful: each `unmap(ptr, size_of::<...>())` form appears once and they must stay distinct lengths.
     assert_eq!(
-        arena.matches("crate::region::unmap(ptr, size_of::<Window>());").count(),
+        arena
+            .matches("crate::region::unmap(ptr, size_of::<Window>());")
+            .count(),
         1,
         "the idle_window unmap anchor is gone or duplicated, so the length-swap edit has no clean target"
     );
@@ -415,8 +420,7 @@ fn teardown_replacements_are_runtime_edits_sam() {
                     !binds,
                     "{:?}: a `;` replacement would drop a live binding ({:?}) and stop compiling, so an unlabelled \
                      mutant would be booked as a compile kill",
-                    m.name,
-                    m.old
+                    m.name, m.old
                 );
             }
             // The standby-skip replacement `Option::<NonNull<Window>>::None` must use names the arena module imports,
@@ -1163,20 +1167,19 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
 }
 
 /// Put a report where the union test and a reader will find it.
-fn write_evidence(round: &str, text: &str) {
-    let p = evidence_path(round);
-    std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
-    std::fs::write(p, text).expect("evidence written");
+///
+/// Delegates to `fibmalloc_sam_tools::evidence`: the name is unique per run, so a rerun preserves the report it
+/// is checking against instead of truncating it, and two tasks sweeping at once cannot write the same file.
+fn write_evidence(round: &str, text: &str) -> std::path::PathBuf {
+    fibmalloc_sam_tools::evidence::write_unique(round, text)
 }
 
-/// Where a round's measured report is kept, so the union test and a later reader see the same bytes the sweep
-/// printed. Committed rather than scratch: a dashboard number with no report behind it is the thing this row was at
-/// 75 for. Beside the battery rather than under `repo_root()`, which resolves to the library tree - a separate
-/// repository - while these reports are evidence about the tools crate's claim.
+/// Where a round's measured report is read from: the newest timestamped sweep, falling back to a bare name.
 fn evidence_path(round: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("evidence-sam")
-        .join(format!("{round}.txt"))
+    fibmalloc_sam_tools::evidence::resolve_report(
+        &fibmalloc_sam_tools::evidence::evidence_dir(),
+        round,
+    )
 }
 
 /// The verbatim report plus the header a later verdict needs. `Report::text()` prints the human rows and the

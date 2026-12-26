@@ -99,11 +99,12 @@ not from grepping for `fn`, which also counts helper functions and helpers calle
 
 | Battery | Tests | Passes today | Declared as a judge by | Named in committed evidence | Named in docs |
 |---|---|---|---|---|---|
-| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route.txt` | no |
-| `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, the `cargo:` lines of `usage-route.txt` and `usage-abi.txt` | no |
+| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route-20261225-061051.txt` | no |
+| `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, in `usage-route-*.txt` and `usage-abi-*.txt` | no |
 
 That is the strongest form of this evidence, since it records the command that ran rather than a test's
-recollection of it. `usage-route.txt` line 3:
+recollection of it. `usage-route-20261225-061051.txt` line 3 (the file was renamed with its sweep timestamp
+later the same day; content unchanged):
 
 ```text
 cargo: test -p fibmalloc --test abi_interpose_sam --test global_allocator_sam -- \
@@ -166,7 +167,8 @@ collisions.
 ## Checked and cleared: per-round `GAP` lines are not uncaught mutations
 
 The committed reports carry a third flag next to `expected`, and reading it first suggests rows 7-9 are not
-100: `teardown-core.txt` reports `killed=2 survived=16` with 26 lines ending `GAP`, and `usage-scenario.txt`
+100: `teardown-core-20261225-102629.txt` reports `killed=2 survived=16` with 26 lines ending `GAP`, and
+`usage-scenario-20261225-060952.txt`
 has 14. Those numbers look like a dashboard row passing at 100 while its own evidence files 16 survivors.
 
 They are not, and the reason is in the tier's own doc comment (`mutate_usage_sam.rs:933`):
@@ -193,7 +195,9 @@ rounds whose battery cannot see an edit by construction.
 ## Remedy
 
 Add `write_evidence`, `evidence_path`, timestamped names, and a `*_union_closes_the_row_sam` reader to the
-five tiers, then run the 15 rounds once with `FIBMALLOC_MUTATE_FULL=1` and commit the 137 sweeps.
+five tiers, then run the 15 rounds once with `FIBMALLOC_MUTATE_FULL=1` and commit the 137 sweeps. The naming and
+selection machinery is now shared in `fibmalloc-sam-tools/src/evidence.rs`, so a tier only has to call
+`evidence::write_unique(r.name, &text)` and read back through `evidence::resolve_report`.
 
 The cost is small and it is measured, not assumed: row 13's four rounds (52 sweeps, 14 + 14 + 14 + 10) wrote
 their reports 23, 25 and 8 seconds apart, so roughly two seconds per sweep with incremental debug rebuilds.

@@ -26,6 +26,10 @@
 //!   modules so the ported catalogue stays pinned one round per retired harness.
 //!
 
+/// Committed sweep-report naming: unique timestamped names, and a selector that can only pick a real sweep.
+/// Written for the row 11 and row 12 families, and available to the older tiers when their evidence is
+/// backfilled. See the module docs for why the read side is the half that bites.
+pub mod evidence;
 pub mod mutate;
 pub mod mutate_rounds;
 /// Row 6: the hand-authored ALIGN rounds over the facade alignment machinery and the ABI aligned entry
@@ -34,32 +38,13 @@ pub mod mutate_rounds_align;
 /// The hand-authored ALLOC round over `Arena::allocate`, kept out of the generated catalogue for the same
 /// reason as `mutate_rounds_resize`. See the module docs.
 pub mod mutate_rounds_alloc;
-/// The hand-authored FREE round over `ArenaState::release`, `pop` and `ts_pop`, kept out of the generated
-/// catalogue for the same reason as the other two. See the module docs.
-pub mod mutate_rounds_free;
-/// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so parity checks stay a
-/// check on the port. See the module docs.
-pub mod mutate_rounds_resize;
-/// Row 7: the hand-authored USAGE rounds over the `musage`-style introspection surface - the const queries,
-/// the ledger writers, the facade's payload arithmetic, and the shim's C conventions - kept out of the
-/// generated catalogue until the sweep has been measured. See the module docs.
-pub mod mutate_rounds_usage;
-/// Row 9: the hand-authored TEARDOWN rounds over `Arena::teardown` / `Arena::release_spare` /
-/// `ArenaState::drop_spare` / `impl Drop for Arena` and the `Heap::release_spare` route, kept out of the
-/// generated catalogue for the same reason as the other hand rows. See the module docs.
-pub mod mutate_rounds_teardown;
-/// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
-/// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
-/// `initial_windows`, and the `Heap::boot` facade route, kept out of the generated catalogue for the same
-/// reason as the other hand rows. See the module docs.
-pub mod mutate_rounds_prewarm;
-/// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
-/// generated catalogue for the same reason as the other hand rows. See the module docs.
-pub mod mutate_rounds_zeroed;
 /// Row 13: the hand-authored BATCH rounds over `Arena::push` and the facade's `balloc_in` / `fetch_in` /
 /// `retire_in` / `pointer_to_grant`, kept out of the generated catalogue for the same reason as the other hand
 /// rows. See the module docs.
 pub mod mutate_rounds_batch;
+/// The hand-authored FREE round over `ArenaState::release`, `pop` and `ts_pop`, kept out of the generated
+/// catalogue for the same reason as the other two. See the module docs.
+pub mod mutate_rounds_free;
 /// Row 11 (spec UC-15): the hand-authored GALLOC rounds over the process-allocator crust - `Allocator`'s
 /// inherent surface, `with_arena`'s one-arena resolution, and `impl GlobalAlloc for Allocator`. Kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
@@ -67,3 +52,22 @@ pub mod mutate_rounds_galloc;
 /// Row 12 (spec UC-16): the hand-authored LIBC rounds over the `fibmalloc-abi` C entry points. Kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_libc;
+/// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
+/// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
+/// `initial_windows`, and the `Heap::boot` facade route, kept out of the generated catalogue for the same
+/// reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_prewarm;
+/// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so parity checks stay a
+/// check on the port. See the module docs.
+pub mod mutate_rounds_resize;
+/// Row 9: the hand-authored TEARDOWN rounds over `Arena::teardown` / `Arena::release_spare` /
+/// `ArenaState::drop_spare` / `impl Drop for Arena` and the `Heap::release_spare` route, kept out of the
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_teardown;
+/// Row 7: the hand-authored USAGE rounds over the `musage`-style introspection surface - the const queries,
+/// the ledger writers, the facade's payload arithmetic, and the shim's C conventions - kept out of the
+/// generated catalogue until the sweep has been measured. See the module docs.
+pub mod mutate_rounds_usage;
+/// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_zeroed;

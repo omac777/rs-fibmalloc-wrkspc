@@ -1028,20 +1028,22 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
 }
 
 /// Put a report where the union test and a reader will find it.
-fn write_evidence(round: &str, text: &str) {
-    let p = evidence_path(round);
-    std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
-    std::fs::write(p, text).expect("evidence written");
+///
+/// Delegates to `fibmalloc_sam_tools::evidence`, which writes a unique timestamped name so no run overwrites an
+/// earlier one. A rerun by the same worker, days later, must preserve the report it is checking against; a fixed
+/// `<round>.txt` destroys it, which makes a corrected label indistinguishable from edited history and makes two
+/// concurrent tasks collide. The shared helper also refuses to create a name that already exists.
+fn write_evidence(round: &str, text: &str) -> std::path::PathBuf {
+    fibmalloc_sam_tools::evidence::write_unique(round, text)
 }
 
-/// Where a round's measured report is kept, so the union test and a later reader see the same bytes the sweep
-/// printed. Committed rather than scratch: a dashboard number with no report behind it is the thing this row was at
-/// 75 for. Beside the battery rather than under `repo_root()`, which resolves to the library tree - a separate
-/// repository - while these reports are evidence about the tools crate's claim.
+/// Where a round's measured report is read from. Prefers the newest timestamped sweep and falls back to the
+/// legacy bare `<round>.txt` for the reports committed before naming was centralised.
 fn evidence_path(round: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("evidence-sam")
-        .join(format!("{round}.txt"))
+    fibmalloc_sam_tools::evidence::resolve_report(
+        &fibmalloc_sam_tools::evidence::evidence_dir(),
+        round,
+    )
 }
 
 /// The verbatim report plus the header a later verdict needs. `Report::text()` prints the human rows and the

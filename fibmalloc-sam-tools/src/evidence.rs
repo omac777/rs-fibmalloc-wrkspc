@@ -1,0 +1,620 @@
+//! Committed sweep reports: unique timestamped names, and a reader that can only select a real sweep.
+//!
+//! Every sweep in this crate writes a report to `evidence-sam/` so a dashboard claim can be re-derived from an
+//! artifact instead of from prose. Two properties matter, and they are easy to get wrong in opposite directions:
+//!
+//! 1. **A run must never overwrite an earlier run.** Two workers sweeping in parallel, or one worker re-running
+//!    a round after correcting a label, must leave both artifacts. A rerun that destroys the prior report makes a
+//!    corrected label indistinguishable from a quiet edit of history.
+//! 2. **A reader must never select a file that is not a sweep report.** Reports kept for the record can carry a
+//!    label, as `batch-core-PRE-20261225-230221.txt` does. Those are evidence of what was superseded, not the
+//!    evidence that closes a row, so selection requires the exact unlabelled shape.
+//!
+//! Property 2 is the load-bearing one. A checker that reads a bare `<round>.txt` while the sweep writes
+//! `<round>-<stamp>.txt` does not fail: it finds the legacy file left behind from an older run and goes **green
+//! on stale data**. That is worse than a missing-file failure, which at least says nothing was measured.
+//!
+//! The row 13 tier hand-rolls these four helpers (`tests/mutate_batch_sam.rs`), and each of the eight other
+//! tiers duplicates them, because integration test targets cannot share a module. This is the version new
+//! families use. It differs from the batch copy in two deliberate ways:
+//!
+//! - The stamp is checked against its exact length, not merely "at least 15", so a file with trailing junk
+//!   cannot sort as if it were the newest sweep.
+//! - Writes go through [`write_unique`], which uses `create_new` and retries on a same-second collision, so two
+//!   runs cannot race into one name. The batch version's plain `fs::write` would silently truncate.
+
+use std::path::{Path, PathBuf};
+
+/// The one-second-resolution UTC stamp used in evidence names: `YYYYMMDD-HHMMSS`.
+///
+/// Zero padded on every field, which is what makes plain string comparison chronological, so "newest" is a
+/// `max` on the name rather than a parse of the date. Derived from the system clock with no external crate;
+/// days-since-epoch is split into year/month/day with Howard Hinnant's `civil_from_days`, which shifts the epoch
+/// to 0000-03-01 so the leap day falls at the end of the year.
+pub fn utc_stamp() -> String {
+    civil_from_secs(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+    )
+}
+
+/// The stamp arithmetic, split out so a test can pin the calendar without racing the clock.
+fn civil_from_secs(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_095) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11], March = 0
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let y = if m <= 2 { y + 1 } else { y };
+    let (h, mi, s) = (sod / 3600, (sod / 60) % 60, sod % 60);
+    format!("{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}")
+}
+
+/// True for a bare sweep stamp: exactly `YYYYMMDD-HHMMSS`.
+///
+/// Exact length, not a prefix test, so `20261226-010203Z` and `20261226-01020` are both rejected. A labelled
+/// run has letters where digits are required, which is precisely why it can sit in the directory for the record
+/// without ever being mistaken for the sweep that closes a row.
+pub fn is_sweep_stamp(stamp: &str) -> bool {
+    let b = stamp.as_bytes();
+    b.len() == 15
+        && b[..8].iter().all(u8::is_ascii_digit)
+        && b[8] == b'-'
+        && b[9..].iter().all(u8::is_ascii_digit)
+}
+
+/// The directory a tier's reports live in, resolved from the crate source so the test binary's working
+/// directory does not matter.
+pub fn evidence_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam")
+}
+
+/// The name a run of `round` writes: `<round>-<stamp>.txt`.
+pub fn report_name(round: &str, stamp: &str) -> String {
+    assert!(!round.is_empty(), "a round name cannot be empty");
+    assert!(
+        !round.contains('/') && !round.contains(".txt"),
+        "round name {round:?} is not a bare round identifier"
+    );
+    // A round name ending in '-' would make `round-<stamp>` ambiguous with `round--<stamp>`.
+    assert!(
+        !round.ends_with('-'),
+        "round name {round:?} must not end in a separator"
+    );
+    // Round names are lower-case and supersession labels are upper-case, and that case split is what makes
+    // `round-LABEL-<stamp>` decidable without a registry of label words. Every declared round name already
+    // satisfies this (checked by `every_declared_round_name_is_legal_for_this_scheme_sam`); enforcing it here
+    // keeps a future `core-PRE` round from adopting the pre-correction reports it is meant to ignore.
+    assert!(
+        round.bytes().all(|b| !b.is_ascii_uppercase()),
+        "round name {round:?} must be lower-case, since upper case marks a superseded labelled run"
+    );
+    assert!(is_sweep_stamp(stamp), "bad stamp {stamp:?}");
+    format!("{round}-{stamp}.txt")
+}
+
+/// The path a run of `round` writes.
+pub fn report_path(dir: &Path, round: &str, stamp: &str) -> PathBuf {
+    dir.join(report_name(round, stamp))
+}
+
+/// The newest report for `round`, or `None` if there is no unlabelled timestamped file.
+///
+/// Selection is per-round and prefix-exact: for round `core`, a file named `core-matrix-20261226-010203.txt`
+/// is not a candidate, because after stripping `core-` the remainder starts with letters rather than the eight
+/// digits a stamp requires. Round names that are prefixes of each other therefore cannot read one another's
+/// evidence.
+pub fn newest_report(dir: &Path, round: &str) -> Option<PathBuf> {
+    let prefix = format!("{round}-");
+    let mut best: Option<String> = None;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(rest) = name.strip_suffix(".txt") else {
+                continue;
+            };
+            let Some(stamp) = rest.strip_prefix(prefix.as_str()) else {
+                continue;
+            };
+            if !is_sweep_stamp(stamp) {
+                continue;
+            }
+            if !entry.path().is_file() {
+                continue;
+            }
+            if best.as_ref().map_or(true, |b| name.as_str() > b.as_str()) {
+                best = Some(name);
+            }
+        }
+    }
+    best.map(|name| dir.join(name))
+}
+
+/// The report a checker should read for `round`.
+///
+/// Prefers the newest timestamped sweep. The bare `<round>.txt` is a fallback for the legacy families that
+/// predate timestamping, and a new family should never produce one: it pins an artifact to a name, so a second
+/// run destroys the first.
+pub fn resolve_report(dir: &Path, round: &str) -> PathBuf {
+    newest_report(dir, round).unwrap_or_else(|| dir.join(format!("{round}.txt")))
+}
+
+/// Write a report under a guaranteed-unused name, returning the path actually used.
+///
+/// `create_new` is the whole mechanism: if the name exists, this is a second run inside the same wall-clock
+/// second, so we wait for the clock to move and retry rather than truncate the artifact that is already there.
+/// Panics if it cannot get a free name, because a sweep that cannot record its evidence has no business
+/// reporting a verdict.
+pub fn write_unique(round: &str, text: &str) -> PathBuf {
+    write_unique_in(&evidence_dir(), round, text)
+}
+
+/// The directory-taking form, so the retry behaviour is testable without writing into the repo.
+pub fn write_unique_in(dir: &Path, round: &str, text: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("evidence dir");
+    // Second-resolution stamps mean two runs inside the same wall-clock second want the same name. Sleeping
+    // until the clock moves and retrying keeps both artifacts, which is the whole point; a plain `fs::write`
+    // would silently truncate the run that got there first.
+    let attempts = 120u32;
+    for attempt in 0..attempts {
+        let path = report_path(dir, round, &utc_stamp());
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(text.as_bytes()).expect("evidence written");
+                f.flush().expect("evidence flushed");
+                return path;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if attempt + 1 == attempts {
+                    panic!(
+                        "no free evidence name for {round} after {attempts} attempts, last tried {}",
+                        path.display()
+                    );
+                }
+            }
+            Err(e) => panic!("cannot write {}: {e}", path.display()),
+        }
+    }
+    unreachable!()
+}
+
+/// The path a labelled, deliberately-superseded run writes: `<round>-<LABEL>-<stamp>.txt`.
+///
+/// The label sits where a digit is required, so [`newest_report`] skips it. That is the point: keep the record
+/// of a pre-correction sweep without letting any checker select it as the sweep that closes the row.
+pub fn labelled_path(dir: &Path, round: &str, label: &str, stamp: &str) -> PathBuf {
+    assert!(
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b == b'_' || b == b'-'),
+        "label {label:?} must be upper-case so it can never look like a stamp"
+    );
+    dir.join(format!("{round}-{label}-{stamp}.txt"))
+}
+
+#[cfg(test)]
+mod evidence_test {
+    use super::*;
+
+    /// Scratch dir per test, marked so it is obviously mine, and removed at the end of the cell.
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "fibmalloc-evidence-sam-{tag}-{}-{}",
+            std::process::id(),
+            utc_stamp()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("scratch");
+        d
+    }
+
+    #[test]
+    fn stamp_shape_and_length_boundaries_sam() {
+        assert!(is_sweep_stamp("20261226-010203"));
+        // One digit short, one digit long, wrong separator, and letters in a digit field.
+        assert!(!is_sweep_stamp("20261226-01020"));
+        assert!(!is_sweep_stamp("20261226-0102030"));
+        assert!(!is_sweep_stamp("20261226_010203"));
+        assert!(!is_sweep_stamp("20261226-01020P"));
+        assert!(!is_sweep_stamp("PRE-20261226-010203"));
+    }
+
+    #[test]
+    fn utc_stamp_is_self_consistent_sam() {
+        let a = utc_stamp();
+        let b = utc_stamp();
+        assert!(is_sweep_stamp(&a), "utc_stamp() produced {a:?}");
+        assert!(a.starts_with("20"), "expected a modern year in {a:?}");
+        assert!(a <= b, "stamps must not run backwards: {a:?} then {b:?}");
+    }
+
+    #[test]
+    fn calendar_pins_the_epoch_and_both_century_edges_sam() {
+        // 1970-01-01T00:00:00Z, and two dates whose arithmetic exercises the leap-year and century rules.
+        assert_eq!(civil_from_secs(0), "19700101-000000");
+        assert_eq!(civil_from_secs(1_700_000_000), "20231114-221320");
+        // 2024-02-29T12:00:00Z is 19782 days from the epoch (verified against `date -u`), plus 43200 seconds.
+        assert_eq!(civil_from_secs(19782 * 86_400 + 43_200), "20240229-120000");
+        // Negative side, because div_euclid/rem_euclid must agree with the era shift.
+        assert_eq!(civil_from_secs(-1), "19691231-235959");
+    }
+
+    #[test]
+    fn newest_selects_max_stamp_and_ignores_labelled_runs_sam() {
+        let d = scratch("newest");
+        for name in [
+            "core-20261225-010203.txt",
+            "core-20261226-010203.txt",
+            "core-20261224-235959.txt",
+        ] {
+            std::fs::write(d.join(name), "old").unwrap();
+        }
+        // A labelled run, an over-long stamp, a legacy bare name, and a sibling round's file.
+        std::fs::write(d.join("core-PRE-20261227-010203.txt"), "pre").unwrap();
+        std::fs::write(d.join("core-20261227-010203Z.txt"), "junk").unwrap();
+        std::fs::write(d.join("core.txt"), "legacy").unwrap();
+        std::fs::write(d.join("matrix-20261228-010203.txt"), "other").unwrap();
+
+        let got = newest_report(&d, "core").expect("a timestamped report must be found");
+        assert_eq!(
+            got.file_name().unwrap().to_str().unwrap(),
+            "core-20261226-010203.txt"
+        );
+        // The newest real sweep wins over the labelled and malformed files, which sort later.
+        assert_eq!(
+            resolve_report(&d, "core"),
+            got,
+            "a labelled or malformed name must never be what a checker reads"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn bare_name_is_the_fallback_when_nothing_is_stamped_sam() {
+        let d = scratch("fallback");
+        std::fs::write(d.join("usage-abi.txt"), "legacy").unwrap();
+        assert_eq!(
+            resolve_report(&d, "usage-abi"),
+            d.join("usage-abi.txt"),
+            "the five older families must keep resolving"
+        );
+        assert!(newest_report(&d, "usage-abi").is_none());
+        // Nothing at all: a path that does not exist, so the caller's read fails with a useful message.
+        let missing = resolve_report(&d, "no-such-round");
+        assert!(
+            !missing.exists(),
+            "an absent round must resolve to an unreadable path, not to another round's file"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn prefix_related_round_names_cannot_read_each_other_sam() {
+        // The shape check is what stops round "core" from selecting "core-matrix-<stamp>.txt".
+        let d = scratch("prefix");
+        std::fs::write(d.join("core-matrix-20261226-010203.txt"), "sibling").unwrap();
+        assert!(
+            newest_report(&d, "core").is_none(),
+            "round `core` must not adopt a sibling round's report"
+        );
+        assert_eq!(
+            newest_report(&d, "core-matrix"),
+            Some(d.join("core-matrix-20261226-010203.txt"))
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_runs_never_share_a_file_and_the_first_survives_sam() {
+        let d = scratch("unique");
+        let p1 = write_unique_in(&d, "galloc-core", "first");
+        let body1 = std::fs::read_to_string(&p1).unwrap();
+        // Same round, immediately again: the second run must land on a different name, and the first report must
+        // still be there byte-for-byte. This is the property a fixed name cannot give.
+        let p2 = write_unique_in(&d, "galloc-core", "second");
+        assert_ne!(
+            p1, p2,
+            "a rerun must not overwrite the report it is checking"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&p1).unwrap(),
+            body1,
+            "first report was clobbered"
+        );
+        assert_eq!(std::fs::read_to_string(&p2).unwrap(), "second");
+        // And the checker now reads the newer one.
+        assert_eq!(newest_report(&d, "galloc-core"), Some(p2));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn parallel_writers_from_two_threads_get_distinct_names_sam() {
+        // Two workers sweeping the same round concurrently is the case the owner asked about. Threads rather
+        // than processes because the property under test is name allocation, not process isolation.
+        let d = scratch("parallel");
+        let dir = d.clone();
+        let handles: Vec<_> = (0..4)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    write_unique_in(&dir, "libc-abi", &format!("worker {i}"))
+                })
+            })
+            .collect();
+        let paths: Vec<PathBuf> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let uniq: std::collections::BTreeSet<&PathBuf> = paths.iter().collect();
+        assert_eq!(
+            uniq.len(),
+            4,
+            "four writers produced a shared name: {paths:?}"
+        );
+        assert_eq!(newest_report(&d, "libc-abi").is_some(), true);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn report_names_and_paths_are_consistent_sam() {
+        let d = Path::new("/nonexistent-sam");
+        assert_eq!(
+            report_path(&d, "align-abi", "20261226-010203"),
+            d.join("align-abi-20261226-010203.txt")
+        );
+        assert_eq!(
+            report_name("align-abi", "20261226-010203"),
+            "align-abi-20261226-010203.txt"
+        );
+    }
+
+    #[test]
+    fn labelled_runs_keep_the_record_but_stay_unselectable_sam() {
+        let d = scratch("labelled");
+        let real = write_unique_in(&d, "batch-core", "measured");
+        let pre = labelled_path(&d, "batch-core", "PRE", "20990101-000000");
+        std::fs::write(&pre, "superseded").unwrap();
+        // The labelled file is far "newer" by name, and must still lose to the real sweep.
+        assert_eq!(newest_report(&d, "batch-core"), Some(real));
+        assert!(pre.exists(), "the superseded record must survive on disk");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "must be upper-case")]
+    fn a_lowercase_label_that_could_look_like_a_stamp_is_refused_sam() {
+        let d = scratch("badlabel");
+        let _ = labelled_path(&d, "core", "pre-20261226-01020", "20261226-010203");
+    }
+
+    #[test]
+    #[should_panic(expected = "bad stamp")]
+    fn a_loose_stamp_is_refused_at_naming_sam() {
+        let _ = report_name("core", "yesterday");
+    }
+
+    #[test]
+    #[should_panic(expected = "bare round identifier")]
+    fn a_path_injected_round_name_is_refused_sam() {
+        let _ = report_name("../escape", "20261226-010203");
+    }
+
+    /// Every round name the tables declare. Used to prove a labelled head is not also a live round, which the
+    /// case split relies on and which a future upper-case round name would break silently.
+    fn all_round_names() -> Vec<String> {
+        let mut v = Vec::new();
+        // The generated catalogue holds most rounds (`bin`, `evict`, `extent`, `narrow`, ...), so including it is
+        // what makes this an enumeration rather than a sample of the hand-authored families.
+        for r in crate::mutate_rounds::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_align::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_alloc::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_free::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_resize::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_zeroed::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_usage::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_teardown::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_prewarm::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_batch::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_libc::all() {
+            v.push(r.name.to_string());
+        }
+        for r in crate::mutate_rounds_galloc::all() {
+            v.push(r.name.to_string());
+        }
+        v
+    }
+
+    #[test]
+    fn every_declared_round_name_is_legal_for_this_scheme_sam() {
+        // The invariant the labelled/unlabelled split rests on, checked against the real tables rather than
+        // against a remembered list: lower case, no separator at the end, no path punctuation.
+        let names = all_round_names();
+        assert!(
+            names.len() >= 40,
+            "expected to enumerate the generated catalogue plus the hand rows, got {}",
+            names.len()
+        );
+        for n in &names {
+            assert!(
+                n.bytes().all(|b| !b.is_ascii_uppercase()) && !n.ends_with('-'),
+                "round {n:?} would collide with the labelled-run naming scheme"
+            );
+            let _ = report_name(n, "20261226-010203");
+        }
+    }
+
+    #[test]
+    fn the_bare_name_fallback_still_works_sam() {
+        // Proves the fallback mechanism, in a scratch directory rather than against the committed tree: the tree
+        // is stamped now, so a cell that needed a bare file to exist would be asserting history instead of
+        // behaviour. `resolve_report` must prefer a stamp and use the bare name only when nothing is stamped.
+        let dir = scratch("legacy-fallback");
+        std::fs::write(dir.join("usage-core.txt"), "legacy").unwrap();
+        assert_eq!(resolve_report(&dir, "usage-core"), dir.join("usage-core.txt"));
+        assert!(newest_report(&dir, "usage-core").is_none());
+        // Once a stamped run exists it wins, and the bare file is no longer selected.
+        let fresh = write_unique_in(&dir, "usage-core", "stamped");
+        assert_eq!(resolve_report(&dir, "usage-core"), fresh);
+        assert!(dir.join("usage-core.txt").exists(), "the fallback file is kept, not deleted");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_committed_report_has_a_bare_name_sam() {
+        // The owner's rule, as an executable: every evidence file carries its date and time in the name, so no
+        // task anywhere can overwrite another's output, and a rerun preserves the report it is checking. A bare
+        // `<round>.txt` appearing here is a tier that stopped using the shared writer.
+        let dir = evidence_dir();
+        let mut bare: Vec<String> = Vec::new();
+        let mut stamped = 0usize;
+        for entry in std::fs::read_dir(&dir).expect("evidence dir") {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".txt") {
+                continue;
+            }
+            let rest = name.trim_end_matches(".txt");
+            let tail_ok = rest.len() >= 16
+                && rest.as_bytes()[rest.len() - 16] == b'-'
+                && is_sweep_stamp(&rest[rest.len() - 15..]);
+            if tail_ok {
+                stamped += 1;
+            } else {
+                bare.push(name);
+            }
+        }
+        assert!(
+            bare.is_empty(),
+            "these committed reports have no date-time stamp in their name: {bare:?}"
+        );
+        // 4 batch + 5 labelled (4 PRE, 1 FULLBATTERY) + 15 renamed legacy = 24 files, matching
+        // `git ls-files fibmalloc-sam-tools/evidence-sam/ | wc -l`.
+        assert_eq!(stamped, 24, "expected every committed report to be stamped");
+    }
+
+    #[test]
+    fn a_stamped_run_shadows_the_bare_file_for_the_same_round_sam() {
+        // The hazard this module exists to prevent, stated as an executable: when both exist, the stamped run
+        // wins, so a stale bare file cannot be what closes a row.
+        let dir = scratch("shadow");
+        std::fs::write(
+            dir.join("usage-core.txt"),
+            "round: usage-core\nSTALE ARTIFACT",
+        )
+        .unwrap();
+        let fresh = write_unique_in(&dir, "usage-core", "round: usage-core\nMEASURED TODAY");
+        assert_eq!(resolve_report(&dir, "usage-core"), fresh);
+        assert_eq!(
+            std::fs::read_to_string(resolve_report(&dir, "usage-core")).unwrap(),
+            "round: usage-core\nMEASURED TODAY"
+        );
+        // And the superseded one survives on disk as the record, unread and undeleted.
+        assert!(dir.join("usage-core.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn real_committed_reports_all_resolve_and_the_labels_never_win_sam() {
+        // Keeps the helper honest against the artifacts it was written from. Round names in this repo are all
+        // lower-case, so a head carrying an upper-case segment is a labelled run (PRE, FULLBATTERY) and a head
+        // that does not is the round itself.
+        let dir = evidence_dir();
+        // Split on the trailing stamp, not on the last '-': the stamp contains one, so rfind would slice through
+        // the middle of it and every file would look malformed. A fn rather than a closure, so the returned
+        // borrows carry the input lifetime.
+        fn split(name: &str) -> Option<(&str, &str)> {
+            let rest = name.strip_suffix(".txt")?;
+            if rest.len() < 16 || rest.as_bytes()[rest.len() - 16] != b'-' {
+                return None;
+            }
+            let (head, stamp) = rest.split_at(rest.len() - 15);
+            // The character before a stamp is always the '-', so it belongs to the separator, not the round.
+            // Leaving it in would turn `batch-core-PRE-<stamp>` into head `batch-core-PRE-` and then a split on
+            // the last '-' would yield a bogus round `batch-core-PRE` that legitimately owns that file.
+            let head = head.strip_suffix('-')?;
+            is_sweep_stamp(stamp).then_some((head, stamp))
+        }
+        let mut sweep_reports = 0usize;
+        let mut labelled_runs = 0usize;
+        let mut seen: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("evidence dir") {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            let Some((head, _)) = split(&name) else {
+                seen.push(format!("unparsed {name}"));
+                continue;
+            };
+            let is_labelled = head.bytes().any(|b| b.is_ascii_uppercase());
+            if is_labelled {
+                // Strip the label segment to get the round, then require that the labelled file is NOT what a
+                // checker selects for that round, even though its stamp is the newest in the directory.
+                let base = head.rsplit_once('-').map(|(r, _)| r).unwrap_or(head);
+                labelled_runs += 1;
+                if let Some(got) = newest_report(&dir, base) {
+                    assert_ne!(
+                        got.file_name().and_then(|s| s.to_str()).unwrap(),
+                        name.as_str(),
+                        "labelled run {name} was auto-selected as round {base}'s evidence"
+                    );
+                }
+                // The case split is the discriminator: a real round name is lower-case, so a head carrying upper
+                // case can never be a round a tier declares. Checked against the tables, not asserted in passing.
+                assert!(
+                    !all_round_names().iter().any(|r| r == head),
+                    "a round named {head} exists, so its labelled runs would be addressable evidence"
+                );
+            } else {
+                let got = newest_report(&dir, head).unwrap_or_else(|| {
+                    panic!("committed report {name} did not resolve for round {head}")
+                });
+                assert_eq!(
+                    got.file_name().and_then(|s| s.to_str()).unwrap(),
+                    name.as_str(),
+                    "round {head} selected a file other than its newest report"
+                );
+                sweep_reports += 1;
+            }
+        }
+        // Every committed report is stamped as of this naming change: 19 unlabelled sweeps (4 batch + 6 usage +
+        // 4 teardown + 5 prewarm) and 5 labelled superseded runs (4 PRE + 1 FULLBATTERY). The counts are
+        // re-derived from the directory above, so they are a drift alarm and not the source of the claim.
+        assert_eq!(
+            sweep_reports, 19,
+            "expected 19 resolvable sweep reports; unrecognised files: {seen:?}"
+        );
+        assert_eq!(
+            labelled_runs, 5,
+            "expected 5 labelled superseded runs; saw {labelled_runs}"
+        );
+    }
+}

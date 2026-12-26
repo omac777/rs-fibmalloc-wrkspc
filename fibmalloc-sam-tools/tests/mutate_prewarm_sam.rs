@@ -57,8 +57,8 @@ use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_prewarm as prewarm;
 
 use mutate::{
-    apply_mutant, block_len, dry_run, full_sweeps_enabled, options_from_env, repo_root,
-    round_selected, sweep, Classify, Mutant, Report, Scripted, Status,
+    Classify, Mutant, Report, Scripted, Status, apply_mutant, block_len, dry_run,
+    full_sweeps_enabled, options_from_env, repo_root, round_selected, sweep,
 };
 
 /// A throwaway tree containing only the files `r` edits, under a unique per-process temp dir. The canned sweep
@@ -215,7 +215,10 @@ fn prewarm_expectations_are_recorded_sam() {
         "44 sweeps: twelve core edits x three batteries + six budget x one + two facade x one"
     );
     assert_eq!(
-        prewarm::all().iter().map(|r| r.mutants.len()).sum::<usize>(),
+        prewarm::all()
+            .iter()
+            .map(|r| r.mutants.len())
+            .sum::<usize>(),
         prewarm::expected_sweeps(),
         "the sum of the five round tables equals the row's sweep count"
     );
@@ -224,7 +227,15 @@ fn prewarm_expectations_are_recorded_sam() {
     let equiv: Vec<&str> = prewarm::all()
         .iter()
         .flat_map(|r| r.equivalence_names())
-        .filter(|n| matches!(*n, "boot skips the owner gate" | "demand loop skips the per-class hint_filled reset" | "demand read indexes the wrong class" | "zero-budget guard replaced with a value-equal form"))
+        .filter(|n| {
+            matches!(
+                *n,
+                "boot skips the owner gate"
+                    | "demand loop skips the per-class hint_filled reset"
+                    | "demand read indexes the wrong class"
+                    | "zero-budget guard replaced with a value-equal form"
+            )
+        })
         .collect::<std::collections::BTreeSet<&str>>()
         .into_iter()
         .collect();
@@ -455,8 +466,7 @@ fn prewarm_replacements_are_runtime_edits_sam() {
                     !binds,
                     "{:?}: a `;` replacement would drop a live binding ({:?}) and stop compiling, so an unlabelled \
                      mutant would be booked as a compile kill",
-                    m.name,
-                    m.old
+                    m.name, m.old
                 );
             }
             // The `if cond {` -> `if false {` shape: the body must be unchanged. It still needs to compile against
@@ -497,7 +507,10 @@ fn prewarm_filters_reach_their_own_battery_sam() {
 
     // The unit battery is `prewarm-core`'s oracle; every one of its four filters must be a real test there.
     for f in prewarm::PREWARM_CORE.filters {
-        assert!(has(&unit, f), "core filter {f:?} matches no test in arena_test.rs");
+        assert!(
+            has(&unit, f),
+            "core filter {f:?} matches no test in arena_test.rs"
+        );
     }
     // And the same edits, judged by the two use-case levels, must reach only their own file.
     for f in prewarm::PREWARM_SCENARIO.filters {
@@ -665,7 +678,9 @@ fn prewarm_kill_paths_match_the_recorded_matrix_sam() {
     let mut measured: std::collections::BTreeMap<&str, (String, Vec<String>)> = Default::default();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("KILLED-RUNTIME  ") {
-            let (head, tail) = rest.split_once("failed: ").expect("a kill names its failing cells");
+            let (head, tail) = rest
+                .split_once("failed: ")
+                .expect("a kill names its failing cells");
             let name = head
                 .split_once("  ")
                 .map(|x| x.1)
@@ -687,7 +702,10 @@ fn prewarm_kill_paths_match_the_recorded_matrix_sam() {
                 .next()
                 .unwrap_or(rest)
                 .trim();
-            measured.insert(name.to_string().leak(), ("SURVIVED".to_string(), Vec::new()));
+            measured.insert(
+                name.to_string().leak(),
+                ("SURVIVED".to_string(), Vec::new()),
+            );
         }
     }
     let equiv: std::collections::BTreeSet<&str> = prewarm::PREWARM_CORE_MUTANTS
@@ -945,7 +963,10 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
 
     // Claim 0: the level-0 scenario witness is what makes the row's three-level claim real, so it must still
     // allocate through the heap/arena and observe the hot loop mapping nothing beyond boot's window.
-    let sc = body(&scenario, "uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing");
+    let sc = body(
+        &scenario,
+        "uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing",
+    );
     assert!(
         sc.contains("window_count") && sc.contains("mapped_bytes"),
         "the level-0 scenario no longer reads `window_count`/`mapped_bytes`, so it cannot witness that a pre-warmed\
@@ -954,7 +975,10 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
     // Claim 1: the boot unit witness reads the memo *and* the cursor, and its own comment records the loop is
     // load-bearing. That assertion (`hint_class == FIB_CLASSES`) is the only field that kills the two demand-bound
     // and cursor mutants.
-    let u = body(&unit, "boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end");
+    let u = body(
+        &unit,
+        "boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end",
+    );
     assert!(
         u.contains("a.state.hint_class, FIB_CLASSES as u32")
             && u.contains("a.state.provisioned, \"`[c245]`")
@@ -964,7 +988,10 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
     );
     // Claim 2: the reserve_run unit witness reads the standby before and after the flag. Its `standby.is_none()`
     // control and `standby.is_some()` after are what kills the `advance_window arm dropped` mutant.
-    let ru = body(&unit, "reserve_run_advances_the_window_only_when_provisioned");
+    let ru = body(
+        &unit,
+        "reserve_run_advances_the_window_only_when_provisioned",
+    );
     assert!(
         ru.contains("not provisioned: advance_window never runs")
             && ru.contains("provisioned: advance_window pre-touched a standby"),
@@ -979,7 +1006,10 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
     );
     // Claim 4: c03's hand-set cursor pair is what makes "memo ignored" (loop re-entry) observable; without it, the
     // boot_provisions witness would miss it because the loops no-op on the second call.
-    let c3 = body(&matrix, "c03_the_per_class_reset_leaves_hint_filled_at_zero");
+    let c3 = body(
+        &matrix,
+        "c03_the_per_class_reset_leaves_hint_filled_at_zero",
+    );
     assert!(
         c3.contains("a.state.hint_class = 1") && c3.contains("a.state.hint_filled = 7"),
         "c03 no longer hand-sets the cursor pair before a second boot, so the memo-ignored mutant has no level-1 \
@@ -993,7 +1023,10 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
         "c04 no longer reads the standby, so a boot that sets `provisioned` but whose downstream effect never fires \
          is invisible at level 1"
     );
-    let c5 = body(&matrix, "c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state");
+    let c5 = body(
+        &matrix,
+        "c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state",
+    );
     assert!(
         c5.contains("b.state.provisioned") && c5.contains("explicit"),
         "c05 no longer compares explicit-boot state to auto-boot state, so the two `allocate`-scoped edits have no \
@@ -1008,10 +1041,14 @@ fn prewarm_witnesses_still_assert_what_the_claims_need_sam() {
         "the curve witness no longer asserts non-shipped budgets, so a wrong divisor or a dropped bias would pass \
          unnoticed at the shipped point"
     );
-    let div = body(&config, "initial_windows_divisor_is_the_usable_span_not_sheet_align");
+    let div = body(
+        &config,
+        "initial_windows_divisor_is_the_usable_span_not_sheet_align",
+    );
     assert!(
         div.contains("SHEET_ALIGN")
-            && (div.contains("initial_windows(bytes), 2") || div.contains("initial_windows(span + 1), 2")),
+            && (div.contains("initial_windows(bytes), 2")
+                || div.contains("initial_windows(span + 1), 2")),
         "the divisor test no longer distinguishes the usable span from the sheet align, so the sheet-align mutant \
          has no witness"
     );
@@ -1075,7 +1112,11 @@ fn prewarm_sweep_loop_classifies_canned_output_sam() {
             r.name,
             rep.equivalences
         );
-        assert!(rep.restored, "round {}: the sweep must restore the copy", r.name);
+        assert!(
+            rep.restored,
+            "round {}: the sweep must restore the copy",
+            r.name
+        );
 
         std::fs::remove_dir_all(&tmp).expect("temp removed");
     }
@@ -1091,13 +1132,19 @@ fn prewarm_canned_zero_tests_is_vacuous_not_clean_sam() {
         let tmp = hermetic_copy(r);
         let view = r.select_targets(&[]);
         let n = r.mutants.len();
-        let vacuous = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured\n";
+        let vacuous =
+            "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured\n";
         let outs: Vec<&str> = vec![vacuous; n];
         let mut backend = Scripted::new(&outs);
         let rep: Report = sweep(&view, &tmp, &Default::default(), &mut backend);
         std::fs::remove_dir_all(&tmp).expect("temp removed");
         assert_eq!(rep.invalid, n, "{:?} must be reported vacuous", r.name);
-        assert_eq!(rep.equivalences.len(), 0, "{:?} has no measured rows", r.name);
+        assert_eq!(
+            rep.equivalences.len(),
+            0,
+            "{:?} has no measured rows",
+            r.name
+        );
         assert_eq!(rep.killed, 0, "{:?} measured nothing", r.name);
         assert_eq!(rep.survived, 0, "{:?} measured nothing", r.name);
         assert!(!rep.passes(), "a vacuous sweep cannot pass: {}", r.name);
@@ -1219,20 +1266,22 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
 }
 
 /// Put a report where the union test and a reader will find it.
-fn write_evidence(round: &str, text: &str) {
-    let p = evidence_path(round);
-    std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
-    std::fs::write(p, text).expect("evidence written");
+///
+/// Delegates to `fibmalloc_sam_tools::evidence`: the name is unique per run, so a rerun preserves the report it
+/// is checking against instead of truncating it, and two tasks sweeping at once cannot write the same file.
+fn write_evidence(round: &str, text: &str) -> std::path::PathBuf {
+    fibmalloc_sam_tools::evidence::write_unique(round, text)
 }
 
-/// Where a round's measured report is kept, so the union test and a later reader see the same bytes the sweep
-/// printed. Committed rather than scratch: a dashboard number with no report behind it is the thing this row was at
+/// Where a round's measured report is read from: the newest timestamped sweep, falling back to a bare name.
+/// Committed rather than scratch: a dashboard number with no report behind it is the thing this row was at
 /// 50 for. Beside the battery rather than under `repo_root()`, which resolves to the library tree - a separate
 /// repository - while these reports are evidence about the tools crate's claim.
 fn evidence_path(round: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("evidence-sam")
-        .join(format!("{round}.txt"))
+    fibmalloc_sam_tools::evidence::resolve_report(
+        &fibmalloc_sam_tools::evidence::evidence_dir(),
+        round,
+    )
 }
 
 /// The verbatim report plus the header a later verdict needs.
@@ -1570,11 +1619,7 @@ fn prewarm_core_full_sweep_sam() {
         lib: true,
         ..Default::default()
     };
-    sweep_round(
-        &prewarm::PREWARM_CORE,
-        &mut runner.clone(),
-        "prewarm core",
-    );
+    sweep_round(&prewarm::PREWARM_CORE, &mut runner.clone(), "prewarm core");
 }
 
 /// The level-0 sweep: the same twelve edits, judged by the UC-13 integration scenario. The target is named because
@@ -1588,11 +1633,7 @@ fn prewarm_scenario_full_sweep_sam() {
         ..Default::default()
     }
     .with_target("uc_slice_test");
-    sweep_round(
-        &prewarm::PREWARM_SCENARIO,
-        &mut runner,
-        "prewarm scenario",
-    );
+    sweep_round(&prewarm::PREWARM_SCENARIO, &mut runner, "prewarm scenario");
 }
 
 /// The level-1 breadth sweep: the same twelve edits, judged by the pre-warm matrix. The default parallel runner is

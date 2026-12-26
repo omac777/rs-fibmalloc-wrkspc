@@ -93,10 +93,26 @@ pub const BATCH_PUSH_TARGETS: &[Target] = &[Target::body(
 /// once but `if p.is_null() {` appears three times in lib.rs, in `dealloc_in`, in `usable_size`-adjacent code and
 /// in `retire_in`), which is exactly what the scope is for.
 pub const BATCH_FACADE_TARGETS: &[Target] = &[
-    Target::body("balloc", 0, "pub fn balloc_in(arena: &mut Arena, size: usize) -> Chunk {"),
-    Target::body("fetch", 0, "pub fn fetch_in(arena: &mut Arena, size: usize) -> Chunk {"),
-    Target::body("retire", 0, "pub unsafe fn retire_in(arena: &mut Arena, p: *mut u8) -> bool {"),
-    Target::body("p2g", 0, "pub fn pointer_to_grant(p: *const u8) -> *mut u8 {"),
+    Target::body(
+        "balloc",
+        0,
+        "pub fn balloc_in(arena: &mut Arena, size: usize) -> Chunk {",
+    ),
+    Target::body(
+        "fetch",
+        0,
+        "pub fn fetch_in(arena: &mut Arena, size: usize) -> Chunk {",
+    ),
+    Target::body(
+        "retire",
+        0,
+        "pub unsafe fn retire_in(arena: &mut Arena, p: *mut u8) -> bool {",
+    ),
+    Target::body(
+        "p2g",
+        0,
+        "pub fn pointer_to_grant(p: *const u8) -> *mut u8 {",
+    ),
 ];
 
 /// The fourteen edits inside `Arena::push`, judged by the core unit battery (the nine committed `push_*` /
