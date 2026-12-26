@@ -1,0 +1,56 @@
+round: libc-abi
+profile: test(dev)
+cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process
+total: 19
+masked: 0
+tree: submodule 54d3d6fea71247efb92ddc38cf17f25239d7070d
+tree: workspace 548a6f937505a99d578b349feef4a15a836ea363
+source: fibmalloc-abi/src/lib.rs git a130f979e84b9717f95d21021700a90625e47c73
+verdict	malloc grant failure leaves errno stale	SURVIVED	malloc
+verdict	malloc invented an address for an illegal layout	KILLED-RUNTIME	malloc
+verdict	calloc product check unchecked	KILLED-RUNTIME	calloc
+verdict	calloc answered from the dirty route	KILLED-RUNTIME	calloc
+verdict	calloc overflow arm leaves errno stale	KILLED-RUNTIME	calloc
+verdict	calloc grant failure leaves errno stale	KILLED-RUNTIME	calloc
+verdict	realloc stopped treating null input as malloc	KILLED-RUNTIME	realloc
+verdict	realloc zero size rewrites errno for a request that succeeded	KILLED-RUNTIME	realloc
+verdict	realloc inferred the C floor instead of the pointer	KILLED-RUNTIME	realloc
+verdict	realloc grant failure leaves errno stale	KILLED-RUNTIME	realloc
+verdict	free null guard removed	SURVIVED	free
+verdict	free accepted a block and released nothing	KILLED-RUNTIME	free
+verdict	cfree stopped being the alias	KILLED-RUNTIME	cfree
+verdict	memalign bad alignment leaves errno stale	KILLED-RUNTIME	memalign
+verdict	valloc asked for the C floor, not a page	KILLED-RUNTIME	valloc
+verdict	mallopt accepted every tunable	KILLED-RUNTIME	mallopt
+verdict	preserved_align clamp dropped	SURVIVED	preserved
+verdict	c layout served the caller's zero size	KILLED-RUNTIME	clayout
+verdict	set_errno computed the value and wrote nothing	KILLED-RUNTIME	seterrno
+
+SURVIVED        malloc grant failure leaves errno stale (line 156) tests ran, 1 ok GAP
+KILLED-RUNTIME  malloc invented an address for an illegal layout (line 154) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  calloc product check unchecked (line 171) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  calloc answered from the dirty route (line 176) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  calloc overflow arm leaves errno stale (line 172) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  calloc grant failure leaves errno stale (line 179) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  realloc stopped treating null input as malloc (line 196) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  realloc zero size rewrites errno for a request that succeeded (line 200) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  realloc inferred the C floor instead of the pointer (line 207) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  realloc grant failure leaves errno stale (line 216) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        free null guard removed (line 234) tests ran, 1 ok expected
+KILLED-RUNTIME  free accepted a block and released nothing (line 238) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  cfree stopped being the alias (line 249) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  memalign bad alignment leaves errno stale (line 276) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  valloc asked for the C floor, not a page (line 288) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  mallopt accepted every tunable (line 388) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        preserved_align clamp dropped (line 121) tests ran, 1 ok GAP
+KILLED-RUNTIME  c layout served the caller's zero size (line 108) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  set_errno computed the value and wrote nothing (line 103) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+
+killed=16 survived=3 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=16 SURVIVED=3
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP malloc grant failure leaves errno stale
+  GAP preserved_align clamp dropped

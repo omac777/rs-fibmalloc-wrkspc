@@ -343,7 +343,7 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
 /// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
-/// split of `libc-abi-20261226-062327.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
+/// split of `libc-abi-20261226-064934.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
 /// 8/1/10 recorded in `libc-abi-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
 /// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
 /// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).
@@ -804,6 +804,40 @@ fn libc_union_closes_against_the_committed_report_sam() {
         return;
     }
     let text = std::fs::read_to_string(&p).expect("readable report");
+    // Freshness, before any verdict is trusted. This gate is read-only: nothing here proves the report describes
+    // the tree that exists now, so a report copied from an older submodule pointer, or simply left behind after the
+    // oracle grew, would close the row on verdicts that were never measured against this code. Row 12 is worse than
+    // most, because its measurement is produced by the *oracle* as much as by the mutated artifact - a sweep whose
+    // probe set changed stamps the same `lib.rs` hash - so the child's own bytes are checked here too.
+    let (have_rev, recorded) = evidence::parse_identity(&text);
+    assert!(
+        have_rev,
+        "{}: the report records no submodule revision, so it cannot be tied to a tree and cannot close the row",
+        p.display()
+    );
+    let mut identity_files: Vec<&str> = libc::LIBC_ABI.files.iter().map(|f| f.path).collect();
+    identity_files.push("fibmalloc/tests/abi_interpose_sam.rs");
+    identity_files.push("fibmalloc/tests/libc_surface_sam.rs");
+    for path in identity_files {
+        let want = evidence::source_hash(&repo_root(), path);
+        match recorded.get(path) {
+            Some(h) if h == &want => {}
+            other => panic!(
+                "{}: recorded source hash for {path:?} is {other:?} but the tree now holds {want}, so this \
+                 report predates an edit to a file this row's measurement depends on",
+                p.display()
+            ),
+        }
+    }
+    // The unasserted measurement the row's one remaining gap rests on must be in the report, not merely claimed
+    // in prose: `preserved_align clamp dropped` is registered as measured-but-not-pinned, and that is only true
+    // if the number the child observed is on the record.
+    assert!(
+        text.lines().any(|l| l.starts_with("measure\tmeasured, not asserted:")),
+        "{}: no `measure` line, so the row's claim that the clamp path was measured is unverifiable - the \
+         report would be reading as an unexamined survivor",
+        p.display()
+    );
     let ev = parse_evidence(&text);
     assert_eq!(
         ev.round,
