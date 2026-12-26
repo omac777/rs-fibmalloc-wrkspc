@@ -35,7 +35,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |10|free from another thread|½|✗|✗|✗|**13**|
 |11|be the process allocator (`GlobalAlloc`)|✓|✓|✗|½|**63**|
 |12|replace `libc` symbols for C programs|✓|✓|✗|½|**63**|
-|13|batch allocate (`balloc` family)|½|✓|✗|✗|**38**|
+|13|batch allocate (`balloc` family)|✓|✓|✓|✓|**100**|
 |14|hardening (redzones, laundering)|✗|✗|✗|✗|**0**|
 
 Rows 1-5 are closed on behavioral evidence in the instrumented debug build, Miri, and mutation batteries in
@@ -63,8 +63,26 @@ memo flag`, because after a first successful boot both provisioning loops sit at
 invisible to a unit or scenario read), the other four measured equivalences (`boot skips the owner gate`, two demand
 `[equiv]`s sharing the all-zero `CLASS_DEMAND`, `zero-budget guard replaced with a value-equal form`), `bad=0`,
 `skipped=0`, `masked=0`, and `restored=yes` in every recorded report, which `prewarm_union_closes_the_row_sam` reads
-back. The work now is
-rows 10-14: filling the missing S and B columns with tests, not with
+back. Row 13 is closed the same way: one `batch-*` round family sweeps the 24 distinct batch edits over 52 runs -
+the fourteen `Arena::push` edits judged against three reaches (the arena unit tests, the level-0 scenario, and the
+level-1 matrix) and the ten `balloc`/`fetch`/`retire`/`pointer_to_grant` facade edits judged against the facade
+module - union 17 of 24 killed by at least one battery (12 at core, 7 at scenario, 8 at matrix, 5 at facade), the
+other seven measured equivalences: `whole-tier bound one rung short` at all three reaches, because
+`FIB_DIAGNOSTIC == 0` makes push's tier arm and `allocate`'s direct arm answer from the same parked list at
+`FIB_DIRECT_LIMIT`; `parked-run re-serve bound test deleted`, because the bound only guards a re-serve whose
+caller can accept a `Chunk::EMPTY` and no batch entry forwards one; and five facade edits whose premise the
+table records - `balloc`'s zero-size guard is unreachable from below (the `size == 0` arm returns before the
+mutated `push` line) and dropping that guard still answers empty (via `push(0)` into `allocate`'s zero arm),
+`fetch` bypassing those guards is a pass-through at the only sizes the battery asks (4096 and 0), the
+`retire` null guard is covered by `tag_word`'s own null arm, and the `retire` route swap between
+`ts_pop` and `pop` cannot be seen because the battery reads only the accept/refuse answer, which the two
+agree on, `bad=0`, `skipped=0`, `masked=0`, and `restored=yes` in every recorded report
+under `fibmalloc-sam-tools/evidence-sam/batch-*.txt`, which `batch_union_closes_the_row_sam` reads back. Two of
+those 52 rows reversed their pre-registered label when measured, and one survivor was a real blind spot rather than
+an equivalence: deleting push's own `spill_hot()` passed all 425 arena unit tests, because the redundant flush
+inside `take_slot`/`whole` masks it on every route but the cached-slot one, until
+`push_spills_a_too_big_hot_block_before_serving_a_cached_slot` closed it. The work now is
+rows 10-12 and row 14: filling the missing S and B columns with tests, not with
 prose.
 
 ## How to verify

@@ -103,10 +103,14 @@ one test that proves the Rust port does it. Deliberately one scenario per row - 
 |UC-11|Aligned allocation for SIMD/page structures|`tests/rigor/abcmalloc_align_predicate.cpp`; README `:263`-`:292`|none|**absent** - API-A05 unstarted|
 |UC-12|Free from a different thread than the allocator|`tests/fib/remote_poll.cpp`, `queue.cpp`; P7 above|none|**absent** - U12, and needs the concurrency contract|
 |UC-13|Pre-warm a worker's arena before the latency-critical loop|README `:214` (`__boot_abcmalloc`, `FIBMALLOC_BYTES_PER_WORKER`)|~~partly, as `boot()` machinery~~ `uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing` in `fibmalloc-core/tests/uc_slice_test.rs` (level 0, core altitude, `3d4a57d`); `uc13_prewarm_matrix_sam.rs` (level 1, six cases c01-c06, `3d4a57d`); `initial_windows` config seam (`68a6898`)|~~**API-level entry absent**~~ **[22:17Z: the entry exists and is now swept, so the cell was stale. `Heap::boot` (`fibmalloc/src/lib.rs:765`) forwards to `Arena::boot` and is carried by two `prewarm-facade` edits killed against the facade module - a route that skips the arena and a route that inverts the answer - both witnessed by `heap_release_spare_routes_to_the_arena_release`, the facade cell that boots and then reads `window_count == 1`. This is an entry (`E`) proof, not a level-0 one, by the rule row 5's cell records: the level-0 test is the core-altitude `uc_slice_test.rs` case, and the level-1 matrix is the six-cell file. Breadth (`B`) is five `prewarm-*` rounds over 20 distinct edits and 44 sweeps, union killing 16, four measured equivalences (`c05f8fb`), recorded under `fibmalloc-sam-tools/evidence-sam/prewarm-*.txt` and read back by `prewarm_union_closes_the_row_sam`. The byte budget was unreachable as a test target until `initial_windows(bytes)` was extracted from the folded `INITIAL_WINDOWS` (`68a6898`), because `BYTES_PER_WORKER = 0` at `[c298]` collapses the whole curve to one window. Three omissions are recorded with measured reasons in `mutate_rounds_prewarm.rs` rather than papered over as equivalences: deleting `hint_class += 1` is the demand loop's only termination at zero demand and `Runner` has no child timeout, so it would hang the sweep; `hint_class: 1` at `ArenaState::new` cannot be scoped because `pub fn new() -> Self {` occurs twice in `arena.rs` and `fn_span` rejects an ambiguous signature; the demand-loop body is unreachable while `CLASS_DEMAND` is all zero at `[c305]`. D2 stays unsettled and this row does not settle it: `Allocator`'s process-wide arena still maps nothing until first use, which is the §3.2 resolution question, not a test gap.]**|
+|UC-14|Request a batch, get a whole span back, divide it into objects, hand the whole span back as one unit|`tests/fib/run_batch.cpp`; `__arena::push`/`__arena::pop` (`arena.hpp`), cited as the upstream artifacts the port's `[arena-push-1]`-`[arena-push-12]` and `[facade-lib-balloc-in-1]`-`[facade-lib-retire-in-2]` markers track; not vendored in this tree, same convention as the UC-10 cell|~~none~~ `uc14_batch_family_grants_divides_and_returns_whole_spans` in `fibmalloc-core/tests/uc14_batch_scenario_sam.rs` (level 0, core altitude, `93d90ab`); `uc14_batch_matrix_sam.rs` (level 1, eight numbered cells c01-c08 plus `batch_matrix_shipped_profile_sam`, `93d90ab`); `fibmalloc/tests/batch_family_sam.rs` (facade entry, ten tests, `132709a`); nine `Arena::push`-family unit witnesses in `fibmalloc-core/src/arena_test.rs` (`push_*`, `hot_pop_*`, `spill_hot_*`, `pop_after_*`)|**closed at all four levels** **[00:45Z, dromedary: authored now. The dashboard row this maps to is row 13, not row 14; dashboard rows and UC ids are different numbering, which is why the files are `uc14_*`. M, E, S, and B are each satisfied at the altitude the promise lives, which is the core: the mechanism is `Arena::push`, and `balloc_in` is a thin facade over it. Breadth is one hand-authored `batch-*` round family (`mutate_rounds_batch.rs`) over 24 distinct edits and 52 sweeps: the fourteen `push` edits judged three times (unit battery 12 kills, level-0 scenario 7, level-1 matrix 8) and ten facade entry edits judged once (facade battery 5). Union kills 17 of 24; the other seven are measured equivalences whose source premises `batch_equiv_premises_stay_true_sam` re-read, recorded under `fibmalloc-sam-tools/evidence-sam/batch-*.txt` and read back by `batch_union_closes_the_row_sam`. Two pre-registered labels were wrong and are corrected here rather than quietly: `class table index granularity halved` was claimed equivalent at the unit battery but is killed there (the reuse test drives push's own spill-then-re-serve, and a shifted /32 index parks into a different magazine than the one the re-serve reads), and `whole-tier bound one rung short` was claimed an integration kill but survives all three batteries, because `FIB_DIAGNOSTIC == 0` makes push's tier arm and `allocate`'s direct arm coincide at `FIB_DIRECT_LIMIT` over the same parked list. One survivor was a real blind spot, not an equivalence: deleting push's own `spill_hot()` passed the entire 425-test unit battery, because the redundant flush inside `take_slot`/`whole` masks it on every route except the cached-slot one; `push_spills_a_too_big_hot_block_before_serving_a_cached_slot` (`f3b1f90`) closes it. No claim here is a compile or const-eval kill: all 32 runtime judgments are runtime and `batch_no_compile_claims_sam` fails if that changes. What this row does not claim: it is not the `run-batch` profile variant §4 rule 2 mentions (this port has no profile variants; `LAUNDER`/`REDZONE` are const-false, which is row 14's open question), and it does not settle D2, since `balloc_in` takes the arena as a parameter rather than resolving a per-thread one. UC-14 was also not in §2 before this row existed, which is why the surrounding prose still enumerates only UC-01..UC-13.]**|
 
 UC-01 to UC-08 run against `Arena` directly. UC-11 to UC-13 could not until the facade and ABI crates landed;
 ~~UC-10 to UC-13 could not until the facade and ABI crates landed~~ **[16:20Z: UC-10 is no longer in that set - it can, does, and both its tests are committed; see its row]** they now have a top-level API to run against,
-which the note below records, and their tests are still unwritten.
+which the note below records, and their tests are still unwritten. **[00:45Z: UC-14 is added as this table's last
+row, and unlike UC-11 to UC-13 it is tested at every level this rule asks for; its mechanism lives in the core
+(`Arena::push`), so its level-0 scenario is a core-altitude file rather than a `uc_slice_test.rs` case. UC-11,
+UC-12 and UC-13's cells above remain the current state of those rows.]**
 
 > **Status note, 05:12Z.** The sentence above said "there is no top-level API yet - that is the substance of
 > §3.2", which the tree no longer supports: `fibmalloc` provides `Allocator` (`impl GlobalAlloc`), `Heap`, and
@@ -258,13 +262,19 @@ The plan for each use case, in order:
    the profile variants (`run-batch`, and `LAUNDER`/`REDZONE` where relevant). This is where breadth is added,
    and it is the part currently missing for `resize` entirely (§9.7 of the plan).
 3. **Level 2, the invariant sweep.** Mutation testing on the code the UC exercises, so a passing scenario test
-   is shown to depend on real logic rather than luck. The tooling exists (`scripts/mutate-*.py`,
-   `fib-mutate-sam`).
+   is shown to depend on real logic rather than luck. ~~The tooling exists (`scripts/mutate-*.py`,
+   `fib-mutate-sam`).~~ **[00:45Z: that tooling is gone; the Python scripts were retired. The live tooling is the
+   Rust harness in `fibmalloc-sam-tools` (`src/mutate.rs` for the engine, `src/mutate_rounds_*.rs` for the
+   hand-authored round tables, `tests/mutate_*_sam.rs` for the sweep batteries), and every recorded report lives
+   in `fibmalloc-sam-tools/evidence-sam/`.]**
 
 Rule the RTM expert should enforce, per §2 row: **no UC without a Level-0 test; no Must-level UC without a
-Level-1 drill-down; no UC marked delivered without a Level-2 sweep.** By that rule, today's honest score is:
+Level-1 drill-down; no UC marked delivered without a Level-2 sweep.** ~~By that rule, today's honest score is:
 UC-01 to UC-08 have Level-0 tests as of this draft, zero have Level-1 or Level-2, and UC-09 to UC-13 have
-nothing.
+nothing.~~ **[00:45Z: that score was stale when read against the tree, and it is more stale now. Rows 1-9 and
+row 13 of the dashboard are closed with level-0, level-1 and level-2 evidence; UC-14 in particular has all
+three plus the facade entry battery. UC-11, UC-12 and the drop-in ABI rows are the ones that still have
+nothing, and UC-12 additionally needs the §3.2 concurrency contract before it can be tested at all.]**
 
 ---
 
@@ -292,7 +302,7 @@ not, and should not pretend to be, a requirements record. §2 is the requirement
 |Section|Reviewed|Approved|Notes|
 |---|---|---|---|
 |§1 Promises P1-P11|☐|☐||
-|§2 Use cases UC-01..UC-13|RTM reviewed 01:29|☐|four provenance cells were wrong and are corrected; UC-06 is a false green; UC-09 is not a test|
+|§2 Use cases UC-01..UC-13|RTM reviewed 01:29|☐|four provenance cells were wrong and are corrected; UC-06 is a false green; UC-09 is not a test. **[00:45Z: UC-14 was added after that review, so this row's range no longer covers the table; UC-14's own provenance is asserted from markers, not from a vendored C++ file, and it has not been RTM-reviewed.]**|
 |§3.2 Decision D1 (C ABI scope)|☐|☐||
 |§3.2 Decision D2 (arena resolution)|☐|☐||
 |§3.2 Decision D3 (Send/Sync contract)|☐|☐||
