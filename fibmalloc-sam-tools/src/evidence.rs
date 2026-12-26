@@ -138,6 +138,54 @@ pub fn newest_report(dir: &Path, round: &str) -> Option<PathBuf> {
     best.map(|name| dir.join(name))
 }
 
+/// True if `name` is the file a sweep of `round` would write: exactly `<round>-<sweep stamp>.txt`.
+///
+/// This is the decomposition half of [`report_name`], and it exists so a checker can state the shape it
+/// expects once instead of re-spelling the prefix strip, the `.txt` strip and the digit test. Those three
+/// steps hand-rolled per tier is how two tiers ended up disagreeing about what a report file is: one
+/// required exactly fifteen characters, the other accepted any run of digits and dashes. A name this
+/// rejects cannot be selected by [`newest_report`], so a gate built on it agrees with the picker.
+///
+/// Exact about the round: `core-20260101-000000.txt` does not match round `co`, because the separator has
+/// to sit where the round name ends.
+pub fn matches_report_name(name: &str, round: &str) -> bool {
+    let Some(rest) = name.strip_suffix(".txt") else {
+        return false;
+    };
+    let Some(stamp) = rest.strip_prefix(format!("{round}-").as_str()) else {
+        return false;
+    };
+    is_sweep_stamp(stamp)
+}
+
+/// True if `name` is the file a labelled, deliberately-superseded run would write: `<round>-<LABEL>-<stamp>.txt`.
+///
+/// The labelled sibling of [`matches_report_name`], and it deliberately shares its stamp rule: the label sits
+/// where a digit is required, so a labelled file can never satisfy the unlabelled shape and no checker selects
+/// it as the sweep that closes a row. A gate that wants a labelled run asks for it by name, which is the only
+/// way `batch-core-FULLBATTERY-...` stays reachable while staying unselectable by default.
+///
+/// The stamp must be exactly `YYYYMMDD-HHMMSS`. A hand-rolled filter for the same family used to accept any
+/// run of digits and dashes, so `batch-core-FULLBATTERY-1234.txt` would have been read as a recorded battery
+/// run by the gate that built its own test and rejected by the one that shares this.
+pub fn matches_labelled_name(name: &str, round: &str, label: &str) -> bool {
+    assert!(
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b == b'_' || b == b'-'),
+        "label {label:?} must be upper-case so it can never look like a stamp"
+    );
+    let prefix = format!("{round}-{label}-");
+    let Some(rest) = name.strip_suffix(".txt") else {
+        return false;
+    };
+    let Some(stamp) = rest.strip_prefix(prefix.as_str()) else {
+        return false;
+    };
+    is_sweep_stamp(stamp)
+}
+
 /// The report a checker should read for `round`.
 ///
 /// Prefers the newest timestamped sweep. The bare `<round>.txt` is a fallback for the legacy families that
@@ -252,6 +300,138 @@ mod evidence_test {
         assert_eq!(civil_from_secs(19782 * 86_400 + 43_200), "20240229-120000");
         // Negative side, because div_euclid/rem_euclid must agree with the era shift.
         assert_eq!(civil_from_secs(-1), "19691231-235959");
+    }
+
+    #[test]
+    fn matches_helpers_agree_with_the_constructors_sam() {
+        let d = scratch("agree");
+        let round = "galloc-core";
+        let stamp = "20260101-000000";
+        let plain = std::fs::read_to_string(report_path(&d, round, stamp)).is_err();
+        assert!(plain, "the constructor must not create the file as a side effect");
+        let name = report_name(round, stamp);
+        assert!(
+            matches_report_name(&name, round),
+            "{name}: a name this module writes must be a name this module recognises"
+        );
+        assert!(
+            !matches_labelled_name(&name, round, "PRE"),
+            "{name}: an unlabelled sweep name must not satisfy the labelled rule"
+        );
+        let lab = labelled_path(&d, round, "PRE", stamp)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            matches_labelled_name(&lab, round, "PRE"),
+            "{lab}: a labelled name this module builds must match the labelled rule"
+        );
+        assert!(
+            !matches_report_name(&lab, round),
+            "{lab}: a labelled run must never be selectable as the sweep that closes a row"
+        );
+
+        // The boundary that separated two tiers from the rest. Both used to accept a stamp longer than
+        // YYYYMMDD-HHMMSS, so each selected a file no other checker could see.
+        assert!(!matches_report_name("galloc-core-20260101-0000000.txt", round));
+        assert!(!matches_report_name("galloc-core-20260101-000000Z.txt", round));
+        assert!(!matches_report_name("galloc-core-20260101000000.txt", round));
+        // And the labelled gate used to accept any run of digits and dashes with no length bound at all.
+        assert!(!matches_labelled_name("galloc-core-PRE-1234.txt", round, "PRE"));
+        assert!(!matches_labelled_name("galloc-core-PRE-20260101-00.txt", round, "PRE"));
+        // Prefix-exact on the round: a shorter round name must not claim a longer one's file.
+        assert!(!matches_report_name(&name, "galloc"));
+        assert!(!matches_labelled_name(&lab, "galloc", "PRE"));
+        // The label is checked the same way `labelled_path` checks it, so a lower-case label (which would
+        // collide with the stamp shape) cannot be requested by a gate.
+        let err = std::panic::catch_unwind(|| matches_labelled_name(&lab, round, "pre"));
+        assert!(err.is_err(), "a lower-case label must be rejected, not silently unmatched");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Evidence naming has exactly one implementation. This is the check for the user's rule that no tier may
+    /// take a different approach anywhere, and it is deliberately structural rather than a count of files:
+    /// the day a tier re-rolls its own stamp arithmetic or its own directory scan, this fails at the moment the
+    /// divergence is written, instead of after two gates have disagreeing answers about which report closes a
+    /// row. Three tiers each carried a copy of the same scan once, and the copies drifted in the shape test,
+    /// which is the failure this prevents.
+    ///
+    /// Banned are the *implementations* (`fn utc_stamp`, `fn newest_report`, the digit scan) and not the
+    /// thin per-tier wrappers that delegate: `fn evidence_path(rnd) { resolve_report(..) }` is allowed and
+    /// encouraged, since it keeps call sites unchanged while the rule lives in one place.
+    #[test]
+    fn no_tier_reimplements_evidence_naming_sam() {
+        let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let entries: Vec<PathBuf> = std::fs::read_dir(&tests_dir)
+            .expect("tests dir")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("mutate_"))
+            })
+            .collect();
+        assert!(
+            entries.len() >= 10,
+            "expected the sweep tiers to be present, found {}",
+            entries.len()
+        );
+        // A local copy of an algorithm that already lives here. Signatures, not prose, so a comment
+        // explaining the history of the divergence cannot trip this cell.
+        let banned = [
+            "fn utc_stamp(",
+            "fn civil_from",
+            "fn is_sweep_stamp(",
+            "fn newest_report(",
+            "fn report_name(",
+            "fn evidence_write_path(",
+            "fn matches_report_name(",
+            "fn matches_labelled_name(",
+            "fn labelled_path(",
+        ];
+        for path in &entries {
+            let src = std::fs::read_to_string(path).expect("tier source readable");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            for b in banned {
+                assert!(
+                    !src.contains(b),
+                    "{name} defines {b:?}, which is the shared module's job; a second copy drifts \
+                     (three tiers disagreed about stamp length for a while) - call \
+                     `evidence::{}` instead",
+                    b.trim_start_matches("fn ").split('(').next().unwrap()
+                );
+            }
+            // The directory scan that decides which file is a report. One spelling of it exists, in
+            // `newest_report`; a tier that walks `evidence-sam` itself has re-implemented the shape rule.
+            if src.contains("evidence-sam") {
+                assert!(
+                    !src.contains("is_ascii_digit"),
+                    "{name} builds its own digit-shape test for evidence names instead of using \
+                     `evidence::matches_report_name` / `matches_labelled_name`"
+                );
+            }
+        }
+        // Every tier that records a sweep writes through the collision-safe open, so no artifact is ever
+        // truncated by a second run in the same second. Derived from the sources rather than listed: a new
+        // tier that writes evidence is covered the day it appears, and one that stops writing is not
+        // asserted about.
+        for path in &entries {
+            let src = std::fs::read_to_string(path).expect("tier source readable");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !src.contains("fn write_evidence") {
+                continue;
+            }
+            assert!(
+                src.contains("write_unique("),
+                "{name} defines write_evidence but never calls `evidence::write_unique`, so it can \
+                 truncate a concurrent or same-second run's report"
+            );
+            assert!(
+                !src.contains("fs::write("),
+                "{name} still truncates with a plain fs::write into the evidence directory"
+            );
+        }
     }
 
     #[test]
@@ -585,7 +765,8 @@ mod evidence_test {
         let mut seen: Vec<String> = Vec::new();
         // Round -> that round's newest committed report. Grouping first is what lets this cell tolerate more
         // than one sweep per round, which the old per-file assertion could not.
-        let mut newest_for: std::collections::HashMap<String, (String, String)> = Default::default();
+        let mut newest_for: std::collections::HashMap<String, (String, String)> =
+            Default::default();
         for entry in std::fs::read_dir(&dir).expect("evidence dir") {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();
             let Some((head, stamp)) = split(&name) else {
@@ -629,8 +810,8 @@ mod evidence_test {
             }
         }
         for (round, (newest_name, _)) in &newest_for {
-            let got =
-                newest_report(&dir, round).unwrap_or_else(|| panic!("no report resolves for round {round}"));
+            let got = newest_report(&dir, round)
+                .unwrap_or_else(|| panic!("no report resolves for round {round}"));
             assert_eq!(
                 got.file_name().and_then(|s| s.to_str()).unwrap(),
                 newest_name.as_str(),

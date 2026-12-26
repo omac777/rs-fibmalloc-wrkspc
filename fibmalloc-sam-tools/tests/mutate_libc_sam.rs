@@ -15,16 +15,20 @@
 //! links the symbols, exactly as it is for rows 6 and 7. The level-0 in-process matrix
 //! (`fibmalloc/tests/libc_surface_sam.rs`) links no ABI code at all - `fibmalloc` does not depend on
 //! `fibmalloc-abi`, which is why the symbols are a separate artifact - so it can never be an oracle here; its job
-//! is to pin the *premises* the equivalence labels rest on. `libc_round_is_judged_only_by_the_linking_child_sam`
+//! is to pin the premise row 12's single equivalence rests on (`p01`) and the cross-row facts that explain why the
+//! other survivors are gaps (`p02`), one of which belongs to row 6 (`p03`).
+//! `libc_round_is_judged_only_by_the_linking_child_sam`
 //! keeps the round honest about that: it may name no level-0 cell as a filter.
 //!
 //! # The evidence files
 //!
 //! The `*_full_sweep_sam` test writes a timestamped report under `evidence-sam/` and the union cell reads it
-//! back. The timestamp scheme and the read-side shape are copied from `mutate_batch_sam.rs` so a row-12 sweep
+//! back. The timestamp scheme, the write path and the read-side shape all come from the shared
+//! `fibmalloc_sam_tools::evidence` module, the same one every other tier uses, so a row-12 sweep
 //! can never overwrite a concurrent worker's report, and so a labelled file (a `libc-abi-PRE-...txt` run kept
 //! for the record) is never auto-selected as the sweep evidence.
 
+use fibmalloc_sam_tools::evidence;
 use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_align as align;
 use fibmalloc_sam_tools::mutate_rounds_libc as libc;
@@ -422,10 +426,27 @@ fn libc_round_is_judged_only_by_the_linking_child_sam() {
         child.lines().any(|l| l.contains("fn ") && l.contains(f)),
         "filter {f:?} matches no test in abi_interpose_sam.rs, so the sweep runs an empty battery"
     );
-    // No level-0 cell name may masquerade as this row's oracle.
-    for g in ["c01a", "c02a", "c03a", "c04a", "p01", "p02", "p03"] {
+    // No level-0 cell name may masquerade as this row's oracle. The names are read from the battery rather than
+    // typed out here: an earlier version of this cell listed `c02a` and `c03a`, which do not exist, so it passed
+    // while missing two real cells. Deriving the list means a renamed or added cell is covered the moment it
+    // lands, and a phantom name cannot hide in the assertion.
+    let battery = std::fs::read_to_string(root.join("fibmalloc/tests/libc_surface_sam.rs"))
+        .expect("level-0 battery readable");
+    let cells: Vec<String> = battery
+        .lines()
+        .filter_map(|l| l.strip_prefix("fn "))
+        .filter(|rest| rest.starts_with("c0") || rest.starts_with("p0"))
+        .map(|rest| rest.split('(').next().unwrap_or("").to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert!(
+        cells.len() >= 6,
+        "expected the level-0 matrix and premise cells in the battery, found {}",
+        cells.len()
+    );
+    for g in &cells {
         assert!(
-            !r.filters.contains(&g),
+            !r.filters.contains(&g.as_str()),
             "the row must not borrow a level-0 cell {g} as a filter"
         );
     }
@@ -457,80 +478,40 @@ fn libc_round_is_not_counted_in_the_generated_catalogue_sam() {
 }
 
 // ---------------------------------------------------------------------------
-// Evidence reading + writing (timestamped; copied from mutate_batch_sam.rs).
+// Evidence reading + writing (timestamped, via the shared `evidence` module).
 // ---------------------------------------------------------------------------
 
 /// Where a round's measured report is read from. Committed rather than scratch: a dashboard number with no
 /// report behind it is what this row was at 75 for.
 ///
-/// The name carries the round and a UTC timestamp so each sweep writes its own file instead of clobbering the
-/// last one. Reading resolves to the newest strict-shape `rnd-YYYYMMDD-HHMMSS.txt`; a labelled file (a
-/// `libc-abi-PRE-...txt` kept for the record) is never auto-selected, because `P` is not a digit. The bare
-/// `rnd.txt` is a fallback only, and this row never writes one.
+/// Delegates to [`evidence::resolve_report`] rather than re-spelling the picker. The shape test is the part
+/// that must not be local: this tier used to carry its own copy of the scan, which accepted a fifteen-or-more
+/// character stamp while the shared one requires exactly fifteen, so a file this tier would select as the
+/// closing sweep could be one no other checker sees. A row closed on such a file is a closure nobody else can
+/// reproduce.
 fn evidence_path(rnd: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam");
-    let mut best: Option<(String, PathBuf)> = None;
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if let Some(rest) = name.strip_suffix(".txt")
-                && let Some(stamp) = rest.strip_prefix(&format!("{rnd}-"))
-            {
-                let ts = stamp.as_bytes();
-                let shaped = ts.len() >= 15
-                    && ts[..8].iter().all(u8::is_ascii_digit)
-                    && ts[8] == b'-'
-                    && ts[9..15].iter().all(u8::is_ascii_digit);
-                if shaped {
-                    let path = entry.path();
-                    if path.is_file() && best.as_ref().is_none_or(|(b, _)| name > *b) {
-                        best = Some((name, path));
-                    }
-                }
-            }
-        }
-    }
-    if let Some((_, p)) = best {
-        return p;
-    }
-    dir.join(format!("{rnd}.txt"))
+    evidence::resolve_report(&evidence::evidence_dir(), rnd)
 }
 
-/// A fresh timestamped path for a sweep's own report, so it never overwrites a previous iteration, even from a
-/// concurrent worker running the same round name.
-fn evidence_write_path(rnd: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("evidence-sam")
-        .join(format!("{rnd}-{}.txt", utc_stamp()))
-}
-
-/// UTC `YYYYMMDD-HHMMSS`, from the system clock, with no external crate. Days-since-epoch is split into
-/// year/month/day with Howard Hinnant's civil_from_days, so the name is chronological under string compare.
-fn utc_stamp() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_095) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    let (h, mi, s) = (sod / 3600, (sod / 60) % 60, sod % 60);
-    format!("{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}")
-}
-
+/// Record a sweep's report under a guaranteed-unused name.
+///
+/// [`evidence::write_unique`] opens with `create_new` and retries on collision, which a plain `fs::write`
+/// does not: two sweeps in the same wall-clock second used to let the second truncate the first.
 fn write_evidence(rnd: &str, text: &str) {
-    let p = evidence_write_path(rnd);
-    std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
-    std::fs::write(p, text).expect("evidence written");
+    let p = evidence::write_unique(rnd, text);
+    assert_eq!(
+        p.parent().map(Path::to_path_buf),
+        Some(evidence::evidence_dir()),
+        "report {p:?} landed outside the committed evidence directory"
+    );
+    assert!(
+        evidence::matches_report_name(
+            p.file_name().unwrap().to_str().expect("utf-8 name"),
+            rnd
+        ),
+        "report name {} is not a legal sweep name for {rnd}",
+        p.display()
+    );
 }
 
 /// The verbatim report plus the header a later verdict needs. The `cargo:` line is the exact command (so a reader

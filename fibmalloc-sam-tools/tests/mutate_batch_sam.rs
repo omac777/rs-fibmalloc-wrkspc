@@ -1662,40 +1662,16 @@ mod tests {
     /// Where a round's measured report lives. Committed rather than scratch: a dashboard number with no report
     /// behind it is exactly what this row was partial for.
     ///
-    /// The name carries the round (the use case) and a UTC timestamp (so each sweep writes its own file instead
-    /// of clobbering the last one). Reading resolves to the newest such file; a sweep writes a fresh one. This
-    /// way the pre-correction reports and the post-correction reports survive side by side and stay retrievable.
+    /// Where a round's measured report is read from.
+    ///
+    /// Delegates to the shared module rather than re-spelling the scan. The local copy required a stamp of
+    /// fifteen characters *or more* where the shared rule requires exactly fifteen, so this tier would pick a
+    /// file no other checker can select, and the two disagree in writing about which sweep closed the row.
     fn evidence_path(rnd: &str) -> PathBuf {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam");
-        // Newest `rnd-YYYYMMDD-HHMMSS.txt` wins; names sort chronologically because every field is zero padded.
-        let mut best: Option<(String, PathBuf)> = None;
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for entry in rd.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if let Some(rest) = name.strip_suffix(".txt") {
-                    // A timestamped file is `rnd-YYYYMMDD-HHMMSS.txt`. Requiring the leading eight digits (so a
-                    // labelled run like `rnd-PRE-...` is kept on disk but never auto-selected) makes the newest
-                    // the true latest sweep, and the bare legacy `rnd.txt` the fallback only.
-                    if let Some(stamp) = rest.strip_prefix(&format!("{rnd}-")) {
-                        let ts = stamp.as_bytes();
-                        let shaped = ts.len() >= 15
-                            && ts[..8].iter().all(u8::is_ascii_digit)
-                            && ts[8] == b'-'
-                            && ts[9..15].iter().all(u8::is_ascii_digit);
-                        if shaped {
-                            let path = entry.path();
-                            if path.is_file() && best.as_ref().map_or(true, |(b, _)| name > *b) {
-                                best = Some((name, path));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if let Some((_, p)) = best {
-            return p;
-        }
-        dir.join(format!("{rnd}.txt"))
+        fibmalloc_sam_tools::evidence::resolve_report(
+            &fibmalloc_sam_tools::evidence::evidence_dir(),
+            rnd,
+        )
     }
 
     /// One recorded round, read back.
@@ -1963,20 +1939,14 @@ mod tests {
     /// test that sees the edit, and in both cases the sentence in the docs has to change.
     #[test]
     fn batch_too_big_spill_masking_is_measured_at_full_battery_sam() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam");
-        let prefix = "batch-core-FULLBATTERY-";
+        let dir = fibmalloc_sam_tools::evidence::evidence_dir();
         let newest = std::fs::read_dir(&dir)
             .expect("evidence dir")
             .flatten()
             .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| {
-                // Same digit-shape rule the sweep picker uses, so a labelled file never competes with a sweep.
-                n.starts_with(prefix)
-                    && n.ends_with(".txt")
-                    && n[prefix.len()..n.len() - 4]
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || b == b'-')
-            })
+            // The shared labelled-shape rule, so this gate accepts exactly the names `labelled_path` writes
+            // and a malformed one like `batch-core-FULLBATTERY-1234.txt` cannot stand in for a battery run.
+            .filter(|n| fibmalloc_sam_tools::evidence::matches_labelled_name(n, "batch-core", "FULLBATTERY"))
             .max()
             .expect("a committed full-battery report for the too-big-spill claim");
         let text = std::fs::read_to_string(dir.join(&newest)).expect("readable report");
