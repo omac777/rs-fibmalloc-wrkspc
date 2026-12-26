@@ -1277,6 +1277,33 @@ fn evidence_path(round: &str) -> std::path::PathBuf {
     )
 }
 
+/// The runner that judges each round, keyed by the round's name.
+///
+/// Shared by the sweeps and by the closure gate. Row 8 built a runner inside each test, so a gate that
+/// wanted to ask which battery produced a kill had nothing to ask it about, and the reports carried no
+/// identity at all: every verdict was attributed to a file nothing hashed. A fresh runner per arm,
+/// because `with_target` pushes onto `extra` and two arms sharing one value would inherit each other's
+/// harness.
+pub(crate) fn runner_for(name: &str) -> mutate::Runner {
+    let core = || mutate::Runner {
+        pkg: "fibmalloc-core".to_string(),
+        lib: false,
+        ..Default::default()
+    };
+    match name {
+        "prewarm-core" => mutate::Runner { lib: true, ..core() },
+        "prewarm-scenario" => core().with_target("uc_slice_test"),
+        "prewarm-matrix" => core().with_target("uc13_prewarm_matrix_sam"),
+        "prewarm-budget" => mutate::Runner { lib: true, ..core() },
+        "prewarm-facade" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: true,
+            ..Default::default()
+        },
+        _ => mutate::Runner::default(),
+    }
+}
+
 /// The verbatim report plus the header a later verdict needs.
 fn evidence_text(
     r: &'static mutate::Round,
@@ -1297,6 +1324,14 @@ fn evidence_text(
         report.total,
         report.masked
     );
+    // Which bytes this sweep judged, and which batteries judged them. Without the oracle files hashed a
+    // report proves the source was current and says nothing about the assertions that produced a kill.
+    s.push_str(&fibmalloc_sam_tools::evidence::round_identity(
+        &repo_root(),
+        r,
+        runner,
+        &[],
+    ));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
@@ -1456,6 +1491,13 @@ fn prewarm_union_closes_the_row_sam() {
                     ev.rows.len(),
                     r.mutants.len()
                 );
+                fibmalloc_sam_tools::evidence::require_report_identity(
+                    r,
+                    &runner_for(r.name),
+                    &text,
+                    &p,
+                    &repo_root(),
+                );
                 by_round.insert(r.name.to_string(), ev);
             }
             Err(_) => missing.push(r.name),
@@ -1578,9 +1620,11 @@ fn prewarm_union_closes_the_row_sam() {
     // And each recorded round was clean in the ways a single round can be: nothing masked, nothing invalid, the tree
     // restored. The per-round sweep tests assert this for the run they make; re-reading it here means a stale file
     // cannot claim a pass the summary line does not support.
-    for (name, ev) in &by_round {
+    for r in prewarm::all() {
+        let name = r.name;
+        let ev = &by_round[name];
         assert_eq!(
-            ev.round, *name,
+            ev.round, name,
             "{name}: the recorded file names round {:?}, so it came from a different table",
             ev.round
         );
@@ -1598,6 +1642,17 @@ fn prewarm_union_closes_the_row_sam() {
             !ev.cargo.is_empty(),
             "{name}: the recorded report does not say which battery ran, so its kills are not attributable"
         );
+        // The command is re-derived from the round's runner instead of trusted for being non-empty: a
+        // report swept against a different package, target, or filter set measured something else, and
+        // until now the only check on the line was that it existed at all.
+        let runner = runner_for(name);
+        assert_eq!(
+            ev.cargo,
+            runner
+                .args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>())
+                .join(" "),
+            "{name}: the recorded command is not this round's sweep command"
+        );
     }
 }
 
@@ -1607,12 +1662,7 @@ fn prewarm_union_closes_the_row_sam() {
 /// the memo's return value, which is the row's evidence for why the scenario and matrix batteries exist.
 #[test]
 fn prewarm_core_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: true,
-        ..Default::default()
-    };
-    sweep_round(&prewarm::PREWARM_CORE, &mut runner.clone(), "prewarm core");
+    sweep_round(&prewarm::PREWARM_CORE, &mut runner_for("prewarm-core"), "prewarm core");
 }
 
 /// The level-0 sweep: the same twelve edits, judged by the UC-13 integration scenario. The target is named because
@@ -1620,13 +1670,11 @@ fn prewarm_core_full_sweep_sam() {
 /// classifier would sum whatever summaries it saw, crediting the scenario with kills another binary produced.
 #[test]
 fn prewarm_scenario_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc_slice_test");
-    sweep_round(&prewarm::PREWARM_SCENARIO, &mut runner, "prewarm scenario");
+    sweep_round(
+        &prewarm::PREWARM_SCENARIO,
+        &mut runner_for("prewarm-scenario"),
+        "prewarm scenario",
+    );
 }
 
 /// The level-1 breadth sweep: the same twelve edits, judged by the pre-warm matrix. The default parallel runner is
@@ -1634,13 +1682,11 @@ fn prewarm_scenario_full_sweep_sam() {
 /// RSS exclusion issue does not arise), and a kill reported here is a kill that actually ran.
 #[test]
 fn prewarm_matrix_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc13_prewarm_matrix_sam");
-    sweep_round(&prewarm::PREWARM_MATRIX, &mut runner, "prewarm matrix");
+    sweep_round(
+        &prewarm::PREWARM_MATRIX,
+        &mut runner_for("prewarm-matrix"),
+        "prewarm matrix",
+    );
 }
 
 /// The budget sweep: the six `initial_windows` edits, judged by the config module's tests. `--lib` on
@@ -1648,14 +1694,9 @@ fn prewarm_matrix_full_sweep_sam() {
 /// const-eval failure and a runtime test failure land in different buckets, both counted as kills.
 #[test]
 fn prewarm_budget_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: true,
-        ..Default::default()
-    };
     sweep_round(
         &prewarm::PREWARM_BUDGET,
-        &mut runner.clone(),
+        &mut runner_for("prewarm-budget"),
         "prewarm budget",
     );
 }
@@ -1664,14 +1705,9 @@ fn prewarm_budget_full_sweep_sam() {
 /// package is the battery.
 #[test]
 fn prewarm_facade_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: true,
-        ..Default::default()
-    };
     sweep_round(
         &prewarm::PREWARM_FACADE,
-        &mut runner.clone(),
+        &mut runner_for("prewarm-facade"),
         "prewarm facade",
     );
 }

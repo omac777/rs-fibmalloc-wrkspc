@@ -1,0 +1,44 @@
+round: prewarm-scenario
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc_slice_test -- uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+total: 12
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace fef4d6e834dd6bfa43cdbc2935ef5bea59eb3067
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc-core/tests/uc_slice_test.rs git 449fc24c5b19426c89d56d5e7cc06724b395cdb7
+verdict	boot skips the owner gate	SURVIVED	boot
+verdict	boot ignores the memo flag	SURVIVED	boot
+verdict	boot forgets to set the memo	KILLED-RUNTIME	boot
+verdict	provisioning loop bound is one too high	KILLED-RUNTIME	boot
+verdict	provisioning loop never runs	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too high	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too low	SURVIVED	boot
+verdict	demand loop skips the per-class hint_filled reset	SURVIVED	boot
+verdict	demand read indexes the wrong class	SURVIVED	boot
+verdict	advance_window arm dropped	SURVIVED	reserve
+verdict	allocate skips the auto-boot call	KILLED-RUNTIME	alloc
+verdict	allocate boots only when already provisioned	KILLED-RUNTIME	alloc
+
+SURVIVED        boot skips the owner gate (line 6456) tests ran, 1 ok expected
+SURVIVED        boot ignores the memo flag (line 6459) tests ran, 1 ok GAP
+KILLED-RUNTIME  boot forgets to set the memo (line 6490) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+KILLED-RUNTIME  provisioning loop bound is one too high (line 6464) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+KILLED-RUNTIME  provisioning loop never runs (line 6464) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+KILLED-RUNTIME  demand loop bound is one too high (line 6471) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+SURVIVED        demand loop bound is one too low (line 6471) tests ran, 1 ok GAP
+SURVIVED        demand loop skips the per-class hint_filled reset (line 6486) tests ran, 1 ok expected
+SURVIVED        demand read indexes the wrong class (line 6472) tests ran, 1 ok expected
+SURVIVED        advance_window arm dropped (line 3148) tests ran, 1 ok GAP
+KILLED-RUNTIME  allocate skips the auto-boot call (line 6573) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+KILLED-RUNTIME  allocate boots only when already provisioned (line 6573) 1 test(s) failed: uc13_boot_prewarms_the_first_window_so_the_hot_loop_maps_nothing
+
+killed=6 survived=6 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=6 SURVIVED=6
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP boot ignores the memo flag
+  GAP demand loop bound is one too low
+  GAP advance_window arm dropped

@@ -1,0 +1,27 @@
+round: prewarm-budget
+profile: test(dev)
+cargo: test -p fibmalloc-core --lib -- initial_windows_is_the_byte_budget_curve initial_windows_divisor_is_the_usable_span_not_sheet_align initial_windows_shipped_point_matches_the_folded_const provisioning_is_off_in_the_default_profile
+total: 6
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace fef4d6e834dd6bfa43cdbc2935ef5bea59eb3067
+source: fibmalloc-core/src/config.rs git 9104ea69d54655a5c4eb5a2c7fe73c59a621791d
+verdict	divisor is sheet_align, not the usable span	KILLED-RUNTIME	iw
+verdict	off-by-one bias removed from the byte count	KILLED-RUNTIME	iw
+verdict	base window dropped (1 + becomes 0 +)	KILLED-RUNTIME	iw
+verdict	zero-budget else arm returns 0	KILLED-NOTCONST	iw
+verdict	zero-budget guard inverted	KILLED-CONST	iw
+verdict	zero-budget guard replaced with a value-equal form	SURVIVED	iw
+
+KILLED-RUNTIME  divisor is sheet_align, not the usable span (line 377) 2 test(s) failed: config::tests::initial_windows_divisor_is_the_usable_span_not_sheet_align, config::tests::initial_windows_is_the_byte_budget_curve
+KILLED-RUNTIME  off-by-one bias removed from the byte count (line 377) 1 test(s) failed: config::tests::initial_windows_is_the_byte_budget_curve
+KILLED-RUNTIME  base window dropped (1 + becomes 0 +) (line 377) 2 test(s) failed: config::tests::initial_windows_divisor_is_the_usable_span_not_sheet_align, config::tests::initial_windows_is_the_byte_budget_curve
+KILLED-NOTCONST zero-budget else arm returns 0 (line 377) error[E0080]; error[E0080]
+KILLED-CONST    zero-budget guard inverted (line 377) error[E0080]
+SURVIVED        zero-budget guard replaced with a value-equal form (line 377) tests ran, 4 ok expected
+
+killed=5 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=3 KILLED-CONST=1 KILLED-NOTCONST=1 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 4 ok)
