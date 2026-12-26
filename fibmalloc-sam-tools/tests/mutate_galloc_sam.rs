@@ -733,13 +733,7 @@ fn write_evidence(rnd: &str, text: &str) {
 fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) -> String {
     let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
     let args = runner.args(&filters);
-    let targets: Vec<&str> = runner
-        .extra
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.as_str() == "--test")
-        .filter_map(|(i, _)| runner.extra.get(i + 1).map(|s| s.as_str()))
-        .collect();
+    let targets = evidence::test_targets_of(&runner.extra);
     let mut s = format!(
         "round: {}\nprofile: {}\ncargo: {}\ntargets: {}\ntotal: {}\nmasked: {}\n",
         r.name,
@@ -749,8 +743,11 @@ fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) ->
         report.total,
         report.masked
     );
-    let files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
-    s.push_str(&evidence::tree_identity(&repo_root(), &files));
+    // Identity covers the batteries, not just the edited file. This round's verdicts come from
+    // `galloc_release_sam` and `global_allocator_sam`; hashing only `fibmalloc/src/lib.rs` meant the
+    // report proved the source was current and said nothing about the assertions that produced the kills,
+    // so deleting either harness would have left the row-11 gate green.
+    s.push_str(&evidence::round_identity(&repo_root(), r, runner, &[]));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\t{}\n",
@@ -1095,24 +1092,32 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
         let text = std::fs::read_to_string(&p).expect("readable report");
         let ev = parse_evidence(&text);
         // Identity first: a verdict recorded against different source bytes than the tree now holds is not
-        // evidence about this tree, whatever else in the report matches. This is the check that would have
-        // caught the stale rows 1-6 scratch reports, and it gates on the edited file's content rather than the
-        // rev, because an unrelated commit elsewhere in the submodule does not invalidate this round.
+        // evidence about this tree, whatever else in the report matches. The file list is the shared
+        // derivation, so the gate hashes the batteries as well as the edited file - which is the whole
+        // point, since a kill is produced by an assertion. Gating on content rather than the submodule rev
+        // is kept deliberate: an unrelated commit elsewhere does not invalidate this round.
         let (have_rev, recorded) = evidence::parse_identity(&text);
         assert!(
             have_rev,
             "{}: the report records no submodule revision, so it cannot be tied to a tree",
             p.display()
         );
-        for f in r.files {
-            let want = evidence::source_hash(&repo_root(), f.path);
-            match recorded.get(f.path) {
+        let witnesses = evidence::witness_files(&repo_root(), &runner, r.filters);
+        assert!(
+            !witnesses.is_empty(),
+            "{}: nothing this round's filters name as a test is in the tree, so the report's verdicts are \
+             tied to no assertion and a deleted battery would go unnoticed",
+            p.display()
+        );
+        for f in evidence::identity_files(&repo_root(), r, &runner, &[]) {
+            let want = evidence::source_hash(&repo_root(), &f);
+            match recorded.get(f.as_str()) {
                 Some(h) if h == &want => {}
                 other => panic!(
                     "{}: recorded source hash for {:?} is {:?} but the tree now holds {want}, so this report \
-                     predates an edit to the file the round mutates and cannot close B",
+                     predates an edit the measurement depends on and cannot close B",
                     p.display(),
-                    f.path,
+                    f,
                     other
                 ),
             }

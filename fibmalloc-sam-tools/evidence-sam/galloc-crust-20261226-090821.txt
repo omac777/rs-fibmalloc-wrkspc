@@ -1,0 +1,59 @@
+round: galloc-crust
+profile: test(dev)
+cargo: test -p fibmalloc --no-fail-fast --test galloc_release_sam --test global_allocator_sam -- a_trait_free_ends_the_blocks_liveness growing_through_the_trait_carries_the_alignment_too the_process_arena_keeps_its_counters_across_a_read cross_free_entry_points_agree_on_one_arena a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced a_refused_trait_growth_leaves_a_block_that_can_still_be_freed a_zero_sized_trait_growth_releases_the_original a_recycled_grant_comes_back_cleared_through_the_trait one_arena_answers_for_the_whole_process many_threads_release_through_the_trait_and_liveness_agrees foreign_and_ignored_pointers_do_not_disturb_what_is_live the_fallible_wrappers_answer_and_report_a_refused_layout allocator_is_a_zero_sized_type trait_and_inherent_entry_points_agree_on_layout the_global_allocator_is_actually_ours the_trait_alloc_zeroed_delivers_zeros growing_through_the_trait_carries_the_payload_and_the_new_extent a_refused_growing_realloc_leaves_the_block_owned_by_the_caller std_containers_work_on_the_arena queries_on_std_owned_memory_are_consistent concurrent_allocation_is_serialised std_formatting_from_many_threads_survives release_spare_keeps_what_is_live
+targets: galloc_release_sam,global_allocator_sam
+total: 18
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 4490814d492f5c3e469c5b3ecdb632cec1a79ac0
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+source: fibmalloc/tests/galloc_release_sam.rs git 01270329c9dc52df1919b5b31ca1bd2127df2159
+source: fibmalloc/tests/global_allocator_sam.rs git 3706422237d66c27190fdce95fea9cee50b10f63
+verdict	galloc-trait-dealloc-noop	KILLED-RUNTIME	ga_dealloc	10 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, growing_through_the_trait_carries_the_alignment_too, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, trait_and_inherent_entry_points_agree_on_layout
+verdict	galloc-trait-dealloc-forwards-usable-not-payload	KILLED-RUNTIME	ga_dealloc	10 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, growing_through_the_trait_carries_the_alignment_too, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, trait_and_inherent_entry_points_agree_on_layout
+verdict	galloc-trait-alloc-null	KILLED-RUNTIME	ga_alloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-trait-alloc-zeroed-route	SURVIVED	ga_alloc	tests ran, 23 ok
+verdict	galloc-trait-alloc-forgets-alignment	KILLED-RUNTIME	ga_alloc	2 test(s) failed: growing_through_the_trait_carries_the_alignment_too, trait_and_inherent_entry_points_agree_on_layout
+verdict	galloc-trait-alloc-forgets-size	KILLED-RUNTIME	ga_alloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-trait-realloc-noop	KILLED-RUNTIME	ga_realloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-trait-realloc-drops-alignment	KILLED-RUNTIME	ga_realloc	1 test(s) failed: growing_through_the_trait_carries_the_alignment_too
+verdict	galloc-trait-realloc-frees-on-refusal	KILLED-RUNTIME	ga_realloc	2 test(s) failed: a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_refused_growing_realloc_leaves_the_block_owned_by_the_caller
+verdict	galloc-trait-realloc-refuses-everything	KILLED-RUNTIME	ga_realloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-trait-zeroed-forgets-clearing	KILLED-RUNTIME	ga_zeroed	2 test(s) failed: a_recycled_grant_comes_back_cleared_through_the_trait, the_trait_alloc_zeroed_delivers_zeros
+verdict	galloc-trait-zeroed-answers-null	KILLED-RUNTIME	ga_zeroed	test process aborted (null/UB dereference or panic)
+verdict	galloc-wa-rebuilds-every-entry	KILLED-RUNTIME	with_arena	1 test(s) failed: the_process_arena_keeps_its_counters_across_a_read
+verdict	galloc-wa-never-boots	SURVIVED	with_arena	tests ran, 23 ok
+verdict	galloc-wa-publishes-before-writing	SURVIVED	with_arena	tests ran, 23 ok
+verdict	galloc-wa-acquire-dropped	SURVIVED	with_arena	tests ran, 23 ok
+verdict	galloc-wa-heap	KILLED-RUNTIME	with_arena	test process aborted (null/UB dereference or panic)
+verdict	galloc-wa-skips-guard	KILLED-RUNTIME	with_arena	14 passed in the targets that reported, but a test binary failed without a summary (error: test failed)
+
+KILLED-RUNTIME  galloc-trait-dealloc-noop (line 720) 10 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, growing_through_the_trait_carries_the_alignment_too, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, trait_and_inherent_entry_points_agree_on_layout
+KILLED-RUNTIME  galloc-trait-dealloc-forwards-usable-not-payload (line 720) 10 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, growing_through_the_trait_carries_the_alignment_too, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, trait_and_inherent_entry_points_agree_on_layout
+KILLED-RUNTIME  galloc-trait-alloc-null (line 712) test process aborted (null/UB dereference or panic)
+SURVIVED        galloc-trait-alloc-zeroed-route (line 712) tests ran, 23 ok GAP
+KILLED-RUNTIME  galloc-trait-alloc-forgets-alignment (line 712) 2 test(s) failed: growing_through_the_trait_carries_the_alignment_too, trait_and_inherent_entry_points_agree_on_layout
+KILLED-RUNTIME  galloc-trait-alloc-forgets-size (line 712) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  galloc-trait-realloc-noop (line 736) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  galloc-trait-realloc-drops-alignment (line 728) 1 test(s) failed: growing_through_the_trait_carries_the_alignment_too
+KILLED-RUNTIME  galloc-trait-realloc-frees-on-refusal (line 731) 2 test(s) failed: a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_refused_growing_realloc_leaves_the_block_owned_by_the_caller
+KILLED-RUNTIME  galloc-trait-realloc-refuses-everything (line 736) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  galloc-trait-zeroed-forgets-clearing (line 740) 2 test(s) failed: a_recycled_grant_comes_back_cleared_through_the_trait, the_trait_alloc_zeroed_delivers_zeros
+KILLED-RUNTIME  galloc-trait-zeroed-answers-null (line 740) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  galloc-wa-rebuilds-every-entry (line 579) 1 test(s) failed: the_process_arena_keeps_its_counters_across_a_read
+SURVIVED        galloc-wa-never-boots (line 579) tests ran, 23 ok GAP
+SURVIVED        galloc-wa-publishes-before-writing (line 583) tests ran, 23 ok GAP
+SURVIVED        galloc-wa-acquire-dropped (line 579) tests ran, 23 ok GAP
+KILLED-RUNTIME  galloc-wa-heap (line 588) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  galloc-wa-skips-guard (line 578) 14 passed in the targets that reported, but a test binary failed without a summary (error: test failed)
+
+killed=14 survived=4 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=14 SURVIVED=4
+profile: test(dev)
+baseline: SURVIVED (tests ran, 23 ok)
+needs attention:
+  GAP galloc-trait-alloc-zeroed-route
+  GAP galloc-wa-never-boots
+  GAP galloc-wa-publishes-before-writing
+  GAP galloc-wa-acquire-dropped
