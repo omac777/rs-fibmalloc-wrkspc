@@ -36,6 +36,7 @@ dependencies = [
 name = "fibmalloc-sam-tools"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "nom",
  "regex",
 ]

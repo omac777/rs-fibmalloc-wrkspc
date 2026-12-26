@@ -1643,6 +1643,149 @@ impl Runner {
         text.push_str(&String::from_utf8_lossy(&out.stderr));
         Ok(text)
     }
+
+    /// Run the battery with a wall-clock bound on the child, returning combined output plus whether the bound
+    /// was hit.
+    ///
+    /// `run` uses `Command::output()`, which blocks until the child exits, so a mutant that turns a bounded
+    /// loop into an unbounded one wedges an entire sweep rather than reporting. That hazard is real enough to
+    /// have been written up as a scope limitation before (`mutate_rounds_prewarm.rs`: an infinite-loop mutant
+    /// is excluded from that round because `Runner::run` has no timeout and no kill), and it is the reason an
+    /// mpsc round cannot be swept at all by a plain `run` - `push`'s retry loop and `drain_snapshot`'s spin
+    /// budget both sit one edited constant away from a very long wait.
+    ///
+    /// # How the bound is enforced
+    ///
+    /// The child is placed in its own process group before it is spawned, and on timeout the *group* is killed
+    /// (`SIGKILL` to process id 0 of that group), not just the direct child. That distinction is the whole
+    /// point: `cargo test` spawns a `rustc` farm and then the test binary, and killing only cargo leaves the
+    /// hung test binary running on the board forever, which on this machine means a runaway process competing
+    /// with the koji web server. `process_group(0)` makes the child a group leader, so the group id equals the
+    /// child pid and one signal reaches the whole tree.
+    ///
+    /// # Why a thread is involved
+    ///
+    /// `Child::wait` has no timeout, so the bound is carried by the pipe readers instead: their channel receive
+    /// *is* the wait. If stdout's EOF does not arrive before `limit`, the child is still running.
+    ///
+    /// # Failure modes this does not paper over
+    ///
+    /// On timeout this returns whatever the pipes yielded plus `true`; it does not invent a verdict. A child
+    /// that wrote nothing before it was killed still reaches `classify_output`'s "no test result and no compile
+    /// error parsed" branch and is graded `Invalid`, i.e. a visible bad row rather than a survivor. A mutant
+    /// killed by its own infinite loop therefore reports, and reports as measured-nothing, which is the honest
+    /// reading: the bound proves the process did not finish, not that a test failed.
+    ///
+    /// The one output shape that would read wrong is a *complete* run whose stdout reached EOF at the same
+    /// moment the bound expired; the caller then sees `false` and grades the text on its contents, which is
+    /// what it would have done anyway. A truncated run is the case where the flag matters, and a truncated
+    /// run has no `test result:` line to sum.
+    ///
+    /// Killing the group can race a child that is mid-`waitpid`, so a non-zero or signal exit after the kill is
+    /// expected and is not an error here: the caller decides what the run means from the text.
+    pub fn run_timeout(
+        &self,
+        root: &Path,
+        filters: &[String],
+        limit: std::time::Duration,
+    ) -> Result<(String, bool), EngineError> {
+        run_capped(&self.program, &self.args(filters), root, limit)
+    }
+}
+
+/// Spawn `program args` in `root` and read it under a wall-clock bound, in its own process group.
+///
+/// Split out of `Runner::run_timeout` so the group-kill claim is testable without a cargo build: a check can
+/// point this at a shell that backgrounds a sleeper and then `exec`s, and confirm the grandchild dies too. That
+/// is the property which keeps a hung mutant from leaving a runaway test binary on a board that also serves
+/// koji, and it is exactly the property a `Runner` method cannot demonstrate without paying a build per run.
+///
+/// Returns combined stdout and stderr plus whether the bound was hit.
+pub fn run_capped(
+    program: &str,
+    args: &[String],
+    root: &Path,
+    limit: std::time::Duration,
+) -> Result<(String, bool), EngineError> {
+    use std::os::unix::process::CommandExt;
+
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(root)
+        // stdout/stderr are taken by the child, so a test binary that blocks on a full pipe cannot wedge
+        // the sweep on the pipe either: the reader threads below drain both continuously.
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // New process group, so the tree is killable as a unit. `CommandExt::process_group` is safe in this
+    // toolchain (it replaced the older unsafe `process_group` setter), so no `unsafe` block is warranted.
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|e| EngineError::Spawn {
+        program: program.to_string(),
+        detail: e.to_string(),
+    })?;
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    // Read both pipes off-thread: a child that fills the 64 KiB pipe buffer stops writing and waits, and a
+    // caller that only reads after `wait` would be waiting on a child waiting on a full pipe. One thread per
+    // pipe, so a chatty stderr cannot stall stdout and vice versa. The stdout channel is also the completion
+    // signal: its EOF means every process holding the write end has exited (cargo passes it to its `rustc`
+    // children and to the test binary), so it is a stronger "the run is over" marker than the direct child's
+    // own status.
+    let (otx, orx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (etx, erx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut stdout = stdout;
+        let _ = stdout.read_to_end(&mut buf);
+        let _ = otx.send(buf);
+    });
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut stderr = stderr;
+        let _ = stderr.read_to_end(&mut buf);
+        let _ = etx.send(buf);
+    });
+    // After the child is gone the readers see EOF almost at once, so this bound only has to cover the
+    // wakeup, not the run.
+    let settle = std::time::Duration::from_secs(10);
+    let collect =
+        |rx: &std::sync::mpsc::Receiver<Vec<u8>>| rx.recv_timeout(settle).unwrap_or_default();
+    match orx.recv_timeout(limit) {
+        // stdout reached EOF, so the child is on its way out: reap it, then take whatever stderr has.
+        Ok(out) => {
+            let _ = child.wait();
+            let err = collect(&erx);
+            let mut text = String::from_utf8_lossy(&out).to_string();
+            text.push_str(&String::from_utf8_lossy(&err));
+            Ok((text, false))
+        }
+        // The bound was hit with stdout still open. Kill the group, reap, and keep the partial output.
+        Err(_) => {
+            kill_process_group(child.id());
+            let _ = child.wait();
+            let out = collect(&orx);
+            let err = collect(&erx);
+            let mut text = String::from_utf8_lossy(&out).to_string();
+            text.push_str(&String::from_utf8_lossy(&err));
+            Ok((text, true))
+        }
+    }
+}
+
+/// Send `SIGKILL` to the whole process group led by `pgid`.
+///
+/// Best-effort by design: the group may already be gone (a mutant that aborts quickly), and `ESRCH` in that
+/// case is not a harness failure. The caller has already decided the run timed out from the missing output.
+fn kill_process_group(pgid: u32) {
+    // `killpg(2)` takes a pid_t; a u32 pid above isize::MAX cannot occur for a real process id.
+    let pgid = pgid as i32;
+    // SAFETY: `killpg` on our own spawned child's group. The group id equals the child's pid because the
+    // child was made a group leader via `process_group(0)`, so this reaches only processes this sweep started.
+    unsafe {
+        libc::killpg(pgid, libc::SIGKILL);
+    }
 }
 
 /// A test backend. Injecting it lets a battery test drive the whole write/run/classify/restore loop with canned
@@ -1650,6 +1793,28 @@ impl Runner {
 pub trait Backend {
     /// Run the filters and return combined output.
     fn run(&mut self, root: &Path, filters: &[String]) -> Result<String, EngineError>;
+
+    /// Run the filters under a wall-clock bound, returning combined output plus whether the bound was hit.
+    ///
+    /// The default delegates to `run` and reports the bound as never hit, i.e. it does not enforce anything. That
+    /// is safe only because callers must ask `bounds_runs` first: `sweep` refuses to run a bounded round on a
+    /// backend that cannot bound, rather than letting a fixture silently pretend a hang was measured. Overriding
+    /// both methods is what makes a sweep hang-safe, which is what `Runner` does via `Runner::run_timeout`.
+    fn run_bound(
+        &mut self,
+        root: &Path,
+        filters: &[String],
+        _bound: RunBound,
+    ) -> Result<(String, bool), EngineError> {
+        self.run(root, filters).map(|o| (o, false))
+    }
+
+    /// Whether `run_bound` really enforces its bound. A scripted or external backend that answers `false` gets
+    /// unbounded runs, and a sweep that was asked for a timeout reports that plainly instead of grading a hung
+    /// child on partial output.
+    fn bounds_runs(&self) -> bool {
+        false
+    }
 
     /// Which build profile this backend compiles the battery under, or `None` when the backend does not say.
     /// The reason this is part of the report rather than left in the caller's shell is that an `[equiv]` label
@@ -1665,6 +1830,24 @@ pub trait Backend {
 impl Backend for Runner {
     fn run(&mut self, root: &Path, filters: &[String]) -> Result<String, EngineError> {
         Runner::run(self, root, filters)
+    }
+
+    fn run_bound(
+        &mut self,
+        root: &Path,
+        filters: &[String],
+        bound: RunBound,
+    ) -> Result<(String, bool), EngineError> {
+        match bound {
+            RunBound::None => Runner::run(self, root, filters).map(|o| (o, false)),
+            RunBound::Seconds(secs) => {
+                Runner::run_timeout(self, root, filters, std::time::Duration::from_secs(secs))
+            }
+        }
+    }
+
+    fn bounds_runs(&self) -> bool {
+        true
     }
 
     fn profile_note(&self) -> Option<String> {
@@ -1687,6 +1870,11 @@ pub enum Status {
     Survived,
     /// Not applicable, or the run measured nothing.
     Invalid,
+    /// The run hit the sweep's wall-clock bound (`SweepOptions::timeout_secs`) and was killed for it. Distinct
+    /// from `Invalid`: an invalid row means the harness could not judge the output, whereas this one states
+    /// exactly what happened - the mutant did not finish. Conflating them would hide a hang inside the same
+    /// bucket as a malformed edit, and a hang is the finding, not a harness defect.
+    TimedOut,
     /// The only tests this mutant failed were already failing on the unmutated tree, so the run measured nothing
     /// about the mutant. Distinct from `Survived`: a survivor is evidence the battery missed the edit, whereas a
     /// masked row is evidence the baseline was broken, and grading the two alike would let a red test suite make
@@ -1715,6 +1903,7 @@ impl Status {
             Status::KilledNotConst => "KILLED-NOTCONST",
             Status::Survived => "SURVIVED",
             Status::Invalid => "BAD-MUT",
+            Status::TimedOut => "TIMED-OUT",
             Status::Masked => "MASKED",
         }
     }
@@ -2007,6 +2196,10 @@ pub struct Report {
     pub masked: usize,
     /// Mutants skipped because a file write failed.
     pub skipped: usize,
+    /// Runs that hit the sweep's wall-clock bound and were killed, counting the baseline pass as well as mutant
+    /// runs. Non-zero means the round was not fully measured on this machine, which is a different finding from
+    /// `invalid` (bad edits) and from `masked`.
+    pub timed_out: usize,
     /// Equivalences asserted by this run, i.e. `[equiv]` mutants that survived as labelled.
     pub equivalences: Vec<String>,
     /// `[equiv]` mutants that were killed: the claim no longer holds.
@@ -2023,6 +2216,9 @@ pub struct Report {
     /// say, which is the scripted-fixture case. A verdict is a measurement about one profile, so a recorded
     /// number needs this line to stay checkable.
     pub profile_note: String,
+    /// Set when a caller asked for a per-run bound that this backend cannot enforce, so a report never reads as
+    /// hang-safe when it is not. Empty in the normal case.
+    pub bound_note: String,
 }
 
 impl Report {
@@ -2052,6 +2248,24 @@ impl Report {
         format!("equivalences asserted: {}", self.equivalences.len())
     }
 
+    /// The timeout tally line, printed only when a run was killed for exceeding the bound or a requested bound
+    /// could not be enforced. Kept out of `summary_line` because that string is asserted byte-for-byte by the
+    /// recorded round harnesses, and a new bucket must not silently change a historical comparison.
+    pub fn timeout_line(&self) -> String {
+        let mut parts = Vec::new();
+        if self.timed_out > 0 {
+            parts.push(format!("timed_out={}", self.timed_out));
+        }
+        if !self.bound_note.is_empty() {
+            parts.push(self.bound_note.clone());
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            parts.join(" ")
+        }
+    }
+
     /// Per-bucket counts, in the retired `kill paths:` shape.
     pub fn kill_path_line(&self) -> String {
         format!(
@@ -2075,6 +2289,9 @@ impl Report {
             // A masked mutant was not measured, so a round that masked anything cannot claim a clean result even
             // though nothing survived: the honest reading is "we do not know about these".
             && self.masked == 0
+            // Same reasoning for a hung mutant: the bound stopped the run, so that edit was never graded. A round
+            // with a hang in it has an unmeasured claim in it, however clean the other rows look.
+            && self.timed_out == 0
     }
 
     /// What the unmutated tree did, which is the number every other verdict in this report depends on. Empty when
@@ -2112,6 +2329,11 @@ impl Report {
         s.push('\n');
         s.push_str(&self.equivalence_line());
         s.push('\n');
+        let tl = self.timeout_line();
+        if !tl.is_empty() {
+            s.push_str(&tl);
+            s.push('\n');
+        }
         s.push_str(&self.kill_path_line());
         s.push('\n');
         let pl = self.profile_line();
@@ -2128,6 +2350,7 @@ impl Report {
             || !self.unexpected_kills.is_empty()
             || self.invalid > 0
             || self.masked > 0
+            || self.timed_out > 0
         {
             s.push_str("needs attention:\n");
             for g in &self.gaps {
@@ -2142,11 +2365,23 @@ impl Report {
             for r in self.rows.iter().filter(|r| r.status == Status::Invalid) {
                 s.push_str(&format!("  INVALID {} : {}\n", r.name, r.detail));
             }
+            // A hung mutant is listed too: the round was not fully measured, and a reader needs the name to know
+            // which claim is missing evidence.
+            for r in self.rows.iter().filter(|r| r.status == Status::TimedOut) {
+                s.push_str(&format!("  HUNG {} : {}\n", r.name, r.detail));
+            }
         }
         if !self.restored {
             s.push_str("SOURCE NOT RESTORED: the tree may be mutated on disk\n");
         }
         s
+    }
+
+    /// Count per bucket, exposed so the battery can pin the ordering of the buckets a report prints. `tally`
+    /// is the private implementation the sweeps use; the distinction that matters here is that a new status
+    /// must land in a known position, because a reader compares `kill paths:` lines across recorded runs.
+    pub fn tally_for(rows: &[Row]) -> Vec<(Status, usize)> {
+        Self::tally(rows)
     }
 
     fn tally(rows: &[Row]) -> Vec<(Status, usize)> {
@@ -2157,6 +2392,7 @@ impl Report {
             Status::KilledNotConst,
             Status::Survived,
             Status::Masked,
+            Status::TimedOut,
             Status::Invalid,
         ];
         order.retain(|s| rows.iter().any(|r| &r.status == s));
@@ -2181,6 +2417,21 @@ pub struct SweepOptions {
     /// killed, which is the false-positive version of the defect the retired harnesses were written to prevent.
     /// Off by default because the scripted fixtures want one call per mutant; `options_from_env` turns it on.
     pub baseline: bool,
+    /// Wall-clock bound per child run, in seconds; 0 means no bound and the sweep uses `Backend::run` exactly
+    /// as before. This is a knob rather than a policy default because a bound that is too short reports a slow
+    /// build as a hang, which is a worse reading than a long wait: an unmutated-tree baseline that takes hours
+    /// is a build problem, not a mutant finding. A caller opts in per sweep.
+    pub timeout_secs: u64,
+}
+
+/// How to run one child: unbounded, or bounded and killed on expiry. `Backend::run_timeout` maps this to
+/// `Some(Duration)` / `None`, so a scripted backend can count the calls without owning a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunBound {
+    /// No bound: the call may wait forever, as `run` does.
+    None,
+    /// Kill the child's process group after this many seconds.
+    Seconds(u64),
 }
 
 /// What the battery says about the tree before any mutant is applied.
@@ -2198,6 +2449,10 @@ pub struct Baseline {
     /// select no test. No mutant can be measured against such a tree, so the sweep stops instead of printing a
     /// compile kill for every row it runs.
     pub unusable: bool,
+    /// Whether the baseline itself was killed for exceeding the sweep's wall-clock bound. The sweep has to be
+    /// able to say "this round hung before anything was measured" rather than "this round's edits are bad", and
+    /// the row status is the first place a reader looks.
+    pub timed_out: bool,
 }
 
 impl Baseline {
@@ -2236,24 +2491,50 @@ fn read_baseline<B: Backend>(
     root: &Path,
     filters: &[String],
     round: &Round,
+    bound: RunBound,
 ) -> Result<(Baseline, String), String> {
-    let out = backend.run(root, filters).map_err(|e| e.to_string())?;
+    let (out, timed_out) = backend
+        .run_bound(root, filters, bound)
+        .map_err(|e| e.to_string())?;
     let (status, detail) = classify_output(&out, round.classify, Labels::default());
     let failing = failing_tests(&out);
+    // A baseline that was killed for running too long is unusable in the strongest sense: the unmutated tree did
+    // not finish, so there is no "what was already failing" list to attribute mutants against, and every verdict
+    // downstream would rest on truncated output. It also has to be *named*, because "the round timed out before
+    // measuring anything" and "the round's edits are all bad" look the same otherwise.
+    let (status, detail) = if timed_out {
+        (
+            Status::TimedOut,
+            format!("{} (run bound of {}s hit)", detail, secs_of(bound)),
+        )
+    } else {
+        (status, detail)
+    };
     let note = format!("{} ({detail})", status.label());
-    let unusable = matches!(
-        status,
-        Status::Invalid | Status::KilledCompile | Status::KilledConst | Status::KilledNotConst
-    );
+    let unusable = timed_out
+        || matches!(
+            status,
+            Status::Invalid | Status::KilledCompile | Status::KilledConst | Status::KilledNotConst
+        );
     Ok((
         Baseline {
             failing,
             unclean: status != Status::Survived,
             crashed: crash_re().is_match(&out),
             unusable,
+            timed_out,
         },
         note,
     ))
+}
+
+/// The bound as a number of seconds, for detail text. `RunBound::None` prints 0, which no caller uses because
+/// the timeout branches are only reached when a bound exists.
+fn secs_of(bound: RunBound) -> u64 {
+    match bound {
+        RunBound::None => 0,
+        RunBound::Seconds(s) => s,
+    }
 }
 
 /// Take a pre-existing failure out of a runtime kill's evidence.
@@ -2522,6 +2803,22 @@ pub fn sweep<B: Backend>(
     let mut session = session;
     let mut ran = 0usize;
     let mut baseline = Baseline::default();
+    // A bound is honoured only on a backend that enforces one. Asking a scripted fixture to kill a child it never
+    // spawned would report a hang that was never measured, so a caller who set `timeout_secs` on such a backend
+    // gets the unbounded path plus a line in the report saying the bound was ignored.
+    let bound = if opts.timeout_secs == 0 {
+        RunBound::None
+    } else if backend.bounds_runs() {
+        RunBound::Seconds(opts.timeout_secs)
+    } else {
+        RunBound::None
+    };
+    if opts.timeout_secs > 0 && !matches!(bound, RunBound::Seconds(_)) {
+        report.bound_note = format!(
+            "timeout_secs={} ignored: this backend cannot bound a child run",
+            opts.timeout_secs
+        );
+    }
     // Spans are resolved once against the base text rather than per mutant, both for speed and so a mutant
     // cannot be measured against coordinates a previous mutant shifted.
     let spans: std::collections::HashMap<&'static str, Span> = match view
@@ -2561,17 +2858,26 @@ pub fn sweep<B: Backend>(
     // that already fails would otherwise be credited to each mutant in turn, and a round whose baseline cannot
     // even build or select nothing has no battery to measure against.
     if opts.baseline {
-        match read_baseline(backend, root, &filters, round) {
+        match read_baseline(backend, root, &filters, round, bound) {
             Ok((b, note)) if b.unusable => {
                 // The tree cannot build, or the filters selected nothing. Running mutants would grade each one
                 // against a baseline that never worked, so the round reports one row and stops.
                 report.invalid = view.mutants.len();
                 report.baseline_note = note.clone();
                 report.pre_existing = b.failing.clone();
+                // Counted in the same bucket as a hung mutant so `timeout_line`, the `needs attention:` header,
+                // and `passes()` all see it: a round that never got past its baseline is not a measured round.
+                if b.timed_out {
+                    report.timed_out += 1;
+                }
                 report.rows.push(Row {
                     name: "baseline",
                     target: round.name,
-                    status: Status::Invalid,
+                    status: if b.timed_out {
+                        Status::TimedOut
+                    } else {
+                        Status::Invalid
+                    },
                     line: None,
                     detail: format!("unmutated tree is not measurable: {note}"),
                     flag: "NOT RUN".to_string(),
@@ -2663,8 +2969,33 @@ pub fn sweep<B: Backend>(
             continue;
         }
         ran += 1;
-        let mut out = match backend.run(root, &filters) {
-            Ok(o) => o,
+        // `bound` is `RunBound::None` unless the caller set `SweepOptions::timeout_secs` *and* this backend says
+        // it can enforce one, so an ordinary sweep is byte-for-byte the old unbounded `run` path.
+        let mut out = match backend.run_bound(root, &filters, bound) {
+            Ok((o, false)) => o,
+            Ok((o, true)) => {
+                // The child was killed for exceeding the bound. This is a result, not a harness defect: record it
+                // and move on, because the alternative - grading truncated output through `classify_output` -
+                // would let a hang read as a survivor whenever some earlier target happened to print a passing
+                // summary. Restore first, or the hung edit stays on disk for the next mutant's run.
+                let _ = session.restore(t.file);
+                report.timed_out += 1;
+                let note = output_tail(&o);
+                report.rows.push(Row {
+                    name: m.name,
+                    target: m.target,
+                    status: Status::TimedOut,
+                    line: Some(applied.line),
+                    detail: format!("run bound of {}s hit; child killed", secs_of(bound)),
+                    flag: "HUNG".to_string(),
+                    second: if note.is_empty() {
+                        "no output before the kill".to_string()
+                    } else {
+                        format!("last output: {note}")
+                    },
+                });
+                continue;
+            }
             Err(e) => {
                 let _ = session.restore(t.file);
                 push_invalid(&mut report, m.name, m.target, e.to_string());
@@ -2684,15 +3015,30 @@ pub fn sweep<B: Backend>(
                 "retry: {} reported {detail:?} with no test result and no error code, running once more",
                 m.name
             );
-            if let Ok(o2) = backend.run(root, &filters) {
-                let (s2, d2) = classify_output(&o2, round.classify, m.labels);
-                if s2 != Status::Invalid {
-                    status = s2;
-                    detail = format!("{d2} (after one retry: the first pass reported {detail})");
+            if let Ok((o2, retry_hung)) = backend.run_bound(root, &filters, bound) {
+                if retry_hung {
+                    // The first pass looked like a flake and the retry hung instead. The hang is the finding: an
+                    // edit whose rerun does not finish has not been measured, and reporting the first pass's
+                    // "unjudgable" verdict would bury that under a build-failure reading. Kept distinct from the
+                    // non-`Invalid` branches below by counting here rather than re-entering the early-continue
+                    // path, so a hung mutant is counted exactly once either way.
+                    status = Status::TimedOut;
+                    detail = format!(
+                        "run bound of {}s hit on the retry (first pass reported {detail})",
+                        secs_of(bound)
+                    );
                     out = o2;
                 } else {
-                    // Still unjudgable: keep the verdict but preserve what the toolchain actually said.
-                    detail = format!("{detail}; raw tail: {}", output_tail(&out));
+                    let (s2, d2) = classify_output(&o2, round.classify, m.labels);
+                    if s2 != Status::Invalid {
+                        status = s2;
+                        detail =
+                            format!("{d2} (after one retry: the first pass reported {detail})");
+                        out = o2;
+                    } else {
+                        // Still unjudgable: keep the verdict but preserve what the toolchain actually said.
+                        detail = format!("{detail}; raw tail: {}", output_tail(&out));
+                    }
                 }
             }
         }
@@ -2723,7 +3069,7 @@ pub fn sweep<B: Backend>(
             match n.apply(&ntext) {
                 Ok(neutered) => {
                     if session.write(n.file, &neutered).is_ok() {
-                        if let Ok(o2) = backend.run(root, &filters) {
+                        if let Ok((o2, false)) = backend.run_bound(root, &filters, bound) {
                             let (s2, d2) = classify_output(&o2, Classify::Runtime, m.labels);
                             second = format!("runtime alone: {s2} ({d2})");
                         }
@@ -2756,6 +3102,11 @@ pub fn sweep<B: Backend>(
             // question. A labelled equivalence must not be banked as evidence from a run that measured nothing.
             report.masked += 1;
             flag = "BASELINE".to_string();
+        } else if status == Status::TimedOut {
+            // Only reachable from the retry-hung path above; a first-pass hang leaves by the `continue` before
+            // classification. Counted, not credited as an equivalence, and not an invalid edit.
+            report.timed_out += 1;
+            flag = "HUNG".to_string();
         } else {
             report.invalid += 1;
             flag = "INVALID EDIT".to_string();
@@ -2919,7 +3270,26 @@ pub fn options_from_env() -> SweepOptions {
         // for a kill, and one extra build per round is cheap against a whole round of false kills: `whole` alone
         // has 44 mutants that would all be credited to `whole_refuses_a_rank_past_the_tables`.
         baseline: baseline_from_env(),
+        // Off unless asked for: `Runner::run`'s unbounded behaviour is what every recorded sweep in this repo was
+        // measured with, and a bound that is too short for the board turns a slow build into a fake hang. Set
+        // FIBMALLOC_MUTATE_TIMEOUT to the seconds you want per child run.
+        timeout_secs: timeout_from_env(),
     }
+}
+
+/// Read `FIBMALLOC_MUTATE_TIMEOUT`: the wall-clock bound in seconds for each child run, 0 (the default) meaning
+/// no bound. A board that also serves koji can take a very long time on one build, so the person running the
+/// sweep chooses the number rather than the engine guessing it.
+pub fn timeout_from_env() -> u64 {
+    parse_timeout(std::env::var("FIBMALLOC_MUTATE_TIMEOUT").ok())
+}
+
+/// The parse half of `timeout_from_env`, split out so a test can drive it without mutating the process's
+/// environment (`std::env::set_var` is `unsafe` from edition 2024, and this crate's tests run multi-threaded,
+/// so racing a variable another test is reading would be undefined rather than merely flaky).
+pub fn parse_timeout(raw: Option<String>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0)
 }
 
 /// Read `FIBMALLOC_MUTATE_NO_BASELINE`. Set it to a non-zero value to skip the pre-mutation run, which is the
@@ -2944,6 +3314,11 @@ pub struct Scripted {
     pub outs: Vec<String>,
     /// Calls made.
     pub calls: Vec<Vec<String>>,
+    /// Zero-based call numbers that report "the bound was hit" from `run_bound`, i.e. act as hung runs.
+    pub hung: Vec<usize>,
+    /// Whether this fixture claims to enforce a bound at all. `Scripted::bounded` sets it; the plain
+    /// constructors leave it false so `sweep` exercises the ignore-the-timeout path too.
+    pub enforcing: bool,
 }
 
 impl Scripted {
@@ -2952,6 +3327,19 @@ impl Scripted {
         Self {
             outs: outs.iter().map(|s| s.to_string()).collect(),
             calls: Vec::new(),
+            hung: Vec::new(),
+            enforcing: false,
+        }
+    }
+
+    /// A scripted backend that both claims to bound its runs and reports a timeout on the given call numbers.
+    /// Without the claim `sweep` would fall back to `run` and the hang would never be visible, so the two fields
+    /// have to move together.
+    pub fn bounded(outs: &[&str], hung: &[usize]) -> Self {
+        Self {
+            hung: hung.to_vec(),
+            enforcing: true,
+            ..Self::new(outs)
         }
     }
 }
@@ -2965,6 +3353,21 @@ impl Backend for Scripted {
             .get(i % self.outs.len().max(1))
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn run_bound(
+        &mut self,
+        root: &Path,
+        filters: &[String],
+        _bound: RunBound,
+    ) -> Result<(String, bool), EngineError> {
+        let i = self.calls.len();
+        let hung = self.hung.contains(&i);
+        Ok((self.run(root, filters)?, hung))
+    }
+
+    fn bounds_runs(&self) -> bool {
+        self.enforcing
     }
 }
 

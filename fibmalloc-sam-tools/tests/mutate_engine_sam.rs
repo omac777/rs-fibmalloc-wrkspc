@@ -1232,6 +1232,7 @@ fn baseline_mask_moves_only_pre_existing_failures_out_of_the_kill_sam() {
         unclean: true,
         crashed: false,
         unusable: false,
+        timed_out: false,
     };
     // Only the pre-existing test failed: not a kill, and not a survivor either.
     let one_old = "test alpha ... FAILED\ntest result: FAILED. 9 passed; 1 failed\n";
@@ -1656,6 +1657,7 @@ fn sweep_respects_target_name_and_limit_selection_sam() {
         names: vec![],
         limit: 1,
         baseline: false,
+        timeout_secs: 0,
     };
     let report = sweep(&view, &dir, &opts, &mut backend);
     assert_eq!(
@@ -1680,6 +1682,7 @@ fn sweep_respects_target_name_and_limit_selection_sam() {
         names: vec!["kill me".into()],
         limit: 0,
         baseline: false,
+        timeout_secs: 0,
     };
     let r2 = sweep(&view, &dir, &opts2, &mut b2);
     assert_eq!(b2.calls.len(), 1);
@@ -1895,9 +1898,24 @@ fn engine_never_shells_out_sam() {
             "the engine must not reference {forbidden:?}: a check that shells out cannot be trusted to restore"
         );
     }
-    // `Command` appears exactly once, at the runner's spawn site, and the program is a field, not a literal.
-    assert_eq!(ENGINE.matches("Command::new").count(), 1);
+    // `Command` appears at the runner's spawn sites only, and every one takes the program from a variable
+    // rather than a literal. There are two: `Runner::run`'s unbounded spawn and `run_capped`'s bounded one.
+    // The count is asserted exactly rather than permissively, because a third spawn site is precisely what this
+    // check exists to make someone stop and justify. Note the boundary this asserts: the *battery* spawns
+    // `/bin/sh` in `run_capped_kills_the_whole_group_sam`, to prove a bound reaches a whole process group, and
+    // that is deliberately outside this ban - the claim is that nothing the engine runs on a tree goes through
+    // a shell, not that no test file ever names one.
+    assert_eq!(
+        ENGINE.matches("Command::new").count(),
+        2,
+        "the engine has exactly the unbounded and the bounded spawn site"
+    );
+    assert!(
+        !ENGINE.contains("Command::new(\""),
+        "no spawn site may name a program literal: a check that shells out cannot be trusted to restore"
+    );
     assert!(ENGINE.contains("Command::new(&self.program)"));
+    assert!(ENGINE.contains("Command::new(program)"));
 }
 
 #[test]
@@ -3081,5 +3099,336 @@ fn build_flake_signature_is_narrow_sam() {
         status,
         mutate::Status::KilledRuntime,
         "a runtime abort is a kill, not a flake - the retry must not be reachable for it"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Engine: the wall-clock bound (SweepOptions::timeout_secs, run_capped)
+// ---------------------------------------------------------------------------
+
+/// Whether a pid still has a `/proc` entry. Used to confirm a backgrounded grandchild died with its group.
+/// `stat` rather than `exists()` on the directory, because a zombie keeps its directory entry until reaped and
+/// `kill(pid, 0)` would answer for a process this harness has no claim on.
+fn process_alive_sam(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok()
+}
+
+/// `run_capped` must both report the bound as hit and take the whole process group with it. Killing only the
+/// direct child is the failure this exists to prevent: `cargo test` leaves a hung test binary, and on this board
+/// that is a runaway process competing with the koji web server long after the sweep "finished".
+#[test]
+fn run_capped_kills_the_whole_group_sam() {
+    let dir = scratch_sam("capped");
+    let marker = dir.join("pgrp-sam.txt");
+    // The leader backgrounds a `sleep` and records *that* pid, then waits. So the sleeper is the process a
+    // harness that kills only its direct child would leave behind, and its disappearance is the evidence that
+    // the whole group went. `pgid == the spawned pid`, so nothing outside this call's own tree is signalled.
+    let script = format!("sleep 300 & echo $! > {}; wait", marker.display());
+    let started = std::time::Instant::now();
+    let (_out, timed_out) = mutate::run_capped(
+        "/bin/sh",
+        &["-c".to_string(), script],
+        &dir,
+        std::time::Duration::from_secs(2),
+    )
+    .expect("spawn sh");
+    let elapsed = started.elapsed();
+
+    assert!(timed_out, "a 300s sleep under a 2s bound must report the bound hit");
+    assert!(
+        elapsed < std::time::Duration::from_secs(20),
+        "the call returned after {elapsed:?}"
+    );
+
+    let sleeper = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .expect("the child recorded the backgrounded sleep's pid");
+    // Poll: after SIGKILL the entry goes away once init reaps the reparented process.
+    let mut still_alive = true;
+    for _ in 0..50 {
+        still_alive = process_alive_sam(sleeper);
+        if !still_alive {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        !still_alive,
+        "the backgrounded sleep (pid {sleeper}) survived the timeout: only the direct child was killed, so a \
+         hung mutant would leave a runaway test binary on the board"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run that finishes well inside the bound must be reported as not timed out, and its output must be intact.
+/// Without this, a bound that fires early - a slow board, a cold target directory - would be indistinguishable
+/// from a genuine hang, which is the one reading a timeout must never produce silently.
+#[test]
+fn run_capped_returns_a_fast_child_intact_sam() {
+    let dir = scratch_sam("capped-ok");
+    let (out, timed_out) = mutate::run_capped(
+        "/bin/sh",
+        &[
+            "-c".to_string(),
+            "echo to-stdout; echo to-stderr >&2; exit 0".to_string(),
+        ],
+        &dir,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("spawn sh");
+    assert!(!timed_out, "a child that finished was not timed out");
+    assert!(out.contains("to-stdout"), "stdout captured: {out:?}");
+    assert!(out.contains("to-stderr"), "stderr captured: {out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child that writes more than a pipe buffer must not deadlock the harness against its own bound. The failure
+/// mode is specific: `Command::output`-style code that waits before draining lets the child block on a full
+/// pipe, so the run "hangs" while doing nothing wrong, and a sweep records a build as a hung mutant.
+#[test]
+fn run_capped_drains_a_child_louder_than_a_pipe_buffer_sam() {
+    let dir = scratch_sam("capped-pipe");
+    // ~162 KiB, i.e. more than twice the 64 KiB pipe buffer, so a harness that does not read while waiting
+    // blocks. The assertion below re-checks the byte count rather than trusting this comment, because a loop
+    // that silently printed less would make the check vacuous - the exact failure shape this engine is built to
+    // catch.
+    let (out, timed_out) = mutate::run_capped(
+        "/bin/sh",
+        &[
+            "-c".to_string(),
+            "i=0; while [ $i -lt 2000 ]; do \
+               echo '01234567890123456789012345678901234567890123456789012345678901234567890123456789'; \
+               i=$((i+1)); done; echo MARKER-END".to_string(),
+        ],
+        &dir,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("spawn sh");
+    assert!(
+        !timed_out,
+        "a chatty child is not a hung child: pipe backpressure must not cost the bound"
+    );
+    assert!(
+        out.contains("MARKER-END"),
+        "the tail of a large output must survive, got {} bytes",
+        out.len()
+    );
+    assert!(
+        out.len() > 64 * 1024,
+        "the child must actually have overflowed a pipe buffer for this to test anything, got {} bytes",
+        out.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A hung mutant is a result, not a harness defect: it gets its own status and its own count, the tree is
+/// restored, the sweep carries on to the next mutant, and `passes()` refuses to call the round clean. Grading
+/// truncated output through the classifier instead would let a hang read as a `SURVIVED` whenever an earlier
+/// target had already printed a passing summary, which is the false-green direction this whole engine exists to
+/// block.
+#[test]
+fn sweep_records_a_hung_mutant_and_keeps_going_sam() {
+    let dir = write_synth_tree("hung");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // Call 0 is the baseline (clean), call 1 is the first mutant (hangs), calls 2 and 3 pass.
+    let mut backend = Scripted::bounded(&[PASSED, "", PASSED, PASSED], &[1]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 5,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(
+        backend.calls.len(),
+        4,
+        "the sweep must not abandon a round at the first hang: {}",
+        report.text()
+    );
+    assert_eq!(report.timed_out, 1, "{}", report.text());
+    assert_eq!(report.invalid, 0, "a hang is not a bad edit");
+    assert_eq!(report.survived, 2, "the other two mutants are still measured");
+    let hung = report
+        .rows
+        .iter()
+        .find(|r| r.status == Status::TimedOut)
+        .expect("one TIMED-OUT row");
+    assert_eq!(hung.flag, "HUNG");
+    assert!(
+        hung.detail.contains("run bound of 5s hit"),
+        "the row names the bound: {:?}",
+        hung.detail
+    );
+    assert!(
+        report.text().contains("timed_out=1"),
+        "the timeout line is printed: {}",
+        report.text()
+    );
+    assert!(
+        report.text().contains("needs attention:"),
+        "a hung round is not a clean one: {}",
+        report.text()
+    );
+    assert!(!report.passes(), "an unmeasured mutant blocks a clean verdict");
+    assert!(report.restored, "the hung edit must be put back: {}", report.text());
+    for f in round.files {
+        assert!(
+            !std::fs::read_to_string(dir.join(f.path))
+                .unwrap()
+                .contains("if false {"),
+            "{} still carries the mutant that timed out",
+            f.path
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A hung *baseline* stops the round rather than starting it: with no unmutated-tree run there is no
+/// pre-existing-failure list, so every mutant verdict would rest on nothing. And it must be reported as a
+/// timeout, not as `view.mutants.len()` invalid edits, which is the reading a reader would otherwise take.
+#[test]
+fn sweep_stops_at_a_hung_baseline_and_says_so_sam() {
+    let dir = write_synth_tree("hungbase");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::bounded(&[""], &[0]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 7,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(backend.calls.len(), 1, "no mutant may run after a hung baseline");
+    assert_eq!(report.timed_out, 1, "{}", report.text());
+    assert_eq!(report.invalid, 3, "the unmeasured mutants are still counted");
+    let row = report
+        .rows
+        .iter()
+        .find(|r| r.name == "baseline")
+        .expect("a baseline row");
+    assert_eq!(
+        row.status,
+        Status::TimedOut,
+        "the row must say the run was killed, not that the tree is bad"
+    );
+    assert!(
+        row.detail.contains("run bound of 7s hit"),
+        "{:?}",
+        row.detail
+    );
+    assert!(report.restored, "nothing was written, so the tree is clean");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Asking for a bound from a backend that cannot enforce one must be visible in the report. Silently running
+/// unbounded would let a scripted or third-party fixture produce a sweep that reads hang-safe and is not, which
+/// is the same class of false green as a vacuous run.
+#[test]
+fn a_backend_that_cannot_bound_says_so_instead_of_pretending_sam() {
+    let dir = write_synth_tree("unbounded");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // `Scripted::new` does not claim to bound, so the sweep must fall back rather than grade a fake hang.
+    let mut backend = Scripted::new(&[PASSED, PASSED, PASSED, PASSED]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 30,
+        ..Default::default()
+    };
+    let report: Report = sweep(&view, &dir, &opts, &mut backend);
+
+    assert_eq!(report.timed_out, 0, "nothing hung, nothing was killed");
+    assert_eq!(report.survived, 3);
+    assert!(
+        report
+            .bound_note
+            .contains("timeout_secs=30 ignored: this backend cannot bound"),
+        "{:?}",
+        report.bound_note
+    );
+    assert!(
+        report.text().contains("timeout_secs=30 ignored"),
+        "the ignored bound is printed: {}",
+        report.text()
+    );
+    // And the fallback really is the unbounded path: `run` was used, so the child would have been waited on
+    // forever had a real mutant hung. That is what the note exists to warn about.
+    assert_eq!(backend.calls.len(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Zero means "no bound", which has to be the behaviour every recorded sweep in this repository was measured
+/// with: a default that quietly started killing children would make old numbers unreproducible. The env knob is
+/// checked through `parse_timeout` rather than by setting `FIBMALLOC_MUTATE_TIMEOUT`, because `set_var` is
+/// `unsafe` in edition 2024 and these tests run in parallel, so mutating a variable another test may be reading
+/// would be undefined behaviour, not merely a flake.
+#[test]
+fn timeout_is_off_unless_asked_for_sam() {
+    assert_eq!(
+        SweepOptions::default().timeout_secs,
+        0,
+        "the engine's own default must be unbounded"
+    );
+    assert_eq!(mutate::parse_timeout(None), 0, "unset means no bound");
+    assert_eq!(mutate::parse_timeout(Some("".into())), 0, "empty means no bound");
+    assert_eq!(mutate::parse_timeout(Some("1830".into())), 1830);
+    assert_eq!(mutate::parse_timeout(Some(" 45 ".into())), 45, "surrounding spaces");
+    assert_eq!(
+        mutate::parse_timeout(Some("not-a-number".into())),
+        0,
+        "unparsable falls back to no bound rather than to a guess that could cut a slow build short"
+    );
+    assert_eq!(
+        mutate::parse_timeout(Some("-5".into())),
+        0,
+        "a negative value is not a bound, it is a mistake"
+    );
+    // And the value reaches the options the harnesses actually use.
+    let opts = options_from_env();
+    assert_eq!(
+        opts.timeout_secs,
+        mutate::timeout_from_env(),
+        "options_from_env must read the same knob it advertises"
+    );
+}
+
+/// TIMED-OUT must be its own column label and its own kill-path bucket. A harness that reads recorded reports
+/// matches on the label text, so reusing `BAD-MUT` would make a hang indistinguishable from a malformed edit in
+/// the archived evidence, which is the difference between "the battery missed this" and "the edit never built".
+#[test]
+fn timed_out_has_its_own_label_and_bucket_sam() {
+    assert_eq!(Status::TimedOut.label(), "TIMED-OUT");
+    assert!(
+        !Status::TimedOut.is_kill(),
+        "a killed-by-the-harness process is not evidence the battery caught the edit"
+    );
+    let rows = vec![
+        mutate::Row {
+            name: "a",
+            target: "t",
+            status: Status::TimedOut,
+            line: None,
+            detail: String::new(),
+            flag: String::new(),
+            second: String::new(),
+        },
+        mutate::Row {
+            name: "b",
+            target: "t",
+            status: Status::Invalid,
+            line: None,
+            detail: String::new(),
+            flag: String::new(),
+            second: String::new(),
+        },
+    ];
+    let tally = Report::tally_for(&rows);
+    assert_eq!(
+        tally,
+        vec![(Status::TimedOut, 1), (Status::Invalid, 1)],
+        "both buckets appear, TIMED-OUT before BAD-MUT"
     );
 }

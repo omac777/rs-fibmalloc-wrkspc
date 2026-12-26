@@ -17,3 +17,9 @@ authors.workspace = true
 # in the dependency graph of a crate that must ship with `libc` alone.
 regex = "1"
 nom = "8"
+# Only for `killpg` on a sweep's own child process group (`mutate.rs`, `Runner::run_timeout`). The dependency
+# rule above is about the allocator: `fibmalloc-core` must ship `libc` alone, and it still does. This crate is
+# the test harness, and the crate's whole job is spawning processes, so the alternative to naming `libc` here
+# would be an ad-hoc `extern "C"` declaration of `killpg` inside the engine, which is a worse version of the
+# same dependency with no version attached to it.
+libc = "0.2"
