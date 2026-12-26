@@ -423,25 +423,14 @@ fn resize_evidence_naming_matches_round_labels_sam() {
             r_name = r.name
         );
         let name = fibmalloc_sam_tools::evidence::report_name(r.name, stamp);
+        // `matches_report_name` is the shared decomposition of the name `report_name` builds, so this
+        // cell asks the same question the picker asks instead of re-spelling the prefix strip, the
+        // `.txt` strip and the digit test. Hand-rolled copies of that decomposition are how three
+        // tiers ended up disagreeing about which files count as reports at all.
         assert!(
-            name.ends_with(".txt"),
-            "{round}: a report must be a .txt file",
-            round = r.name
-        );
-        assert!(
-            name.starts_with(&format!("{round}-", round = r.name)),
-            "{round}: report name {name:?} is not filed under the round, so a checker that looks for this round \
-             never finds it",
-            round = r.name
-        );
-        let rest = name
-            .strip_prefix(&format!("{round}-", round = r.name))
-            .expect("prefix asserted above");
-        let stamp_part = rest.strip_suffix(".txt").expect(".txt asserted above");
-        assert!(
-            fibmalloc_sam_tools::evidence::is_sweep_stamp(stamp_part),
-            "{round}: {stamp_part:?} is not a strict sweep stamp, so `newest_report` would skip the file this \
-             sweep writes",
+            fibmalloc_sam_tools::evidence::matches_report_name(&name, r.name),
+            "{round}: {name:?} is not a name `newest_report` can select, so this sweep's evidence \
+             would be written where no gate looks for it",
             round = r.name
         );
     }

@@ -402,13 +402,25 @@ mod evidence_test {
                     b.trim_start_matches("fn ").split('(').next().unwrap()
                 );
             }
-            // The directory scan that decides which file is a report. One spelling of it exists, in
-            // `newest_report`; a tier that walks `evidence-sam` itself has re-implemented the shape rule.
-            if src.contains("evidence-sam") {
+            // A tier must not build an evidence path or split a report name by hand, even if it never names
+            // a helper after the shared one. Before this commit every one of these appeared in a tier: the
+            // hand-rolled directory join, the literal `.txt` concatenation, the suffix strip, and the digit
+            // scan, each paired with a subtly different shape rule. These patterns are chosen to have no
+            // false positive: `report_name(` is deliberately NOT banned, because `matches_report_name(` and
+            // `evidence::report_name(` are the delegating calls this rule asks for, and banning the bare
+            // token would fail the very code that complies.
+            for b in [
+                "join(\"evidence-sam\")",
+                "strip_suffix(\".txt\")",
+                "}.txt",
+                "is_ascii_digit",
+            ] {
                 assert!(
-                    !src.contains("is_ascii_digit"),
-                    "{name} builds its own digit-shape test for evidence names instead of using \
-                     `evidence::matches_report_name` / `matches_labelled_name`"
+                    !src.contains(b),
+                    "{name} contains {b:?} outside the shared module; evidence names are built, \
+                     resolved, and recognised in one place (`fibmalloc_sam_tools::evidence`), and a \
+                     local copy of the shape test is what let three tiers disagree about which files \
+                     count as a sweep report"
                 );
             }
         }
