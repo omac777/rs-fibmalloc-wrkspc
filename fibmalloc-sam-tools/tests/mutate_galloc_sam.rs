@@ -40,7 +40,7 @@ use fibmalloc_sam_tools::mutate;
 use fibmalloc_sam_tools::mutate_rounds_galloc as galloc;
 
 use mutate::{
-    Report, Runner, Status, apply_mutant, classify_output, dry_run, full_sweeps_enabled,
+    FileGuard, Report, Runner, Status, apply_mutant, classify_output, dry_run, full_sweeps_enabled,
     options_from_env, repo_root, round_selected, sweep,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,7 +62,7 @@ const SCENARIO_FILE: &str = "fibmalloc/tests/global_allocator_sam.rs";
 fn tree_identity(root: &Path, files: &[&str]) -> String {
     let rev = |dir: &Path| -> String {
         std::process::Command::new("git")
-            .args(["-C", &dir.to_string_lossy().to_string(), "rev-parse", "HEAD"])
+            .args(["-C", dir.to_string_lossy().as_ref(), "rev-parse", "HEAD"])
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -77,7 +77,7 @@ fn tree_identity(root: &Path, files: &[&str]) -> String {
         // sha256 via a tiny implementation is overkill for a battery; the engine already stores the pre-edit
         // bytes and `git hash-object` gives a stable content id without a new dependency.
         let blob = std::process::Command::new("git")
-            .args(["-C", &root.to_string_lossy().to_string(), "hash-object", "--stdin"])
+            .args(["-C", root.to_string_lossy().as_ref(), "hash-object", "--stdin"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn();
@@ -126,7 +126,7 @@ fn current_source_hash(root: &Path, path: &str) -> String {
     use std::io::Write;
     let text = std::fs::read(root.join(path)).unwrap_or_default();
     let mut child = std::process::Command::new("git")
-        .args(["-C", &root.to_string_lossy().to_string(), "hash-object", "--stdin"])
+        .args(["-C", root.to_string_lossy().as_ref(), "hash-object", "--stdin"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -210,12 +210,102 @@ fn runner_inherent() -> Runner {
     r.with_target("galloc_release_sam")
 }
 
-/// Survivors with no `[equiv]` label that the row has classified and registered with a measured reason.
+/// Survivors the row has classified and registered with a measured reason.
 ///
-/// Deliberately empty at authoring time: this row has not been swept yet, and a register filled in before the
-/// measurement is the laundering the dashboard rules exist to prevent. Every name added here has to name the
-/// mutant it covers and the *reason the witness cannot see it*, the way `LIBC_GAP_NOTES` does for row 12.
-pub const GALLOC_GAP_NOTES: &[(&str, &str)] = &[];
+/// Built from the sweeps, not before them: a register written in advance is the laundering the dashboard rules
+/// exist to prevent. Each entry names the mutant, says what the edit does to the running program, and gives the
+/// reason the oracle cannot see it, the way `LIBC_GAP_NOTES` does for row 12.
+///
+/// One register serves both rounds, so the union gate checks membership against the union of the two tables
+/// rather than against each round separately. The per-round survivor rule is unchanged.
+///
+/// Six entries. Three survivors were closed instead of registered, because they were holes in the battery rather
+/// than blind spots in the crust: `galloc-fa-realloc-ptr-answers-old`, `galloc-fa-realloc-ptr-answers-null` and
+/// `galloc-fa-try-zeroed-forgets-clearing` sat on entry points with zero call sites anywhere in `fibmalloc/tests`
+/// (measured, not assumed), and `the_pointer_only_grow_moves_a_payload_it_cannot_hold` plus
+/// `the_fallible_zeroing_wrapper_clears_a_recycled_grant` now kill all three. Two more were killed by witnesses
+/// written for them, `galloc-wa-rebuilds-every-entry` and `galloc-trait-realloc-drops-alignment`; both had been
+/// reported as invisible to pointer-identity oracles, which was true about identity and wrong about the rest.
+///
+/// The three `galloc-wa-` boot entries are the reason this register is not shorter than it looks. The first draft
+/// of the table carried one entry named `galloc-wa-publishes-before-writing` whose edit did not publish anything
+/// early: it replaced the whole guard condition, dropping the `!` along with the ordering, so the arena was never
+/// booted at all. Naming a never-booted arena as a publish-order defect would have let a real claim and a false one
+/// share a line. Split into the three distinct failure modes and measured each: the guard inverted
+/// (`galloc-wa-never-boots`), the stores transposed (`galloc-wa-publishes-before-writing`), and the acquire dropped
+/// from the load alone (`galloc-wa-acquire-dropped`). All three pass all 23 cells.
+pub const GALLOC_GAP_NOTES: &[(&str, &str)] = &[
+    // ---------------------------------------------------------------- cost-only routes
+    (
+        "galloc-trait-alloc-zeroed-route",
+        "Routing the trait's alloc through alloc_zeroed returns the same pointer for the same layout and writes \
+         zeros where a fresh anonymous page already holds zeros (`fibmalloc-core/src/region.rs:196`), so no value \
+         oracle can tell the routes apart. Verified by hand at this tree rather than inferred from the sweep: with \
+         the edit applied all 25 cells pass (galloc_release_sam 16, global_allocator_sam 9, exit 0). An earlier \
+         sweep recorded this as KILLED and the kill line shows why that was wrong: \
+         many_threads_release_through_the_trait_and_liveness_agrees is an aborting cell whose outcome depends on \
+         arena state, so the verdict was an ordering accident, not a distinguisher. Headroom, not equivalence: it \
+         clears bytes nobody asked to have cleared, and the crust reports no counter for work done.",
+    ),
+    (
+        "galloc-fa-alloc-zeroed-route",
+        "The same route swap on the inherent alloc, so the same reason applies, and the inherent sweep confirms it \
+         independently: 14 cells run, all pass. A crust that clears on the plain route and one that does not \
+         differ only in work done.",
+    ),
+    // ---------------------------------------------------------------- work inside a grant
+    (
+        "galloc-fa-dealloc-allocs",
+        "A free that takes an 8-byte grant before releasing the caller's block leaks that grant. Every value \
+         oracle passes: the block still stops being live, a double free is still refused, foreign pointers are \
+         still ignored, and the payload read before the free is unchanged. The only public counters are \
+         process-global (total_usage at `fibmalloc/src/lib.rs:691`, available_buffer at :697) and this battery \
+         installs fibmalloc as the global allocator (:51), so libtest's own traffic and every parallel cell's \
+         working set move them continuously and an 8-byte delta has no threshold to catch against. The crate has \
+         no fork or pre_exec pattern in `fibmalloc/tests` to give a child a quiescent arena. Headroom: closing it \
+         needs either a child process or a counter the crust does not offer.",
+    ),
+    // ---------------------------------------------------------------- the boot guard
+    (
+        "galloc-wa-never-boots",
+        "The most interesting result in the row. `!built.load(Acquire)` becomes `built.load(Relaxed)`, which drops \
+         the negation along with the ordering: `built` starts false (`fibmalloc/src/lib.rs:564`), so the original \
+         boots on the first entry and the mutant's condition is false on every entry, forever. `Arena::new()` never \
+         runs and the process allocates out of `MaybeUninit::zeroed()` at :563. All 23 cells pass, which is a \
+         measurement worth stating precisely rather than a claim that zeroed equals constructed, because it is not: \
+         `inbox` cells hold `seq: AtomicUsize::new(i)` (fibmalloc-core/src/mpsc.rs:197), which is non-zero for \
+         every cell past the first, and the cached slots hold `run: NonNull::dangling()` \
+         (fibmalloc-core/src/runs.rs:665), which is a sentinel, not null. Those differences do not show because \
+         this profile is single-worker (`BYTES_PER_WORKER` is 0, config.rs:203), so neither the inbox nor the \
+         hint machinery is on the path a grant takes. What the edit does change on the path is \
+         `populate_write`, read at arena.rs:1389: false instead of true means the window is not prefaulted, so the \
+         touching loop faults it page by page rather than one `MADV_POPULATE_WRITE` doing it, and both routes end \
+         with the same bytes writable. Cost, not value. Headroom, not equivalence: the row's prose should say that \
+         an arena which works while zeroed is a portability margin this battery happens to sit inside, not a \
+         property it tests.",
+    ),
+    (
+        "galloc-wa-acquire-dropped",
+        "Downgrades the load only, so the guard keeps its shape and the boot branch still runs exactly once. It \
+         survives because there is no reader that could be fooled: `built` is loaded at `fibmalloc/src/lib.rs:579` \
+         and stored at :584, both inside the `Guard` taken at :578, and the store is the only write in the crate \
+         (measured: two mentions in `fibmalloc/src/lib.rs`, none in `fibmalloc-abi/src/lib.rs`), so the lock \
+         already orders them and the acquire adds no edge a test can observe. The kernel here is 7.3.10 riscv64, a \
+         weakly ordered target, which is exactly where a dropped acquire would matter if a lock-free reader \
+         existed. It does not. Headroom: closing it needs a reader outside the guard, which the crust has no way \
+         to express.",
+    ),
+    (
+        "galloc-wa-publishes-before-writing",
+        "The store-half on its own, and the defect the name actually describes: announce the arena, then write it. \
+         Same reachability reason as the load above, and it is listed separately because the name promises a claim \
+         about publish order and the measurement supports only a claim about who can see the flag. With the store \
+         first, a thread that reached the load without the guard would run `assume_init_mut()` on the \
+         uninitialised cell at `fibmalloc/src/lib.rs:588`. No such path exists: the load at :579 is inside the \
+         lock, so every reader is serialised and the window is never observable from a test. Closing it needs an \
+         unlock-free reader or a memory-model checker; the crust has neither. Recorded, not closed.",
+    ),
+];
 
 // ---------------------------------------------------------------------------
 // Static tier: re-resolve the table and the batteries against the source.
@@ -952,6 +1042,11 @@ fn galloc_control_inherited_sam() {
     let r = &galloc::GALLOC_CRUST;
     let path = root.join(galloc::FACADE.path);
     let before = std::fs::read(&path).expect("facade readable");
+    // Capture through the engine's guard rather than writing the file by hand. The reason is not tidiness: the
+    // control runs a battery between the edit and the restore, and a battery that panics (an aborting liveness
+    // cell, a refused build) used to leave the user's `lib.rs` sitting mutated with nothing left to put it back.
+    // `FileGuard::drop` restores, so the edit cannot outlive the cell.
+    let mut guard = FileGuard::capture(&path).expect("facade captured");
     assert!(
         !before.windows(b"// mutated:".len()).any(|w| w == b"// mutated:"),
         "the facade already carries a mutation marker; another sweep owns this tree"
@@ -977,7 +1072,7 @@ fn galloc_control_inherited_sam() {
     let applied = apply_mutant(&view, &text, m).expect("the control edit applies");
     // The edit has to reach the file or the "control" measures the unmutated tree and reports the very pass it is
     // meant to attribute to the leak.
-    std::fs::write(&path, applied.text.as_bytes()).expect("control edit written");
+    guard.write(&applied.text).expect("control edit written");
 
     // Only the inherited battery, only its own cells, with the target named so no other binary can contribute
     // a summary to the verdict.
@@ -992,12 +1087,10 @@ fn galloc_control_inherited_sam() {
         .run(&root, &filters)
         .expect("the inherited battery runs");
     let (status, detail) = classify_output(&out, mutate::Classify::Runtime, mutate::Labels::default());
-    std::fs::write(&path, &before).expect("facade restored");
+    guard.restore().expect("facade restored");
     let restored = std::fs::read(&path).expect("facade readable") == before;
 
-    let stamp = evidence::utc_stamp();
     let dir = evidence::evidence_dir();
-    let p = evidence::labelled_path(&dir, r.name, "INHERITED", &stamp);
     let body = format!(
         // Field order matches the engine's own reports (`verdict\t<name>\t<status>\t<target>`), not a local
         // convenience order. The draft wrote status/target/detail, which the read gate below parses as
@@ -1016,7 +1109,22 @@ fn galloc_control_inherited_sam() {
         format_args!("restored: {restored}"),
         out
     );
-    std::fs::write(&p, body).expect("control evidence written");
+    // A labelled run still has to be collision-safe: this file is the record of what the pre-correction sweep
+    // claimed, and truncating it against a second run in the same second destroys the only copy of that finding.
+    let p = evidence::write_labelled(&dir, r.name, "INHERITED", &body);
+    assert!(
+        evidence::matches_labelled_name(
+            p.file_name().unwrap().to_str().expect("utf-8 name"),
+            r.name,
+            "INHERITED"
+        ),
+        "control evidence landed at {p:?}, which is not a labelled {r_name} name",
+        r_name = r.name,
+    );
+    assert!(
+        evidence::newest_report(&dir, r.name).map(|n| n != p).unwrap_or(true),
+        "the control file at {p:?} is selectable as the round's sweep evidence, so a control run could close B",
+    );
     let _ = std::fs::remove_file(&lease);
 
     assert!(restored, "the control must leave the facade byte-identical");
@@ -1147,14 +1255,20 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
                 );
             }
         }
-        // And the register must not claim a gap the table does not contain.
-        let every: BTreeSet<&str> = r.mutants.iter().map(|m| m.name).collect();
+        // And the register must not claim a gap the table does not contain. One register serves both rounds, so
+        // a name belonging to the *other* round is not a stale entry here; checking membership against one
+        // round's table at a time would reject every cross-round name and make the two rounds un-closeable
+        // together. Membership is therefore checked against the union, and the per-round survivor rule below
+        // still applies to each report separately.
+        let every: BTreeSet<&str> = galloc::all()
+            .iter()
+            .flat_map(|x| x.mutants.iter().map(|m| m.name))
+            .collect();
         for g in &gap_names {
             assert!(
                 every.contains(g),
-                "{}: GALLOC_GAP_NOTES names {g:?}, which is not an edit in the {} table",
+                "{}: GALLOC_GAP_NOTES names {g:?}, which is not an edit in either of the row's tables",
                 p.display(),
-                r.name
             );
         }
         // Counts as well as membership, as row 12 does: a survivor the loop above would miss is caught here.

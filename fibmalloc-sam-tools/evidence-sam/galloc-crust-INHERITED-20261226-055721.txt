@@ -1,0 +1,30 @@
+round: galloc-crust
+label: INHERITED
+profile: test(dev)
+cargo: test -p fibmalloc --test global_allocator_sam -- a_refused_growing_realloc_leaves_the_block_owned_by_the_caller concurrent_allocation_is_serialised growing_through_the_trait_carries_the_payload_and_the_new_extent queries_on_std_owned_memory_are_consistent release_spare_keeps_what_is_live std_containers_work_on_the_arena std_formatting_from_many_threads_survives the_global_allocator_is_actually_ours the_trait_alloc_zeroed_delivers_zeros
+edit: galloc-trait-dealloc-noop
+tree: submodule 2af7dfe83b2eec5646b188e7515b473f9933c97d
+tree: workspace 6e1d59634daecc94c4e58386a4d93d3bcd0e7ee3
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	galloc-trait-dealloc-noop	SURVIVED	ga_dealloc	tests ran, 9 ok
+restored: true
+
+
+running 9 tests
+test a_refused_growing_realloc_leaves_the_block_owned_by_the_caller ... ok
+test concurrent_allocation_is_serialised ... ok
+test growing_through_the_trait_carries_the_payload_and_the_new_extent ... ok
+test queries_on_std_owned_memory_are_consistent ... ok
+test release_spare_keeps_what_is_live ... ok
+test std_containers_work_on_the_arena ... ok
+test std_formatting_from_many_threads_survives ... ok
+test the_global_allocator_is_actually_ours ... ok
+test the_trait_alloc_zeroed_delivers_zeros ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+   Compiling fibmalloc-core v0.1.0 (/home/fedora/milkv-titan-f45-vibe-jcode/davidmarceau-projects-sam/rs-fibmalloc-wrkspc/rs-fibmalloc/fibmalloc-core)
+   Compiling fibmalloc v0.1.0 (/home/fedora/milkv-titan-f45-vibe-jcode/davidmarceau-projects-sam/rs-fibmalloc-wrkspc/rs-fibmalloc/fibmalloc)
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 1.29s
+     Running tests/global_allocator_sam.rs (target/debug/build/fibmalloc/397d302846320f68/out/global_allocator_sam-397d302846320f68)
+

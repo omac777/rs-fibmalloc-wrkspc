@@ -285,11 +285,32 @@ pub const GALLOC_CRUST_MUTANTS: &[Mutant] = &[
         "        if !GLOBAL_ARENA.built.load(Ordering::Acquire) {",
         "        if true {",
     ),
+    // The boot guard has three separate failure modes, and the first draft of this table collapsed two of them
+    // into one entry named for the third. The original edit replaced the whole condition, which drops the `!` as
+    // well as the ordering, so it never booted the arena at all; it was recorded as SURVIVED and I nearly
+    // registered that as a blind spot in the publish order. It is not: it is a blind spot in *booting*, which is
+    // a different claim. Split into the three a reader would expect the name to cover.
     Mutant::new(
-        "galloc-wa-publishes-before-writing",
+        "galloc-wa-never-boots",
         "with_arena",
         "        if !GLOBAL_ARENA.built.load(Ordering::Acquire) {",
         "        if GLOBAL_ARENA.built.load(Ordering::Relaxed) {",
+    ),
+    // The publish-order defect the name above was carrying: write the arena, then announce it. Here the announce
+    // happens first, so a reader that could see the flag without the lock would take an uninitialised cell.
+    Mutant::new(
+        "galloc-wa-publishes-before-writing",
+        "with_arena",
+        "            unsafe { GLOBAL_ARENA.arena.get().write(MaybeUninit::new(Arena::new())) };\n            GLOBAL_ARENA.built.store(true, Ordering::Release);",
+        "            GLOBAL_ARENA.built.store(true, Ordering::Release);\n            unsafe { GLOBAL_ARENA.arena.get().write(MaybeUninit::new(Arena::new())) };",
+    ),
+    // The load half on its own: the guard keeps its shape and only the acquire is dropped, which is the change a
+    // reviewer is most likely to make by accident while touching the line.
+    Mutant::new(
+        "galloc-wa-acquire-dropped",
+        "with_arena",
+        "        if !GLOBAL_ARENA.built.load(Ordering::Acquire) {",
+        "        if !GLOBAL_ARENA.built.load(Ordering::Relaxed) {",
     ),
     // `Heap`'s field is private but `impl GlobalAlloc for Allocator` is in the same module, so this edit
     // compiles, and `Heap::new` maps nothing so building one inside the crust cannot re-enter the allocator.
@@ -425,7 +446,7 @@ pub const GALLOC_INHERENT_MUTANTS: &[Mutant] = &[
 pub static GALLOC_CRUST: Round = Round {
     name: "galloc-crust",
     files: &[FACADE],
-    targets: &GALLOC_CRUST_TARGETS,
+    targets: GALLOC_CRUST_TARGETS,
     filters: &[
         // the release witnesses, including the one that exists for `galloc-trait-dealloc-noop`
         "a_trait_free_ends_the_blocks_liveness",
@@ -470,7 +491,7 @@ pub static GALLOC_CRUST: Round = Round {
 pub static GALLOC_INHERENT: Round = Round {
     name: "galloc-inherent",
     files: &[FACADE],
-    targets: &GALLOC_INHERENT_TARGETS,
+    targets: GALLOC_INHERENT_TARGETS,
     filters: &[
         "a_trait_free_ends_the_blocks_liveness",
         "cross_free_entry_points_agree_on_one_arena",
@@ -482,6 +503,8 @@ pub static GALLOC_INHERENT: Round = Round {
         "many_threads_release_through_the_trait_and_liveness_agrees",
         "foreign_and_ignored_pointers_do_not_disturb_what_is_live",
         "the_fallible_wrappers_answer_and_report_a_refused_layout",
+        "the_fallible_zeroing_wrapper_clears_a_recycled_grant",
+        "the_pointer_only_grow_moves_a_payload_it_cannot_hold",
         "allocator_is_a_zero_sized_type",
         "trait_and_inherent_entry_points_agree_on_layout",
     ],

@@ -255,6 +255,47 @@ pub fn labelled_path(dir: &Path, round: &str, label: &str, stamp: &str) -> PathB
     dir.join(format!("{round}-{label}-{stamp}.txt"))
 }
 
+/// Write a labelled, deliberately-superseded run and return the path used.
+///
+/// The companion to [`labelled_path`], and it exists for the same reason [`write_unique`] does: a tier that builds
+/// the name and then calls `fs::write` can truncate a second labelled run that landed in the same wall-clock
+/// second, which is exactly the artifact a reader consults to see what a pre-correction sweep claimed. The label
+/// still keeps the file out of [`newest_report`]'s selection.
+pub fn write_labelled(dir: &Path, round: &str, label: &str, text: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("evidence dir");
+    // Retries on collision exactly like the unlabelled writer. Two labelled runs in one second are unlikely but
+    // not impossible (a re-measure loop, a retried control), and the cost of a collision is destroying the only
+    // record of a superseded finding, which is the artifact this naming scheme exists to preserve.
+    let attempts = 120u32;
+    for attempt in 0..attempts {
+        let path = labelled_path(dir, round, label, &utc_stamp());
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(text.as_bytes()).expect("labelled evidence written");
+                f.flush().expect("labelled evidence flushed");
+                return path;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if attempt + 1 == attempts {
+                    panic!(
+                        "no free labelled evidence name for {round} under {label} after {attempts} attempts, \
+                         last tried {}",
+                        path.display()
+                    );
+                }
+            }
+            Err(e) => panic!("cannot write {}: {e}", path.display()),
+        }
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod evidence_test {
     use super::*;
@@ -581,6 +622,27 @@ mod evidence_test {
         // The labelled file is far "newer" by name, and must still lose to the real sweep.
         assert_eq!(newest_report(&d, "batch-core"), Some(real));
         assert!(pre.exists(), "the superseded record must survive on disk");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_labelled_write_keeps_both_runs_and_stays_unselectable_sam() {
+        let d = scratch("labelwrite");
+        let sweep = write_unique_in(&d, "batch-core", "measured");
+        // Two labelled runs named for the same round and label must not truncate each other; the helper's whole
+        // purpose is that the second one gets its own name.
+        let first = write_labelled(&d, "batch-core", "PRE", "finding one");
+        let second = write_labelled(&d, "batch-core", "PRE", "finding two");
+        assert_ne!(first, second, "two labelled runs collided on one name");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "finding one");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "finding two");
+        assert!(matches_labelled_name(
+            second.file_name().unwrap().to_str().unwrap(),
+            "batch-core",
+            "PRE"
+        ));
+        // And neither may be picked as the sweep that closes the round.
+        assert_eq!(newest_report(&d, "batch-core"), Some(sweep));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

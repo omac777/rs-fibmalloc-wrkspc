@@ -105,8 +105,20 @@ the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, 
 it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the
 round is re-swept. After this row the S cell is absent on rows 10 and 14, and B is short on rows 10-12 and 14;
 row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
-for real at the crust altitude, not a preload path, which stays row 12's), while its B waits on the `galloc-crust`
-sweep. The work is still filling those columns with tests, not with prose.
+for real at the crust altitude, not a preload path, which stays row 12's). Its B is now measured rather than
+awaited: `galloc-crust` kills 10 of 14 and `galloc-inherent` kills 10 of 12 at submodule `2af7dfe`, with six
+survivors registered as gaps in `GALLOC_GAP_NOTES` (in `fibmalloc-sam-tools/tests/mutate_galloc_sam.rs`), each with
+the measured reason it cannot be told apart from correct code.
+Three of those six are value-invisible cost (the zeroed routes clear bytes a fresh anonymous page already holds,
+and `galloc-wa-never-boots` still hands back writable memory, faulted page by page instead of prefaulted), one
+needs an exhaustion or concurrency oracle the crust does not offer (`galloc-fa-dealloc-allocs` leaks an 8-byte
+grant and the only public counters are process-global), and two are windows no test can reach because the boot flag
+is loaded and stored inside the same `Guard` (`galloc-wa-acquire-dropped`, `galloc-wa-publishes-before-writing`).
+That is why B is ½ and not 100. The row also produced two findings worth more than its tally: the crust mutant
+named `galloc-wa-publishes-before-writing` never tested publish-before-write (it inverted the boot guard, so it
+measured `never boots` and was split into three honest mutants), and `galloc-trait-alloc-zeroed-route`'s earlier
+kill was an order-dependent abort in the liveness cells, not a distinguishing reading, which is why it is a
+registered gap now. The work is still filling those columns with tests, not with prose.
 
 ## How to verify
 
