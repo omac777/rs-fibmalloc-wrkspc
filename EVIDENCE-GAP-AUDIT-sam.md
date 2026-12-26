@@ -26,16 +26,22 @@ This file states what was measured, with the command that reproduces each line.
 | `alloc` (rows 1, 3) | no | no | 0 | no |
 | `free` (row 2) | no | no | 0 | no |
 | `resize` (rows 3-4) | no | no | 0 | no |
-| `align` (row 6) | no | no | 0 | **yes**, claims `evidence-sam` |
+| `align` (row 6) | no | no | 0 | no |
 | `usage` (row 7) | yes | yes | 6 | yes |
 | `prewarm` (row 8) | yes | yes | 5 | no |
 | `teardown` (row 9) | yes | yes | 4 | no |
 | `batch` (row 13) | yes | yes | 9 | yes |
 
-No dashboard sentence cites an artifact that does not exist. Rows 7 and 13 are the two whose prose names
-`fibmalloc-sam-tools/evidence-sam/` and a `*_union_closes_the_row_sam` checker, and both have the reports and
-the checker. Rows 1-6 claim mutation evidence only as "mutation batteries in `fibmalloc-sam-tools`", which is
-true: the rounds exist and run. They simply leave nothing on disk.
+`fibmalloc-sam-tools/evidence-sam/` appears three times in `README.md`, at lines 50, 80 and 86, and all three
+belong to rows 7 and 13. No row 1-6 sentence cites an artifact that does not exist. Rows 7 and 13 are the two
+whose prose names the directory and a `*_union_closes_the_row_sam` checker, and both have the reports and the
+checker. Rows 1-6 claim mutation evidence only as "mutation batteries in `fibmalloc-sam-tools`", which is true:
+the rounds exist and run. They simply leave nothing on disk.
+
+The table's last column previously said row 6 claimed `evidence-sam`. That was my error, the third in this file,
+and it is the error `mutation-oracle-auditor` describes as rule 10, trust reading over recall. Corrected by
+reading all three `rg` hits rather than one. The two earlier errors were a `galloc-1..4` naming scheme quoted
+from a recap that never existed, and test counts taken from a `fn` grep.
 
 Sweep counts differ from edit counts, because a family sweeps the same edit against several batteries. Two
 numbers, both read out of the tier assertions rather than guessed:
@@ -93,14 +99,35 @@ not from grepping for `fn`, which also counts helper functions and helpers calle
 
 | Battery | Tests | Passes today | Declared as a judge by | Named in committed evidence | Named in docs |
 |---|---|---|---|---|---|
-| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, `usage-route.txt` runner line | no |
-| `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, `usage-route.txt` and `usage-abi.txt` | no |
+| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route.txt` | no |
+| `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, the `cargo:` lines of `usage-route.txt` and `usage-abi.txt` | no |
 
-The middle column matters for row 6 specifically: `align-abi` and `align-route` declare
-`interposed_symbols_serve_a_real_process` as their only filter, so row 6's whole crust claim rests on that
-battery, and there is no `align-*.txt` to confirm it ever ran. For rows 7 and 13 the same kind of claim is
-backed by a committed runner line. That is the persistence gap showing up as a concrete missing check, rather
-than as an abstraction.
+The `cargo:` line is the strongest form of this evidence, since it records the command that ran rather than a
+test's recollection of it. `usage-route.txt` line 3:
+
+```text
+cargo: test -p fibmalloc --test abi_interpose_sam --test global_allocator_sam -- \
+       interposed_symbols_serve_a_real_process release_spare_keeps_what_is_live \
+       queries_on_std_owned_memory_are_consistent
+```
+
+First wording of this table said "runner line", which does not exist as a field in the report format. The
+`--list` counts and the `cargo:` citation above are what I re-ran and re-read; they are written here so a
+later reading does not have to re-derive them.
+
+The align rounds are the gap in this table: `align-route` and `align-abi` each declare
+`interposed_symbols_serve_a_real_process` as their only filter, so row 6's crust claim rests on that battery,
+and there is no `align-*.txt` on file to show it ever ran. For rows 7 and 13 the same kind of claim is backed
+by that `cargo:` line. This is the persistence gap surfacing as one concrete missing check rather than as an
+abstraction, and it is the only row-6 exposure of that kind.
+
+Row 6's actual prose is sound about what it asserts. It claims a union, naming the ten shift edits and the
+eleven ABI entry edits, and says the crust was measured through the child. It cites no artifact, so nothing on
+the dashboard is contradicted by the absent files; the claims are unfalsifiable from committed evidence rather
+than false. The 10/11 split matches the source, verified rather than remembered: `TOTAL =
+ALIGN_SHIFT_MUTANTS.len() * 4 + ALIGN_ENTRY_MUTANTS.len()` at `mutate_rounds_align.rs:514`, with the shift
+table ending at line 333 and the entry table holding 11 constructions from line 336, giving 10 and 11 and a
+pinned total of 51.
 
 That is why rows 11 and 12 read `S = ✗`. `global_allocator_sam.rs:13` declares
 `#[global_allocator] static ALLOC: fibmalloc::Allocator`, so every allocation in that process including
@@ -112,6 +139,33 @@ Two of my own numbers here were wrong on the first pass and are corrected: I wro
 from a `fn`-count script, into a commit message that is already pushed. The real counts are 9 and 5. The
 `fn` grep also counts the child-body helpers in `abi_interpose_sam.rs`, which is exactly why a census has to
 ask the test harness what exists.
+
+## Checked and cleared: per-round `GAP` lines are not uncaught mutations
+
+The committed reports carry a third flag next to `expected`, and reading it first suggests rows 7-9 are not
+100: `teardown-core.txt` reports `killed=2 survived=16` with 26 lines ending `GAP`, and `usage-scenario.txt`
+has 14. Those numbers look like a dashboard row passing at 100 while its own evidence files 16 survivors.
+
+They are not, and the reason is in the tier's own doc comment (`mutate_usage_sam.rs:933`):
+
+> The pass criterion is the union across the batteries, not this round alone ... Asserting `gaps.is_empty()`
+> per round instead would demand what row 6 does not: that each battery independently see every edit.
+
+`GAP` marks a survivor **in that round** which carries no `[equiv]` label. The edit is expected to be caught by
+a sibling battery that can reach it. `teardown_union_closes_the_row_sam` is the check that says whether that
+happened, and it builds a per-edit view across all four rounds, pushing a gap only when an edit survived
+*everywhere* with no label (`mutate_teardown_sam.rs:1375`) or when a labelled equivalence was actually killed
+(line 1383), then asserts `gaps.is_empty()` at line 1403 and pins `killed_edits == 17` at line 1345. Row 9's
+tier passes today: 20 tests green in 7.5s, `test -p fibmalloc-sam-tools --test mutate_teardown_sam`.
+
+So a per-round `GAP` is coverage reach, not a miss, and the vocabulary is honest. Worth writing down because
+the opposite reading is the natural one, I arrived at it, and it would have been a serious-sounding accusation
+against work that is correct. The load-bearing artifact is the union checker, which is exactly the thing rows
+1-6 do not have.
+
+One consequence for the row 11/12 lane designs: the round table should be authored so the union closes, and
+the tier should reuse that shape, since a per-round `gaps.is_empty()` assertion would fail on legitimate
+rounds whose battery cannot see an edit by construction.
 
 ## Remedy
 
