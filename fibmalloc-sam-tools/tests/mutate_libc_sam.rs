@@ -697,7 +697,13 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
         .run(&root, &mf)
         .unwrap_or_default()
         .lines()
-        .filter(|l| l.starts_with("measured, not asserted:"))
+        // `find`, not `starts_with`: with `--nocapture` libtest writes a passing test's captured output onto the
+        // same line as its `test <name> ... ` status prefix, so the child's report arrives embedded after a
+        // prefix rather than at column 0. Measured - a `starts_with` filter here silently produced an empty
+        // measurement, which is exactly the kind of clean-looking nothing this row keeps having to catch.
+        .filter_map(|l| l.find("measured, not asserted:").map(|i| l[i..].trim_end().to_string()))
+        .collect::<BTreeSet<String>>()
+        .into_iter()
         .map(|l| format!("measure\t{l}\n"))
         .collect::<String>();
     assert!(
