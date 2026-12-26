@@ -1039,6 +1039,58 @@ fn evidence_path(round: &str) -> std::path::PathBuf {
     )
 }
 
+/// The runner that judges each round, keyed by the round's name.
+///
+/// Row 7's sweeps built their runner inline in each `*_full_sweep_sam` test, which left a closure gate
+/// with nothing to check a report against except the `cargo:` line it was told to trust. Named here so
+/// the sweep and the gate read one shape: if the facade round's harness is ever renamed, the sweep and
+/// the identity derivation move together and a stale report fails the gate instead of passing it.
+pub(crate) fn runner_for(name: &str) -> mutate::Runner {
+    let core = mutate::Runner {
+        pkg: "fibmalloc-core".to_string(),
+        lib: false,
+        ..Default::default()
+    };
+    match name {
+        "usage-core" => mutate::Runner {
+            lib: true,
+            ..core.clone()
+        },
+        "usage-scenario" => core.with_target("uc06_usage_sam"),
+        // A fresh core runner: `with_target` pushes onto `extra`, so the scenario and matrix rounds must
+        // not share one value or the second would carry the first's harness.
+        "usage-matrix" => mutate::Runner {
+            pkg: "fibmalloc-core".to_string(),
+            lib: false,
+            ..Default::default()
+        }
+        .with_target("uc06_usage_matrix_sam"),
+        // `--lib` *and* the surface target, because the two batteries hold different witnesses: the
+        // interior-pointer and payload cells are inline unit tests, `is_ours_refuses_wild_pointers_...`
+        // is in the harness. Cargo runs both, so both are oracles.
+        "usage-facade" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: true,
+            ..Default::default()
+        }
+        .with_target("facade_surface_sam"),
+        "usage-route" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
+        .with_target("abi_interpose_sam")
+        .with_target("global_allocator_sam"),
+        "usage-abi" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
+        .with_target("abi_interpose_sam"),
+        _ => mutate::Runner::default(),
+    }
+}
+
 /// The verbatim report plus the header a later verdict needs. `Report::text()` prints the human rows and the
 /// summary lines but not the round name or the battery, and those are what make a kill attributable
 /// (`usage-facade` and `usage-route` judge the same seven edits through different oracles). The `verdict` lines are
@@ -1065,6 +1117,15 @@ fn evidence_text(
         report.total,
         report.masked
     );
+    // Which bytes this sweep judged, and which batteries judged them. Row 7's reports carried none of
+    // this: every kill was attributed to a test file that was never hashed, so deleting that harness
+    // would have left the row-7 union gate green while measuring nothing.
+    s.push_str(&fibmalloc_sam_tools::evidence::round_identity(
+        &repo_root(),
+        r,
+        runner,
+        &[],
+    ));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
@@ -1154,6 +1215,29 @@ fn usage_union_closes_the_row_sam() {
                     r.name,
                     ev.rows.len(),
                     r.mutants.len()
+                );
+                // Identity, checked against the runner this round is defined to use. Row 7's reports
+                // recorded none at all, which meant the six sweeps proved the tree was whatever it was and
+                // tied no verdict to any assertion file.
+                let runner = runner_for(r.name);
+                fibmalloc_sam_tools::evidence::require_report_identity(
+                    r,
+                    &runner,
+                    &text,
+                    &p,
+                    &repo_root(),
+                );
+                // The command line has to be the one this runner produces, not merely a non-empty string:
+                // a report swept with a different package, target, or filter set is a different measurement.
+                // Row 7 writes the `cargo:` key, which carries the arguments only (the program is cargo by
+                // construction in every row-7 round), so the expected value is built the same way.
+                let expected = runner
+                    .args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>())
+                    .join(" ");
+                assert_eq!(
+                    ev.cargo, expected,
+                    "{}: the recorded command is not this round's sweep command",
+                    p.display()
                 );
                 by_round.insert(r.name.to_string(), ev);
             }
@@ -1293,12 +1377,7 @@ fn usage_union_closes_the_row_sam() {
 /// named, so cargo runs the unit module the witnesses live in.
 #[test]
 fn usage_core_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: true,
-        ..Default::default()
-    };
-    sweep_round(&usage::USAGE_CORE, &mut runner.clone(), "usage core");
+    sweep_round(&usage::USAGE_CORE, &mut runner_for("usage-core"), "usage core");
 }
 
 /// The level-0 sweep: the same twenty-seven edits, judged by the integration scenario. The target is named because
@@ -1306,25 +1385,13 @@ fn usage_core_full_sweep_sam() {
 /// classifier would sum whatever summaries it saw, crediting the scenario with kills another binary produced.
 #[test]
 fn usage_scenario_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc06_usage_sam");
-    sweep_round(&usage::USAGE_SCENARIO, &mut runner, "usage scenario");
+    sweep_round(&usage::USAGE_SCENARIO, &mut runner_for("usage-scenario"), "usage scenario");
 }
 
 /// The level-1 breadth sweep: the same edits, judged by the matrix.
 #[test]
 fn usage_matrix_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc06_usage_matrix_sam");
-    sweep_round(&usage::USAGE_MATRIX, &mut runner, "usage matrix");
+    sweep_round(&usage::USAGE_MATRIX, &mut runner_for("usage-matrix"), "usage matrix");
 }
 
 /// The facade sweep: `--lib` *and* the surface target in one runner, because the two batteries hold different
@@ -1333,13 +1400,7 @@ fn usage_matrix_full_sweep_sam() {
 /// `fibmalloc::is_ours` at all.
 #[test]
 fn usage_facade_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: true,
-        ..Default::default()
-    }
-    .with_target("facade_surface_sam");
-    sweep_round(&usage::USAGE_FACADE, &mut runner, "usage facade");
+    sweep_round(&usage::USAGE_FACADE, &mut runner_for("usage-facade"), "usage facade");
 }
 
 /// The route sweep: the seven facade edits, judged through the C entry points in a real preloaded child and through
@@ -1348,14 +1409,7 @@ fn usage_facade_full_sweep_sam() {
 /// integration targets are named.
 #[test]
 fn usage_route_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("abi_interpose_sam")
-    .with_target("global_allocator_sam");
-    sweep_round(&usage::USAGE_ROUTE, &mut runner, "usage route");
+    sweep_round(&usage::USAGE_ROUTE, &mut runner_for("usage-route"), "usage route");
 }
 
 /// The shim sweep: the four entry-point edits, judged by the child. Separate from the route round because it edits
@@ -1364,13 +1418,7 @@ fn usage_route_full_sweep_sam() {
 /// the one the child loads.
 #[test]
 fn usage_abi_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("abi_interpose_sam");
-    sweep_round(&usage::USAGE_ABI, &mut runner, "usage abi");
+    sweep_round(&usage::USAGE_ABI, &mut runner_for("usage-abi"), "usage abi");
 }
 
 /// The parity contract: the row 7 rounds must not disturb the generated catalogue's numbers.

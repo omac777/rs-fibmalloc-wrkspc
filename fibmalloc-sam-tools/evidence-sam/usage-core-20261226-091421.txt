@@ -1,0 +1,73 @@
+round: usage-core
+profile: test(dev)
+cargo: test -p fibmalloc-core --lib -- size_of_alloc_reports_the_grant_this_arena_made size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s the_const_queries_read_a_null_and_an_unmapped_pointer_as_not_ours extent_matches_a_published_small_grant total_usage_reads_the_mapped_bytes_of_this_arena available_buffer_is_free_pages_scaled_to_bytes total_usage_of_class_matches_the_position_in_upstream_s_table new_small_credits_tier_bytes_by_the_whole_extent whole_credits_tier_bytes_by_the_extent_not_the_size dedicated_grants_a_region_of_its_own_and_accounts_the_rounded_length drop_direct_unlinks_accounts_and_recycles resize_interior_pointer_is_refused_rather_than_freed resize_foreign_pointer_is_refused_and_its_owner_is_untouched
+total: 27
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 322b56d9424763684a43eb5c32fe82c566eb9cc6
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc-core/src/arena_test.rs git 4fe38fe44ce96b9bdae36ebf7303c5df7b0f7241
+verdict	report returns pages, not bytes	KILLED-RUNTIME	total_usage
+verdict	report answers the buffer	SURVIVED	total_usage
+verdict	class table swaps two slots	KILLED-RUNTIME	tuoc
+verdict	class report answers every request	KILLED-RUNTIME	tuoc
+verdict	class report ignores position and reads tier zero	KILLED-RUNTIME	tuoc
+verdict	class report returns the footprint for a listed class	KILLED-RUNTIME	tuoc
+verdict	class report answers zero for every class	KILLED-RUNTIME	tuoc
+verdict	class report clears the slot it named	KILLED-RUNTIME	tuoc
+verdict	buffer answers in pages, not bytes	KILLED-RUNTIME	avail
+verdict	buffer answers the footprint	KILLED-RUNTIME	avail
+verdict	every pointer reads as ours	KILLED-RUNTIME	soa
+verdict	size_of_alloc answers any region	KILLED-RUNTIME	soa
+verdict	interior answers like a boundary	KILLED-RUNTIME	ext
+verdict	window lookup rounds the address down a page	SURVIVED	run_at
+verdict	direct extent answers the mapping, not the grant	SURVIVED	ext
+verdict	extent answers for an unclaimed slot	KILLED-RUNTIME	ext
+verdict	wrapper is not a forward	KILLED-RUNTIME	shared
+verdict	present follows extent	KILLED-RUNTIME	present
+verdict	valid answers present	KILLED-RUNTIME	isvalid
+verdict	provenance skips the owner test	KILLED-RUNTIME	prov
+verdict	small-grant tier charge skipped	KILLED-RUNTIME	new_small
+verdict	whole-grant tier charge uses slot one	KILLED-RUNTIME	whole
+verdict	footprint double-charged on a dedicated grant	KILLED-RUNTIME	dedicated
+verdict	dedicated grant skipped the tier-4 slot	KILLED-RUNTIME	dedicated
+verdict	footprint never released	KILLED-RUNTIME	drop_direct
+verdict	tier-4 slot never released	KILLED-RUNTIME	drop_direct
+verdict	release subtracted the reservation	KILLED-RUNTIME	drop_direct
+
+KILLED-RUNTIME  report returns pages, not bytes (line 6184) 1 test(s) failed: arena::arena_test::total_usage_reads_the_mapped_bytes_of_this_arena
+SURVIVED        report answers the buffer (line 6184) tests ran, 13 ok GAP
+KILLED-RUNTIME  class table swaps two slots (line 6204) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  class report answers every request (line 6209) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  class report ignores position and reads tier zero (line 6211) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  class report returns the footprint for a listed class (line 6211) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  class report answers zero for every class (line 6211) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  class report clears the slot it named (line 6211) 1 test(s) failed: arena::arena_test::total_usage_of_class_matches_the_position_in_upstream_s_table
+KILLED-RUNTIME  buffer answers in pages, not bytes (line 6223) 1 test(s) failed: arena::arena_test::available_buffer_is_free_pages_scaled_to_bytes
+KILLED-RUNTIME  buffer answers the footprint (line 6223) 1 test(s) failed: arena::arena_test::available_buffer_is_free_pages_scaled_to_bytes
+KILLED-RUNTIME  every pointer reads as ours (line 6117) 2 test(s) failed: arena::arena_test::resize_foreign_pointer_is_refused_and_its_owner_is_untouched, arena::arena_test::size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s
+KILLED-RUNTIME  size_of_alloc answers any region (line 6125) 2 test(s) failed: arena::arena_test::resize_foreign_pointer_is_refused_and_its_owner_is_untouched, arena::arena_test::size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s
+KILLED-RUNTIME  interior answers like a boundary (line 4835) 2 test(s) failed: arena::arena_test::extent_matches_a_published_small_grant, arena::arena_test::resize_interior_pointer_is_refused_rather_than_freed
+SURVIVED        window lookup rounds the address down a page (line 4725) tests ran, 13 ok expected
+SURVIVED        direct extent answers the mapping, not the grant (line 4823) tests ran, 13 ok GAP
+KILLED-RUNTIME  extent answers for an unclaimed slot (line 4841) 1 test(s) failed: arena::arena_test::extent_matches_a_published_small_grant
+KILLED-RUNTIME  wrapper is not a forward (line 6137) 1 test(s) failed: arena::arena_test::size_of_alloc_reports_the_grant_this_arena_made
+KILLED-RUNTIME  present follows extent (line 6147) 2 test(s) failed: arena::arena_test::size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s, arena::arena_test::the_const_queries_read_a_null_and_an_unmapped_pointer_as_not_ours
+KILLED-RUNTIME  valid answers present (line 6155) 2 test(s) failed: arena::arena_test::size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s, arena::arena_test::the_const_queries_read_a_null_and_an_unmapped_pointer_as_not_ours
+KILLED-RUNTIME  provenance skips the owner test (line 6172) 1 test(s) failed: arena::arena_test::size_of_alloc_refuses_a_pointer_that_is_not_this_arena_s
+KILLED-RUNTIME  small-grant tier charge skipped (line 3666) 1 test(s) failed: arena::arena_test::new_small_credits_tier_bytes_by_the_whole_extent
+KILLED-RUNTIME  whole-grant tier charge uses slot one (line 4059) 1 test(s) failed: arena::arena_test::whole_credits_tier_bytes_by_the_extent_not_the_size
+KILLED-RUNTIME  footprint double-charged on a dedicated grant (line 4637) 2 test(s) failed: arena::arena_test::dedicated_grants_a_region_of_its_own_and_accounts_the_rounded_length, arena::arena_test::drop_direct_unlinks_accounts_and_recycles
+KILLED-RUNTIME  dedicated grant skipped the tier-4 slot (line 4638) 2 test(s) failed: arena::arena_test::dedicated_grants_a_region_of_its_own_and_accounts_the_rounded_length, arena::arena_test::drop_direct_unlinks_accounts_and_recycles
+KILLED-RUNTIME  footprint never released (line 4427) 1 test(s) failed: arena::arena_test::drop_direct_unlinks_accounts_and_recycles
+KILLED-RUNTIME  tier-4 slot never released (line 4430) 1 test(s) failed: arena::arena_test::drop_direct_unlinks_accounts_and_recycles
+KILLED-RUNTIME  release subtracted the reservation (line 4425) 1 test(s) failed: arena::arena_test::drop_direct_unlinks_accounts_and_recycles
+
+killed=24 survived=3 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=24 SURVIVED=3
+profile: test(dev)
+baseline: SURVIVED (tests ran, 13 ok)
+needs attention:
+  GAP report answers the buffer
+  GAP direct extent answers the mapping, not the grant

@@ -818,6 +818,52 @@ pub fn round_identity(
     tree_identity(root, &refs)
 }
 
+/// Assert that a report on disk is this round's measurement of this tree.
+///
+/// Three things, in the order that gives the clearest failure:
+///
+/// - the report names a submodule revision, so it belongs to some tree;
+/// - the round's filters resolve to at least one test that exists, so the verdicts are tied to an
+///   assertion the reader can go and look at. This is the check that fails when a battery is deleted;
+/// - every file the derivation names - edited sources and batteries alike - still holds the bytes the
+///   report hashed.
+///
+/// Row 12 and rows 1-6 each grew their own version of this, which is how rows 7, 8, 9, 11 and 13 ended
+/// up with gates that checked a round name and a tally and nothing about the tree. A tier calls this and
+/// gets the same rejection a rows 1-6 gate gives.
+pub fn require_report_identity(
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    text: &str,
+    path: &Path,
+    root: &Path,
+) {
+    let (have_rev, recorded) = parse_identity(text);
+    assert!(
+        have_rev,
+        "{}: the report records no submodule revision, so it cannot be tied to a tree",
+        path.display()
+    );
+    let witnesses = witness_files(root, runner, r.filters);
+    assert!(
+        !witnesses.is_empty(),
+        "{}: nothing this round's filters name as a test exists in the tree, so the verdicts are tied to no \
+         assertion and deleting the battery that judged them would go unnoticed",
+        path.display()
+    );
+    for f in identity_files(root, r, runner, &[]) {
+        let want = source_hash(root, &f);
+        assert!(
+            recorded.get(f.as_str()).map(String::as_str) == Some(want.as_str()),
+            "{}: recorded hash for {:?} is {:?} but the tree now holds {want}, so this report predates an \
+             edit the measurement depends on and cannot close a row",
+            path.display(),
+            f,
+            recorded.get(f.as_str())
+        );
+    }
+}
+
 /// The `(name, labelled_equivalent)` pairs a closure gate needs, read straight off a round's own table.
 ///
 /// This exists so a gate cannot pass a hand-copied list that drifted from the round it claims to check: the

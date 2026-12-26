@@ -1,0 +1,36 @@
+round: usage-route
+profile: test(dev)
+cargo: test -p fibmalloc --test abi_interpose_sam --test global_allocator_sam -- interposed_symbols_serve_a_real_process release_spare_keeps_what_is_live queries_on_std_owned_memory_are_consistent
+total: 7
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 322b56d9424763684a43eb5c32fe82c566eb9cc6
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+source: fibmalloc/tests/abi_interpose_sam.rs git 8e39852f99d71f402b1c06a931bf80926a0c1a86
+source: fibmalloc/tests/global_allocator_sam.rs git 3706422237d66c27190fdce95fea9cee50b10f63
+verdict	usable keeps the header	SURVIVED	usable
+verdict	usable halves the offset	SURVIVED	usable
+verdict	usable answers a granule for a pointer it refuses	KILLED-RUNTIME	usable
+verdict	heap accessor answers the grant, not the payload	SURVIVED	heapusable
+verdict	ownership test skipped for the extent	KILLED-RUNTIME	grant_extent
+verdict	owns answers for every pointer	SURVIVED	isours
+verdict	static trim reclaims live blocks	KILLED-RUNTIME	spare
+
+SURVIVED        usable keeps the header (line 263) tests ran, 3 ok GAP
+SURVIVED        usable halves the offset (line 263) tests ran, 3 ok GAP
+KILLED-RUNTIME  usable answers a granule for a pointer it refuses (line 259) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        heap accessor answers the grant, not the payload (line 824) tests ran, 3 ok GAP
+KILLED-RUNTIME  ownership test skipped for the extent (line 205) 1 test(s) failed: interposed_symbols_serve_a_real_process
+SURVIVED        owns answers for every pointer (line 247) tests ran, 3 ok GAP
+KILLED-RUNTIME  static trim reclaims live blocks (line 703) 1 test(s) failed: interposed_symbols_serve_a_real_process
+
+killed=3 survived=4 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=3 SURVIVED=4
+profile: test(dev)
+baseline: SURVIVED (tests ran, 3 ok)
+needs attention:
+  GAP usable keeps the header
+  GAP usable halves the offset
+  GAP heap accessor answers the grant, not the payload
+  GAP owns answers for every pointer
