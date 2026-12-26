@@ -1175,6 +1175,44 @@ fn evidence_path(round: &str) -> std::path::PathBuf {
     )
 }
 
+/// The runner that judges each round, keyed by the round's name.
+///
+/// Shared by the sweeps and by the closure gate. Row 9 built a runner inside each test, so a gate that
+/// wanted to ask "which battery produced this kill?" had nothing to ask it about, and its reports carried
+/// no identity at all: every verdict was attributed to a file nothing hashed.
+pub(crate) fn runner_for(name: &str) -> mutate::Runner {
+    let core = mutate::Runner {
+        pkg: "fibmalloc-core".to_string(),
+        lib: false,
+        ..Default::default()
+    };
+    match name {
+        "teardown-core" => mutate::Runner { lib: true, ..core },
+        // A fresh runner per arm: `with_target` pushes onto `extra`, so sharing one value between two
+        // arms would give the second round the first one's harness as well as its own.
+        "teardown-scenario" => mutate::Runner {
+            pkg: "fibmalloc-core".to_string(),
+            lib: false,
+            ..Default::default()
+        }
+        .with_target("uc_slice_test"),
+        "teardown-matrix" => mutate::Runner {
+            pkg: "fibmalloc-core".to_string(),
+            lib: false,
+            ..Default::default()
+        }
+        .with_target("uc09_teardown_matrix_sam"),
+        // `--lib` on the facade crate, with no target named: the oracle for these two edits is the
+        // facade's own inline module, so the unit tests are the whole battery.
+        "teardown-facade" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: true,
+            ..Default::default()
+        },
+        _ => mutate::Runner::default(),
+    }
+}
+
 /// The verbatim report plus the header a later verdict needs. `Report::text()` prints the human rows and the
 /// summary lines but not the round name or the battery, and those are what make a kill attributable
 /// (`teardown-core` and `teardown-matrix` judge the same eighteen edits through different oracles). The `verdict`
@@ -1200,6 +1238,14 @@ fn evidence_text(
         report.total,
         report.masked
     );
+    // Which bytes this sweep judged, and which batteries judged them. Without the oracle files hashed,
+    // a report proves the source was current and says nothing about the assertions that produced a kill.
+    s.push_str(&fibmalloc_sam_tools::evidence::round_identity(
+        &repo_root(),
+        r,
+        runner,
+        &[],
+    ));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
@@ -1288,6 +1334,13 @@ fn teardown_union_closes_the_row_sam() {
                     r.name,
                     ev.rows.len(),
                     r.mutants.len()
+                );
+                fibmalloc_sam_tools::evidence::require_report_identity(
+                    r,
+                    &runner_for(r.name),
+                    &text,
+                    &p,
+                    &repo_root(),
                 );
                 by_round.insert(r.name.to_string(), ev);
             }
@@ -1409,9 +1462,11 @@ fn teardown_union_closes_the_row_sam() {
     // And each recorded round was clean in the ways a single round can be: nothing masked, nothing invalid, the tree
     // restored. The per-round sweep tests assert this for the run they make; re-reading it here means a stale file
     // cannot claim a pass the summary line does not support.
-    for (name, ev) in &by_round {
+    for r in teardown::all() {
+        let name = r.name;
+        let ev = &by_round[name];
         assert_eq!(
-            ev.round, *name,
+            ev.round, name,
             "{name}: the recorded file names round {:?}, so it came from a different table",
             ev.round
         );
@@ -1429,6 +1484,17 @@ fn teardown_union_closes_the_row_sam() {
             !ev.cargo.is_empty(),
             "{name}: the recorded report does not say which battery ran, so its kills are not attributable"
         );
+        // The command is re-derived from the round's runner rather than trusted because it is non-empty:
+        // a report swept against a different package, target, or filter set is a different measurement, and
+        // before this the only check on the line was that it existed.
+        let runner = runner_for(name);
+        assert_eq!(
+            ev.cargo,
+            runner
+                .args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>())
+                .join(" "),
+            "{name}: the recorded command is not this round's sweep command"
+        );
     }
 }
 
@@ -1438,14 +1504,9 @@ fn teardown_union_closes_the_row_sam() {
 /// battery exists.
 #[test]
 fn teardown_core_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: true,
-        ..Default::default()
-    };
     sweep_round(
         &teardown::TEARDOWN_CORE,
-        &mut runner.clone(),
+        &mut runner_for("teardown-core"),
         "teardown core",
     );
 }
@@ -1455,15 +1516,9 @@ fn teardown_core_full_sweep_sam() {
 /// classifier would sum whatever summaries it saw, crediting the scenario with kills another binary produced.
 #[test]
 fn teardown_scenario_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc_slice_test");
     sweep_round(
         &teardown::TEARDOWN_SCENARIO,
-        &mut runner,
+        &mut runner_for("teardown-scenario"),
         "teardown scenario",
     );
 }
@@ -1472,13 +1527,11 @@ fn teardown_scenario_full_sweep_sam() {
 /// filter list holds only the eighteen non-ignored cells, so a kill reported here is a kill that actually ran.
 #[test]
 fn teardown_matrix_full_sweep_sam() {
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc09_teardown_matrix_sam");
-    sweep_round(&teardown::TEARDOWN_MATRIX, &mut runner, "teardown matrix");
+    sweep_round(
+        &teardown::TEARDOWN_MATRIX,
+        &mut runner_for("teardown-matrix"),
+        "teardown matrix",
+    );
 }
 
 /// The facade sweep: the two route edits, judged by the facade's inline module. `--lib` on the `fibmalloc` package
@@ -1486,14 +1539,9 @@ fn teardown_matrix_full_sweep_sam() {
 /// facade row's oracle is that one module.
 #[test]
 fn teardown_facade_full_sweep_sam() {
-    let runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: true,
-        ..Default::default()
-    };
     sweep_round(
         &teardown::TEARDOWN_FACADE,
-        &mut runner.clone(),
+        &mut runner_for("teardown-facade"),
         "teardown facade",
     );
 }

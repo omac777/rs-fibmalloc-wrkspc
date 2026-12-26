@@ -1,0 +1,19 @@
+round: teardown-facade
+profile: test(dev)
+cargo: test -p fibmalloc --lib -- heap_release_spare_leaves_live_blocks_alone heap_release_spare_routes_to_the_arena_release
+total: 2
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 48499cf27dafa828adaf1e9fdcd40aaa0e9db988
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	heap route skips the arena	KILLED-RUNTIME	heapspare
+verdict	heap route tears the arena down, not just the spare	KILLED-RUNTIME	heapspare
+
+KILLED-RUNTIME  heap route skips the arena (line 857) 1 test(s) failed: tests::heap_release_spare_routes_to_the_arena_release
+KILLED-RUNTIME  heap route tears the arena down, not just the spare (line 857) 2 test(s) failed: tests::heap_release_spare_leaves_live_blocks_alone, tests::heap_release_spare_routes_to_the_arena_release
+
+killed=2 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 2 ok)
