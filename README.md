@@ -33,7 +33,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |8|pre-warm a worker before a hot loop|✓|✓|✓|✓|**100**|
 |9|hand the memory back (teardown)|✓|✓|✓|✓|**100**|
 |10|free from another thread|½|✗|✗|✗|**13**|
-|11|be the process allocator (`GlobalAlloc`)|✓|✓|✗|½|**63**|
+|11|be the process allocator (`GlobalAlloc`)|✓|✓|✓|½|**88**|
 |12|replace `libc` symbols for C programs|✓|✓|✓|½|**88**|
 |13|batch allocate (`balloc` family)|✓|✓|✓|✓|**100**|
 |14|hardening (redzones, laundering)|✗|✗|✗|✗|**0**|
@@ -103,8 +103,10 @@ resolved by re-reading the child and the crust rather than by moving a survivor 
 `UC-16` is now registered in `API-SPEC-sam.md` and `abi_interpose_sam.rs` is that scenario, judged at the altitude
 the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, and `fibmalloc` does not depend on
 it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the
-round is re-swept. After this row the S cell is absent on rows 10, 11 and 14, and B is short on rows 10-12 and 14;
-row 11 is the one that is otherwise strong. The work is still filling those columns with tests, not with prose.
+round is re-swept. After this row the S cell is absent on rows 10 and 14, and B is short on rows 10-12 and 14;
+row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
+for real at the crust altitude, not a preload path, which stays row 12's), while its B waits on the `galloc-crust`
+sweep. The work is still filling those columns with tests, not with prose.
 
 ## How to verify
 
