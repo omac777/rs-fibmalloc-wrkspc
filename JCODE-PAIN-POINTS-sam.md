@@ -64,6 +64,26 @@ tail of a long line. This is also the place where `ast-grep`-style tooling has a
 answer for tables if a grammar is available, and it is where I should have reached for
 it instead of hand-copying.
 
+## 2b. An unmeasured claim survived three files because nobody had to prove it
+
+Found while verifying item 1, and it is worse than the examples above. All three docs
+asserted that deleting push's own `spill_hot()` "passed the whole 425-test unit battery".
+No recorded run measured that. `batch-core` judges nine filtered tests, so the full-battery
+number was carried over from the battery's size *before* the witness existed, and the
+behaviour was inferred from route analysis rather than observed. The sentence was repeated
+in both READMEs and the spec, which is what made it feel checked.
+
+It happened to be true, but true-by-inference in a repo whose whole protocol is
+true-by-measurement. I ran it (425 pass, witness alone fails, source restored clean),
+committed the report as `evidence-sam/batch-core-FULLBATTERY-*.txt` with a label outside
+the sweep naming rule so it can never be mistaken for a sweep, and added
+`batch_too_big_spill_masking_is_measured_at_full_battery_sam` to pin it. The wording now
+states the measured form, which is stronger than what I had written.
+
+The general lesson for an agent: a claim repeated across files gains false authority from
+its own repetition. Repetition is not evidence, and consistency between documents is the
+cheapest thing to fake by accident.
+
 ## 3. Three-second auto-backgrounding, and a stale task resolution
 
 Short commands were moved to background repeatedly, each time costing a second call to
