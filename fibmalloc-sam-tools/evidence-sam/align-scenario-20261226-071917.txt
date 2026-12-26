@@ -1,0 +1,41 @@
+round: align-scenario
+runner: cargo test -p fibmalloc --test uc11_aligned_sam -- uc11_aligned_grants_are_aligned_and_do_not_eat_their_neighbours uc11_page_floor_grants_keep_the_start_on_the_grid_and_the_payload_on_request uc11_alignment_survives_a_dirty_reuse
+profile: test(dev)
+filters: 3
+total: 10
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 60bf5769203963f942021325387aaf5d3f0712cc
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	floor not raised to a tag word	KILLED-RUNTIME	tag
+verdict	grant misaligned by one	KILLED-RUNTIME	tag
+verdict	header written to the payload address	KILLED-RUNTIME	tag
+verdict	header stored one word too low	KILLED-RUNTIME	tag
+verdict	grant does not reserve a tag	SURVIVED	grant_bytes
+verdict	grant does not reserve the alignment	KILLED-RUNTIME	grant_bytes
+verdict	grant overflows instead of refusing	KILLED-COMPILE	grant_bytes
+verdict	null grant answered as a block	SURVIVED	alloc_in
+verdict	zero-size grant asks the arena	SURVIVED	alloc_in
+verdict	dangling answer not the alignment	SURVIVED	dangling
+
+KILLED-RUNTIME  floor not raised to a tag word (line 141) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  grant misaligned by one (line 141) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  header written to the payload address (line 148) 3 test(s) failed: uc11_aligned_grants_are_aligned_and_do_not_eat_their_neighbours, uc11_alignment_survives_a_dirty_reuse, uc11_page_floor_grants_keep_the_start_on_the_grid_and_the_payload_on_request
+KILLED-RUNTIME  header stored one word too low (line 148) 3 test(s) failed: uc11_aligned_grants_are_aligned_and_do_not_eat_their_neighbours, uc11_alignment_survives_a_dirty_reuse, uc11_page_floor_grants_keep_the_start_on_the_grid_and_the_payload_on_request
+SURVIVED        grant does not reserve a tag (line 135) tests ran, 3 ok GAP
+KILLED-RUNTIME  grant does not reserve the alignment (line 135) test process aborted (null/UB dereference or panic)
+KILLED-COMPILE  grant overflows instead of refusing (line 135) error[E0308] (type system refuses the edit)
+SURVIVED        null grant answered as a block (line 289) tests ran, 3 ok GAP
+SURVIVED        zero-size grant asks the arena (line 283) tests ran, 3 ok GAP
+SURVIVED        dangling answer not the alignment (line 273) tests ran, 3 ok GAP
+
+killed=6 survived=4 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=5 KILLED-COMPILE=1 SURVIVED=4
+profile: test(dev)
+baseline: SURVIVED (tests ran, 3 ok)
+needs attention:
+  GAP grant does not reserve a tag
+  GAP null grant answered as a block
+  GAP zero-size grant asks the arena
+  GAP dangling answer not the alignment

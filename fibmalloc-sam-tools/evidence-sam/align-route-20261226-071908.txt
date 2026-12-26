@@ -1,0 +1,39 @@
+round: align-route
+runner: cargo test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process
+profile: test(dev)
+filters: 1
+total: 10
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 60bf5769203963f942021325387aaf5d3f0712cc
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	floor not raised to a tag word	KILLED-RUNTIME	tag
+verdict	grant misaligned by one	KILLED-RUNTIME	tag
+verdict	header written to the payload address	KILLED-RUNTIME	tag
+verdict	header stored one word too low	KILLED-RUNTIME	tag
+verdict	grant does not reserve a tag	KILLED-RUNTIME	grant_bytes
+verdict	grant does not reserve the alignment	KILLED-RUNTIME	grant_bytes
+verdict	grant overflows instead of refusing	KILLED-COMPILE	grant_bytes
+verdict	null grant answered as a block	KILLED-RUNTIME	alloc_in
+verdict	zero-size grant asks the arena	SURVIVED	alloc_in
+verdict	dangling answer not the alignment	SURVIVED	dangling
+
+KILLED-RUNTIME  floor not raised to a tag word (line 141) 1 test(s) failed: interposed_symbols_serve_a_real_process
+KILLED-RUNTIME  grant misaligned by one (line 141) 1 test(s) failed: interposed_symbols_serve_a_real_process
+KILLED-RUNTIME  header written to the payload address (line 148) 1 test(s) failed: interposed_symbols_serve_a_real_process
+KILLED-RUNTIME  header stored one word too low (line 148) 1 test(s) failed: interposed_symbols_serve_a_real_process
+KILLED-RUNTIME  grant does not reserve a tag (line 135) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  grant does not reserve the alignment (line 135) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-COMPILE  grant overflows instead of refusing (line 135) error[E0308] (type system refuses the edit)
+KILLED-RUNTIME  null grant answered as a block (line 289) 1 test(s) failed: interposed_symbols_serve_a_real_process
+SURVIVED        zero-size grant asks the arena (line 283) tests ran, 1 ok GAP
+SURVIVED        dangling answer not the alignment (line 273) tests ran, 1 ok GAP
+
+killed=8 survived=2 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=7 KILLED-COMPILE=1 SURVIVED=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP zero-size grant asks the arena
+  GAP dangling answer not the alignment

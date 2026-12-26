@@ -1,0 +1,20 @@
+round: zeroed-width-core
+runner: cargo test -p fibmalloc-core --test uc_slice_test -- uc10_zeroed
+profile: test(dev)
+filters: 1
+total: 2
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 60bf5769203963f942021325387aaf5d3f0712cc
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+verdict	clear one page of the grant	KILLED-RUNTIME	push_zeroed
+verdict	clear one byte past the grant	KILLED-RUNTIME	push_zeroed
+
+KILLED-RUNTIME  clear one page of the grant (line 7545) 1 test(s) failed: uc10_zeroed_grant_is_cleared_across_its_committed_extent
+KILLED-RUNTIME  clear one byte past the grant (line 7545) test process aborted (null/UB dereference or panic)
+
+killed=2 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
