@@ -26,10 +26,12 @@ claim was and what falsified it.
 
 ## 2. Code work is Rust and structural
 
-Do not write shell or Python harnesses. Every test, battery, and mutation/evidence sweep is Rust. A new
-mutation round is a `Round`/`Mutant` declaration in `fibmalloc-sam-tools` (types in `src/mutate.rs`;
-hand-authored rounds follow `src/mutate_rounds_alloc.rs`, which exports `pub fn all()` and `pub const
-TOTAL`). Ad-hoc shell inspection is fine; harness logic is not.
+Rust is preferred for every test, battery, and mutation/evidence harness wherever Rust is viable.
+Python and Bash are permitted fallbacks when Rust is genuinely impractical, but they are not the
+default. A new mutation round is a `Round`/`Mutant` declaration in `fibmalloc-sam-tools` (types in
+`src/mutate.rs`; hand-authored rounds follow `src/mutate_rounds_alloc.rs`, which exports `pub fn all()`
+and `pub const TOTAL`). Ad-hoc shell inspection remains fine; harness logic follows this Rust-first
+preference.
 
 Use `ast-grep` for shape-based search and to verify a structural edit landed (definitions, impl blocks,
 call sites), not `rg` substring matching. A signature-only pattern matches nothing: a Rust `function_item`
