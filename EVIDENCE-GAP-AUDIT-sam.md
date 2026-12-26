@@ -413,3 +413,62 @@ re-routes without changing anything the judging battery looks at, which is why
 "the row's oracle reads errno or it does not" is a question worth asking before a
 survivor is called an equivalence. Worth carrying into the rows 1-6 backfill, where
 95 edits were swept once and no report survives to be re-read for it.
+
+## Correction, 03:29 UTC: my row 11 framing was an over-generalisation, and I measured it
+
+I wrote above that "the battery and the crust are decoupled: the tests can pass while the
+delegation layer does nothing". That sentence is false, and one more control run disproved it.
+I probed only `dealloc` and generalised to the crust.
+
+Second probe, same procedure, lease held (`target/mutate-sweep-sam.lock`), restored byte-exact
+and re-verified 9/9 green:
+
+```
+-        Self::alloc(layout)
++        core::ptr::null_mut()
+```
+
+i.e. `GlobalAlloc::alloc` always returns null. This time the battery **fails**:
+
+```
+memory allocation of 4 bytes (aligned to 1 byte) failed
+error: test failed, to rerun pass `-p fibmalloc --test global_allocator_sam`
+```
+
+The process aborts. `std_containers_work_on_the_arena` allocates through std, std routes through
+the installed global allocator, gets null, and calls the allocation-error handler. So the
+alloc-side delegation is witnessed, and witnessed strongly: an allocator that refuses everything
+cannot pass the row.
+
+Per-method, what is and is not witnessed at scenario level:
+
+| trait method | replaced by no-op / stub | witnessed by |
+|---|---|---|
+| `alloc` | returns null | **yes**, std aborts on failed allocation |
+| `alloc_zeroed` | returns null | yes, `the_trait_alloc_zeroed_delivers_zeros` calls it directly |
+| `realloc` | returns null | yes, two cells call it directly and assert the payload survives |
+| `dealloc` | does nothing | **no**, 9/9 pass while every free in the process leaks |
+
+So the accurate claim is narrow: the row 11 battery witnesses three of four trait methods and is
+blind to exactly one, the release path. That is a real hole, and it is a *different* hole from
+the one I described. It is not "the crust is unobserved", it is "freeing is unobserved", which
+happens to be the half of an allocator most difficult to observe by round-tripping, because a
+leak looks exactly like working memory until you run out.
+
+Why I still got it wrong with a table in front of me: I read the test bodies for what they assert
+and concluded nothing observed the trait, then wrote "decoupled". The multithreaded cells and
+`std_containers_work_on_the_arena` allocate through the trait constantly, they just do not assert
+on the return of `dealloc`. Reading a battery for what it *checks* rather than what it *touches*
+was the right instinct; skipping the second probe was not. One data point plus a mechanism story
+is how a confident wrong sentence gets into a spec, and this is the third such sentence from me
+today, after the p03/errno claim and the five-minute sweep estimate.
+
+Consequences, stated so the next reader does not inherit my overreach:
+- Row 11's `S` cell is not supported by "battery and crust are decoupled". If anything, three
+  witnessed methods argue the scenario covers more than I credited. Whether S is ✗ or ½ is now an
+  open question I have to re-decide from evidence rather than from my earlier framing.
+- `B` stays ½ on the crust reasoning, but the *reason* is narrower than what I sent to the row 11
+  lane, so I corrected the lane directly.
+- The acceptance bar for row 11's sweep should be per-method, not a blanket "must kill the dealloc
+  no-op". It still must kill the dealloc no-op, because that is the actual blind spot, but a table
+  that kills alloc/realloc/alloc_zeroed is not thereby proving the crust: those were already covered.
