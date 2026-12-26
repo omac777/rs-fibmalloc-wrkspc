@@ -1,20 +1,20 @@
 //! Dashboard integrity: the two README tables must agree with each other, with their own arithmetic, and with
 //! the source.
 //!
-//! Rows 1-13 are closed by reading committed sweep reports, so their evidence is machine-checked. Rows 10 and 14
-//! have no sweeps - they are the two rows that stay open on a scope decision, D3 and D4 - and that means nothing
-//! currently tests them. Their cells are prose written by hand, and hand-written cells go stale. Two examples
+//! Rows 1-9, 11, 12 and 13 are closed by reading committed sweep reports, so their evidence is machine-checked.
+//! Row 10 has no sweep - it is the row that stays open on a scope decision, D3 - and that means nothing
+//! currently tests it. Its cells are prose written by hand, and hand-written cells go stale. Two examples
 //! from the same working session this file was added in:
 //!
 //! - Row 10 claimed the inbox had "0 call sites". True when written. After `arena: make the teardown U12 guard
 //!   able to fire` it reads `inbox.reserved()` and `inbox.consumed()` inside `Arena::teardown`, so the count is
 //!   wrong even though nothing about the row's *score* changed - which is exactly the kind of half-true claim
 //!   that makes a reader distrust the rest of the table.
-//! - Row 14 claimed "nothing" for its surfaces. Not true either before or after: `config::REDZONE`, `LAUNDER`,
-//!   `FIB_RZ`, `REDZONE_SIZE` exist, two of them are pinned by `const _: () = assert!(...)`, and the stride
-//!   formula at `runs::stride_for` carries the `FIB_RZ` term with a test asserting the header arithmetic. The
-//!   *hardening behaviour* is unported, so the row's marks are right, but the cell said the port holds nothing,
-//!   and a reader weighing "descope or port" would have been deciding on a false premise.
+//! - The former row 14 (hardening) claimed "nothing" for its surfaces, which was not true either: the switches
+//!   were ported and pinned off. That row has since been **descoped by owner ruling on 2026-12-26** and removed
+//!   from both tables, so the dashboard no longer scores redzones, laundering, `mark_at`/`unmark_at` side
+//!   metadata, or `freeze_sheet` windows in either direction. It is not to be re-added; the row-count asserts
+//!   below are the guard that catches it happening quietly.
 //!
 //! So the table is checked three ways rather than trusted: marks against the stated percentage, the two copies
 //! against each other, and the claims that can be resolved against the tree - resolved against the source, not
@@ -118,7 +118,7 @@ fn parse_rows(path: &Path) -> Vec<Row> {
         ) else {
             continue;
         };
-        let pct_raw = cells[6].replace('*', "").replace('%', "");
+        let pct_raw = cells[6].replace(['*', '%'], "");
         let Ok(pct) = pct_raw.trim().parse::<usize>() else {
             continue;
         };
@@ -145,8 +145,8 @@ fn dashboard_percentages_match_their_own_marks_sam() {
         let rows = parse_rows(&path);
         assert_eq!(
             rows.len(),
-            14,
-            "{}: expected 14 capability rows, found {}; a changed table shape means this gate has stopped \
+            13,
+            "{}: expected 13 capability rows, found {}; a changed table shape means this gate has stopped \
              reading it",
             path.display(),
             rows.len()
@@ -172,7 +172,7 @@ fn dashboard_percentages_match_their_own_marks_sam() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 28, "expected 14 rows from each of two dashboards");
+    assert_eq!(checked, 26, "expected 13 rows from each of two dashboards");
     assert!(
         wrong.is_empty(),
         "dashboard percentages that do not follow from their marks:\n{}",
@@ -246,13 +246,12 @@ fn the_two_dashboards_agree_row_by_row_sam() {
 
 #[test]
 fn open_rows_state_claims_the_source_can_check_sam() {
-    // Rows 10 and 14 are the two with no sweep evidence, so their cells are the only part of the dashboard
-    // nothing verifies. Resolve what the cells assert against the tree. A cell that describes the source wrongly
-    // is worse than a blank cell: it reads like a measured finding.
+    // Row 10 is the only row with no sweep evidence, so its cells are the part of the dashboard nothing
+    // verifies. Resolve what the cells assert against the tree. A cell that describes the source wrongly
+    // is worse than a blank cell: it reads like a measured finding. (The former row 14, hardening, was
+    // descoped by owner ruling on 2026-12-26 and is no longer tracked, so it has no cell to check.)
     let root = repo_root();
     let core = root.join("fibmalloc-core/src");
-    let arena = std::fs::read_to_string(core.join("arena.rs")).expect("arena.rs");
-    let config = std::fs::read_to_string(core.join("config.rs")).expect("config.rs");
     let mpsc = std::fs::read_to_string(core.join("mpsc.rs")).expect("mpsc.rs");
 
     // ---- row 10: cross-thread free -------------------------------------------------
@@ -298,37 +297,6 @@ fn open_rows_state_claims_the_source_can_check_sam() {
     assert!(
         mpsc.contains("pub fn push") && mpsc.contains("pub unsafe fn pop"),
         "the queue's own API must exist for the mechanism column to read as anything other than absent"
-    );
-
-    // ---- row 14: hardening ---------------------------------------------------------
-    // The marks say the capability is absent, and it is: no redzone write, no launder. But the switches are
-    // ported and pinned, so "nothing" was wrong. Both halves are pinned here: the switches must exist, and the
-    // behaviour must not, so a partial port moves the row instead of hiding inside an unmarked cell.
-    for name in ["REDZONE", "LAUNDER", "FIB_RZ", "REDZONE_SIZE"] {
-        assert!(
-            config.contains(&format!("pub const {name}")),
-            "row 14's cells name the hardening switches as ported-but-off; `pub const {name}` is gone, so the \
-             row's surface cell no longer describes the tree"
-        );
-    }
-    assert!(
-        config.contains("assert!(!REDZONE") && config.contains("assert!(!LAUNDER"),
-        "the switches are claimed to be pinned for this profile; without the const asserts they are a \
-         suggestion, and the row should say so"
-    );
-    // The behaviour must stay absent, or the row's marks are wrong rather than its prose.
-    assert!(
-        !arena.contains("fn launder"),
-        "row 14 scores hardening as absent, but `launder` now has a body in arena.rs: the row needs re-scoring"
-    );
-    assert!(
-        arena.contains("no production caller yet"),
-        "row 14 cites `Arena::forget_temporal` as the modelled-but-unwired laundering gate; if that note moved, \
-         the citation in the table is stale"
-    );
-    assert!(
-        !config.contains("pub const REDZONE: bool = true"),
-        "redzones are enabled; row 14's M column and the FIB_RZ arithmetic tests both need updating"
     );
 }
 
@@ -549,11 +517,10 @@ fn blank_out_non_code(src: &str) -> String {
 fn open_row_prose_does_not_contradict_the_tree_sam() {
     // The measurement gates above check the tree; this one checks the *sentence*. A cell can be written either way
     // and still leave the assertions green: the source can hold the surfaces while the table says the port holds
-    // none. That is precisely the row 14 `nothing` and the row 10 `0 call sites` failure, so the two open rows'
-    // cells are read and required to agree with what the scan and the config actually show.
+    // none. That is precisely the row 10 `0 call sites` failure (and the former row 14 `nothing`, before that row
+    // was descoped on 2026-12-26), so the open rows' cells are read and required to agree with what the scan shows.
     let core = repo_root().join("fibmalloc-core/src");
     let use_ = inbox_use(&core, false);
-    let config = std::fs::read_to_string(core.join("config.rs")).expect("config.rs");
     let mut per_file: Vec<(String, usize)> = Vec::new();
     for path in dashboards() {
         let mut checked = 0usize;
@@ -582,47 +549,17 @@ fn open_row_prose_does_not_contradict_the_tree_sam() {
                     path.display()
                 );
             }
-            if r.n == 14 {
-                checked += 1;
-                // Whole-cell absence claims only. A substring test on words such as "absent" would fire on the
-                // corrected cell, which says the switches are "not absent"; the claim that contradicts the tree
-                // is a cell that offers no surfaces at all, which is what `nothing` in that column meant.
-                let claims_absent = r.surfaces.trim() == "nothing"
-                    || r.surfaces.trim().is_empty()
-                    || r.surfaces.contains("no surface");
-                let has_switches =
-                    config.contains("pub const REDZONE") && config.contains("pub const LAUNDER");
-                if claims_absent {
-                    assert!(
-                        !has_switches,
-                        "row 14 in {} says the port holds nothing for hardening, but config.rs defines REDZONE \
-                         and LAUNDER; the cell and the tree disagree (the marks can stay as they are - it is the \
-                         sentence that is wrong)",
-                        path.display()
-                    );
-                }
-                // Positive half: the switches named in the cell must exist.
-                for name in ["REDZONE", "LAUNDER", "FIB_RZ", "REDZONE_SIZE"] {
-                    if r.surfaces.contains(name) {
-                        assert!(
-                            config.contains(&format!("pub const {name}")),
-                            "row 14 in {} names {name} as a ported switch, which config.rs no longer defines",
-                            path.display()
-                        );
-                    }
-                }
-            }
         }
         per_file.push((label(&path), checked));
     }
-    // Each dashboard either carries a surfaces column (so it contributes both open rows) or does not (so it
+    // Each dashboard either carries a surfaces column (so it contributes the open row) or does not (so it
     // contributes none). Anything else means the column moved or a row was dropped, and this gate would be
     // reading a table it no longer understands while still reporting green.
     let total: usize = per_file.iter().map(|(_, c)| c).sum();
     assert!(
-        total >= 2 && per_file.iter().all(|(_, c)| *c == 0 || *c == 2),
-        "expected 0 or 2 open-row prose checks per dashboard, got {per_file:?}; the row 10 and row 14 cells are \
-         unverified if a surfaces column moved or a row disappeared"
+        total >= 1 && per_file.iter().all(|(_, c)| *c == 0 || *c == 1),
+        "expected 0 or 1 open-row prose checks per dashboard, got {per_file:?}; the row 10 cell is \
+         unverified if a surfaces column moved or the row disappeared"
     );
 }
 
@@ -667,27 +604,30 @@ fn dashboard_gate_reads_both_tables_not_just_one_sam() {
     let mut seen = 0;
     for p in dashboards() {
         let rows = parse_rows(&p);
-        if rows.len() == 14 {
+        if rows.len() == 13 {
             seen += 1;
         }
     }
     assert_eq!(
         seen, 2,
-        "both dashboards must parse to 14 rows; one of them changed shape and the gates went quiet"
+        "both dashboards must parse to 13 rows; one of them changed shape and the gates went quiet"
     );
 }
 
 /// The canonical reports on disk, as stems without `.txt`, derived from the directory.
 ///
-/// A canonical name is exactly `<round>-<YYYYMMDD>-<HHMMSS>.txt`, which is what
-/// [`evidence::matches_report_name`] accepts, and a labelled record can never satisfy it because a
-/// label puts letters where digits are required. So this is the set of sweeps a closure claim may
-/// rest on, and it excludes every `SUPERSEDED`, `NOIDENTITY` and `DIRTYSOURCE` record without
-/// naming those labels here.
+/// "Canonical" here means exactly what [`evidence::matches_report_name`] means, because that is the
+/// rule `newest_report` uses to pick the sweep that closes a row, and a closure gate that defines the
+/// set any differently is checking its own invention rather than the thing that scores the dashboard.
+/// The round is taken from each report's own `round:` field, which is what makes the predicate
+/// decidable: `matches_report_name` needs the round name to know where the stamp starts.
 ///
-/// Whole stems, not round names, because a closure claim has to cite the file it rests on. Matching
-/// on the round alone was wrong in a way only a negative run found: `alloc-` is a substring of
-/// `fibmalloc-core`, so row 10 looked closed on the strength of a path inside its own cell.
+/// Two ways this was wrong before both were found by negative-proving the gate rather than by reading
+/// it. Slicing the last 15 characters as the stamp counted `galloc-crust-INHERITED-20261226-114343` as
+/// canonical, because a labelled record also ends in a real stamp - that rule admitted 158 of 158
+/// files, so a row citing only superseded or inherited evidence still read as closed. And matching on
+/// the round prefix alone closed row 10 on the strength of `fibmalloc-core`, since `alloc-` occurs
+/// inside that path. So: the round comes from the file, the citation has to name the whole file.
 fn canonical_reports() -> Vec<String> {
     let dir = fibmalloc_sam_tools::evidence::evidence_dir();
     let mut out = Vec::new();
@@ -700,16 +640,24 @@ fn canonical_reports() -> Vec<String> {
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let Some(stem) = name.strip_suffix(".txt") else { continue };
-        // The stamp is the last 15 characters, preceded by the separator.
-        if stem.len() < 17 {
+        // Only the header is needed, and `round:` is always in it, so do not read whole batteries
+        // into memory just to ask one question of the first few lines.
+        let Ok(text) = std::fs::File::open(e.path()).and_then(|mut f| {
+            use std::io::Read;
+            let mut buf = vec![0u8; 4096];
+            let n = f.read(&mut buf)?;
+            Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
+        }) else {
+            continue;
+        };
+        let Some(line) = text.lines().find(|l| l.trim_start().starts_with("round:")) else {
+            continue;
+        };
+        let round = line.trim_start().trim_start_matches("round:").trim();
+        if round.is_empty() {
             continue;
         }
-        let split = stem.len() - 16;
-        if stem.as_bytes()[split] != b'-' {
-            continue;
-        }
-        let (round, stamp) = stem.split_at(split);
-        if fibmalloc_sam_tools::evidence::is_sweep_stamp(&stamp[1..]) && !round.is_empty() {
+        if fibmalloc_sam_tools::evidence::matches_report_name(&name, round) {
             out.push(stem.to_string());
         }
     }
@@ -757,7 +705,7 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
 
     let lib = dashboards().into_iter().find(|p| p.ends_with("rs-fibmalloc/README.md")).expect("library dashboard in the list");
     let rows = parse_rows(&lib);
-    assert_eq!(rows.len(), 14, "the library table must have 14 rows for this gate to mean anything");
+    assert_eq!(rows.len(), 13, "the library table must have 13 rows for this gate to mean anything");
     let reports = canonical_reports();
     assert!(
         reports.len() >= 30,
@@ -765,6 +713,27 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
          almost-empty evidence set and passing for the wrong reason",
         reports.len()
     );
+    // Anti-vacuity, and the check that the bug above stays fixed: labelled records also end in a real
+    // stamp, so any rule that only looks at the tail admits all of them and the set silently becomes
+    // "every file in the directory". 37 canonical out of 158 is the actual ratio on this tree; if a
+    // labelled stem shows up the count has drifted back to 158 and every citation arm below is void.
+    let all_files = std::fs::read_dir(fibmalloc_sam_tools::evidence::evidence_dir())
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert!(
+        reports.len() * 2 < all_files,
+        "{} of {} reports in the evidence directory counted as canonical; labelled records are \
+         leaking in, which makes every closure citation in this gate vacuous",
+        reports.len(),
+        all_files
+    );
+    for leak in ["SUPERSEDED", "NOIDENTITY", "INHERITED", "FULLBATTERY", "DIRTYSOURCE"] {
+        let hits: Vec<&String> = reports.iter().filter(|s| s.contains(leak)).collect();
+        assert!(
+            hits.is_empty(),
+            "{leak} records are being treated as canonical sweeps: {hits:?}"
+        );
+    }
     // Three rounds are load-bearing for this gate's shape: rows 11 and 12 are the closed-but-not-100
     // cases, so if their sweeps vanished the gate would prove nothing about the citation arm.
     for need in ["galloc-crust", "galloc-inherent", "libc-abi"] {
@@ -841,11 +810,12 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
             r.pct
         );
     }
-    // And the two rows this file exists to police must be the open ones.
-    let open: Vec<usize> = (1..=14).filter(|n| !derived.contains(n)).collect();
+    // And the row this file exists to police must be the open one (the former row 14 was descoped on
+    // 2026-12-26, so it is not in the set at all - the table has no hardening row to derive from).
+    let open: Vec<usize> = (1..=13).filter(|n| !derived.contains(n)).collect();
     assert_eq!(
-        open, vec![10, 14],
-        "rows 10 and 14 were the open rows; anything else moving means either the evidence landed \
+        open, vec![10],
+        "row 10 was the only open row; anything else moving means either the evidence landed \
          (good, update the sentence) or a canonical report went missing (bad, find out which)"
     );
 }
@@ -912,19 +882,18 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
     for r in parse_rows(&lib) {
         for cell in row_cells(&lib, r.n).iter().skip(7) {
             for b in cell.split(|c: char| !c.is_ascii_alphanumeric()) {
-                if b.len() == 2 && b.starts_with('D') && b[1..].bytes().all(|d| d.is_ascii_digit()) {
-                    if let Ok(n) = b[1..].parse::<usize>() {
-                        if (1..=4).contains(&n) {
-                            cited.insert(format!("D{n}"));
-                        }
-                    }
+                if b.len() != 2 || !b.starts_with('D') || !b[1..].bytes().all(|d| d.is_ascii_digit()) {
+                    continue;
+                }
+                if let Ok(1..=4) = b[1..].parse::<usize>() {
+                    cited.insert(b.to_string());
                 }
             }
         }
     }
     assert!(
         !cited.is_empty(),
-        "no dashboard cell cites any decision, which means rows 10 and 14 stopped naming what \
+        "no dashboard cell cites any decision, which means the open rows stopped naming what \
          blocks them - either they were scored without a ruling or the cells went vague"
     );
     let stale: Vec<&String> = cited.iter().filter(|d| settled.contains(*d)).collect();

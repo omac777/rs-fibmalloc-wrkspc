@@ -246,12 +246,16 @@ not pick them unilaterally.
 - **D3 - Send/Sync, per type, per profile.** Currently `Arena` is `!Send + !Sync` structurally and the porting plan leaves adding impls optional ("add the impls... or add none").
   For a memory allocator this cannot stay optional: it is the whole concurrency contract. Recommendation: make
   it a prerequisite for U11, written down as a table, reviewed by the Rust expert.
-- **D4 - Which C++ capabilities are descoped?** Candidates with a real cost: `launder`/temporal allocation and
-  the `harden` redzone layer (`LAUNDER=false`, `REDZONE=false` today, with the code paths compiled out on
-  them), `mark_at`/`unmark_at` side metadata, ~~the batch `balloc`/`fetch`/`retire` family~~ (kept, and now
-  landed and tested at the facade), and `freeze_sheet`
-  read-only windows. Descoping each is fine; silently not deciding is what produced the current U10
-  `unreachable!()` arm.
+- **D4 - Which C++ capabilities are descoped?** RESOLVED 2026-12-26 by the project owner: **descoped, do not
+  track this scope.** `launder`/temporal allocation and the `harden` redzone layer (`LAUNDER=false`,
+  `REDZONE=false` today, with the code paths compiled out on them), `mark_at`/`unmark_at` side metadata, and
+  `freeze_sheet` read-only windows are **out of scope for the Rust port**; the batch `balloc`/`fetch`/`retire`
+  family had already been kept (~~descoped~~ landed and tested at the facade, row 13). The capability-dashboard
+  row that stood for this scope (formerly row 14, hardening) is removed from both dashboards and is not to be
+  re-added: the port neither claims these capabilities nor scores its lack of them. The inert switches already
+  in `fibmalloc-core/src/config.rs` (`REDZONE`, `REDZONE_SIZE`, `LAUNDER`) stay as shipped defaults; no redzone
+  or laundering behaviour is to be built. The C++ surfaces remain catalogued in Appendix A, so the descope is
+  recorded against a listed scope, not an unmeasured one.
 
 ### 3.3 What the Rust system must additionally guarantee, that C++ could not state
 
@@ -334,12 +338,12 @@ not, and should not pretend to be, a requirements record. §2 is the requirement
 |§3.2 Decision D1 (C ABI scope)|☑|☐|owner 2026-12-26: keep the surface as built, (a)+(b); row 12 gaps stay registered, not waived|
 |§3.2 Decision D2 (arena resolution)|☑|☐|owner 2026-12-26: ratifies the built shape, process-wide `GlobalArena` under a `SpinLock`, not TLS and not `ArenaHandle`|
 |§3.2 Decision D3 (Send/Sync contract)|☐|☐||
-|§3.2 Decision D4 (descoped capabilities)|☐|☐||
+|§3.2 Decision D4 (descoped capabilities)|☑|☐|owner 2026-12-26: descoped, not tracked; the hardening dashboard row is removed and must not be re-added|
 |§4 Test altitudes and the three-level rule|☐|☐||
 
 Reviewer roles, per the user's instruction at 05:49: **Rust expert** on §3 (shape, unsafe boundary,
-threading), **RTM expert** on §2 + §4 + §5 (completeness both directions), **David** on everything, with D1-D4
-blocked on him.
+threading), **RTM expert** on §2 + §4 + §5 (completeness both directions), **David** on everything. D1, D2 and D4
+are recorded as ruled (D4 by descope); D3 remains blocked on him.
 
 ## 7. Sources consulted for this document
 
