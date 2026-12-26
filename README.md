@@ -144,7 +144,7 @@ it, so no in-process cell can exercise the symbols. B stays ½ until the ten gap
 round is re-swept. After this row the S cell is absent on rows 10 and 14, and B is short on rows 10-12 and 14;
 row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
 for real at the crust altitude, not a preload path, which stays row 12's). Its B is now measured rather than
-awaited: `galloc-crust` kills 14 of 18 and `galloc-inherent` kills 13 of 15 at submodule `f4ae99f`, with six
+awaited: `galloc-crust` kills 14 of 18 and `galloc-inherent` kills 13 of 15 at submodule `c330c1c`, with six
 survivors registered as gaps in `GALLOC_GAP_NOTES` (in `fibmalloc-sam-tools/tests/mutate_galloc_sam.rs`), each with
 the measured reason it cannot be told apart from correct code.
 Three of those six are value-invisible cost (the zeroed routes clear bytes a fresh anonymous page already holds,
