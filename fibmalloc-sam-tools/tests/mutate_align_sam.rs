@@ -690,7 +690,23 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
     // carry anchor strings and line numbers, so a report written before an edit to the mutated file reads as
     // though it measured the file that exists now. Computed after `sweep` returns, so the tree is restored and
     // the hashes are the clean bytes the verdicts were taken against.
-    let id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    // The oracle's bytes matter as much as the mutated file's. Row 12 hit the opposite case: two sweeps with
+    // different probe sets stamped the same `fibmalloc-abi/src/lib.rs` hash, so identity could not tell them
+    // apart - a verdict is produced by the test file as much as the code under test, and dropping an assertion
+    // turns a real kill into a survivor while every hash of the mutated file still matches. Derived from the
+    // runner (package, `--lib`, `--test` target) plus each mutated file's `_test` sibling, so a tier cannot
+    // forget to list its battery by hand.
+    let batteries = fibmalloc_sam_tools::evidence::battery_files(
+        &repo_root(),
+        &runner.pkg,
+        runner.lib,
+        fibmalloc_sam_tools::evidence::test_target_of(&runner.extra),
+        &r.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+    );
+    let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    id_files.extend(batteries.iter().map(String::as_str));
+    id_files.sort_unstable();
+    id_files.dedup();
     s.push_str(&fibmalloc_sam_tools::evidence::tree_identity(
         &repo_root(),
         &id_files,

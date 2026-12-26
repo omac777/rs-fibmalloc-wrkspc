@@ -338,6 +338,314 @@ pub fn parse_identity(text: &str) -> (bool, BTreeMap<String, String>) {
     (have_rev, sources)
 }
 
+/// One committed sweep report, read back.
+///
+/// This exists because rows 1-6 read `B = 100` on sweeps whose output went to stderr and vanished: each tier
+/// asserted against the `Report` it had just built in memory, which is sound while the process is alive and
+/// worthless afterwards. A gate that instead reads the committed file can be run by anyone, on a fresh clone,
+/// against the artifact the dashboard cites - but only if the file is parsed the same way every writer
+/// formatted it.
+///
+/// Two header keys are accepted on purpose. The command is written `runner: cargo ...` by the tiers that share
+/// these helpers and `cargo: test ...` by the earlier hand-rolled families (usage, teardown, prewarm, galloc,
+/// libc). Both are recorded verbatim, because a reader that silently preferred one key would go blind on the
+/// other family's reports and report a measured row as "no command recorded".
+#[derive(Debug, Clone, Default)]
+pub struct Committed {
+    /// The `round:` label.
+    pub round: String,
+    /// The recorded sweep command, whichever key the writer used.
+    pub command: String,
+    /// `total:` from the header, or `None` if the writer omitted it.
+    pub total: Option<usize>,
+    /// `masked:` from the header, or `None` if omitted.
+    pub masked: Option<usize>,
+    /// The engine's `killed=` tally.
+    pub killed: usize,
+    /// See [`Committed::killed`].
+    pub survived: usize,
+    /// Invalid rows, which is what `bad=` counts.
+    pub invalid: usize,
+    /// See [`Committed::killed`].
+    pub skipped: usize,
+    /// Whether every mutated file was written back byte-identically.
+    pub restored: bool,
+    /// `equivalences asserted:` - survivors the table had labelled in advance.
+    pub equivalences: usize,
+    /// One entry per `verdict\t<name>\t<status>\t<target>` line.
+    pub verdicts: Vec<(String, String, String)>,
+    /// Names listed under `needs attention: GAP ...`.
+    pub gaps: Vec<String>,
+    /// Names listed under `needs attention: UNEXPECTED KILL ...`.
+    pub unexpected_kills: Vec<String>,
+    /// Whether the report records a submodule revision it can be tied to.
+    pub has_identity: bool,
+    /// `source: <path> git <hash>` pairs, path -> hash.
+    pub sources: BTreeMap<String, String>,
+}
+
+impl Committed {
+    /// Whether a verdict status is one of the kill buckets.
+    pub fn is_kill(status: &str) -> bool {
+        status.starts_with("KILLED")
+    }
+
+    /// Names that survived.
+    pub fn survivor_names(&self) -> Vec<&str> {
+        self.verdicts
+            .iter()
+            .filter(|(_, s, _)| s == "SURVIVED")
+            .map(|(n, _, _)| n.as_str())
+            .collect()
+    }
+}
+
+/// Parse a report as [`crate::mutate::Report::text`] and the tier headers write one.
+///
+/// Fields a writer might omit stay `None`/`false` rather than defaulting to a passing number: a gate has to
+/// tell "recorded as zero" apart from "not recorded", because reading an absent `restored` as satisfied is how
+/// a half-instrumented report quietly closes a row.
+pub fn parse_report(text: &str) -> Committed {
+    let mut ev = Committed::default();
+    let mut in_attention = false;
+    for line in text.lines() {
+        let t = line.trim_end();
+        if let Some(rest) = t.strip_prefix("round: ") {
+            ev.round = rest.trim().to_string();
+        } else if let Some(rest) = t.strip_prefix("runner: ") {
+            ev.command = rest.trim().to_string();
+        } else if let Some(rest) = t.strip_prefix("cargo: ") {
+            // Only if no `runner:` line was seen, so a report carrying both keeps the newer key.
+            if ev.command.is_empty() {
+                ev.command = rest.trim().to_string();
+            }
+        } else if let Some(rest) = t.strip_prefix("total: ") {
+            ev.total = rest.trim().parse().ok();
+        } else if let Some(rest) = t.strip_prefix("masked: ") {
+            ev.masked = rest.trim().parse().ok();
+        } else if let Some(rest) = t.strip_prefix("equivalences asserted: ") {
+            ev.equivalences = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = t.strip_prefix("verdict\t") {
+            let mut f = rest.split('\t');
+            let name = f.next().unwrap_or_default().to_string();
+            let status = f.next().unwrap_or_default().to_string();
+            let target = f.next().unwrap_or_default().to_string();
+            ev.verdicts.push((name, status, target));
+        } else if t.starts_with("killed=") {
+            // `killed=13 survived=1 bad=0 skipped=0 restored=yes`, the engine's own summary line. Anchored on
+            // the literal prefix so `kill paths: KILLED-RUNTIME=13 SURVIVED=1` cannot be read as the tally.
+            for kv in t.split_whitespace() {
+                let mut p = kv.splitn(2, '=');
+                let (k, v) = (p.next().unwrap_or_default(), p.next().unwrap_or_default());
+                match k {
+                    "killed" => ev.killed = v.parse().unwrap_or(0),
+                    "survived" => ev.survived = v.parse().unwrap_or(0),
+                    "bad" => ev.invalid = v.parse().unwrap_or(0),
+                    "skipped" => ev.skipped = v.parse().unwrap_or(0),
+                    "restored" => ev.restored = v == "yes",
+                    _ => {}
+                }
+            }
+            in_attention = false;
+        } else if t == "needs attention:" {
+            in_attention = true;
+        } else if in_attention {
+            // Sub-items are indented two spaces; anything else ends the block.
+            if let Some(rest) = t.strip_prefix("  GAP ") {
+                ev.gaps.push(rest.trim().to_string());
+            } else if let Some(rest) = t.strip_prefix("  UNEXPECTED KILL ") {
+                ev.unexpected_kills.push(rest.trim().to_string());
+            } else if !t.starts_with("  ") {
+                in_attention = false;
+            }
+        }
+    }
+    let (have, sources) = parse_identity(text);
+    ev.has_identity = have;
+    ev.sources = sources;
+    ev
+}
+
+/// Everything that stops a report from closing its row; empty when it closes.
+///
+/// Problems are returned rather than panicked so a row backed by several tiers reports all of them at once -
+/// five rounds failing the same way is one finding, not five stack traces - and the caller names the row.
+///
+/// `table` is `(name, labelled_equivalent)` taken from the round's own mutant list, which is what keeps this
+/// honest in both directions: a survivor the table never expected must be excused by `allow_survivors` (killed
+/// by a sibling tier in a union row, or a registered gap), and an equivalence the table claimed must actually
+/// have survived. The label count is cross-checked against the report's own `equivalences asserted:` line, so a
+/// table edited after the sweep cannot pass by agreeing only with itself.
+pub fn closure_problems(
+    ev: &Committed,
+    round: &str,
+    table: &[(&str, bool)],
+    allow_survivors: &[&str],
+    root: &Path,
+    identity_files: &[&str],
+) -> Vec<String> {
+    let mut p = Vec::new();
+    if ev.round != round {
+        p.push(format!(
+            "report is for round {:?}, not {round:?}",
+            ev.round
+        ));
+    }
+    if !ev.has_identity {
+        p.push("report records no submodule revision, so it cannot be tied to a tree".to_string());
+    }
+    for path in identity_files {
+        let want = source_hash(root, path);
+        match ev.sources.get(*path) {
+            Some(h) if h == &want => {}
+            other => p.push(format!(
+                "recorded hash for {path:?} is {other:?} but the tree now holds {want}, so this report \
+                 predates an edit the measurement depends on"
+            )),
+        }
+    }
+    if ev.invalid != 0 {
+        p.push(format!(
+            "{} invalid rows (BAD-MUT): not every edit was judged",
+            ev.invalid
+        ));
+    }
+    if ev.skipped != 0 {
+        p.push(format!("{} rows skipped", ev.skipped));
+    }
+    match ev.masked {
+        Some(0) => {}
+        Some(n) => p.push(format!("{n} failures masked against the baseline")),
+        None => p.push("no `masked:` line, so pre-existing failures cannot be ruled out".to_string()),
+    }
+    if !ev.restored {
+        p.push("`restored=yes` is not recorded, so the sweep may have left the tree mutated".to_string());
+    }
+    if ev.total != Some(table.len()) {
+        p.push(format!(
+            "header total {:?} does not match the round table's {} edits",
+            ev.total,
+            table.len()
+        ));
+    }
+    if ev.verdicts.len() != table.len() {
+        p.push(format!(
+            "{} verdict rows for a table of {} edits",
+            ev.verdicts.len(),
+            table.len()
+        ));
+    }
+    let by_name: BTreeMap<&str, &str> = ev
+        .verdicts
+        .iter()
+        .map(|(n, s, _)| (n.as_str(), s.as_str()))
+        .collect();
+    let mut survived_equiv = 0usize;
+    for (name, equiv) in table {
+        let Some(status) = by_name.get(*name) else {
+            p.push(format!("table edit {name:?} has no verdict row"));
+            continue;
+        };
+        let killed = Committed::is_kill(status);
+        if killed && *equiv {
+            // The engine flags this too; restating it means a report predating the label cannot slip through
+            // on a `needs attention` block written against a different table.
+            p.push(format!(
+                "{name:?} was claimed equivalent but the sweep killed it ({status})"
+            ));
+        }
+        if *status == "SURVIVED" {
+            if *equiv {
+                survived_equiv += 1;
+            } else if !allow_survivors.contains(name) {
+                p.push(format!(
+                    "{name:?} survived and is neither labelled equivalent nor excused by a sibling tier or a \
+                     registered gap"
+                ));
+            }
+        }
+        if *status == "MASKED" {
+            p.push(format!(
+                "{name:?} is MASKED, which is not a verdict on this tree"
+            ));
+        }
+        if *status == "BAD-MUT" {
+            p.push(format!("{name:?} is BAD-MUT, so it was never judged"));
+        }
+    }
+    for (name, _, _) in &ev.verdicts {
+        if !table.iter().any(|t| t.0 == name.as_str()) {
+            p.push(format!("verdict row {name:?} is not in the round table"));
+        }
+    }
+    if ev.equivalences != survived_equiv {
+        p.push(format!(
+            "report claims {} measured equivalences, the table accounts for {survived_equiv}",
+            ev.equivalences
+        ));
+    }
+    if !ev.unexpected_kills.is_empty() {
+        p.push(format!(
+            "UNEXPECTED KILL recorded for {:?}",
+            ev.unexpected_kills
+        ));
+    }
+    if ev.killed + ev.survived + ev.invalid != table.len() {
+        p.push(format!(
+            "tally {}+{}+{} does not cover the {} edits",
+            ev.killed, ev.survived, ev.invalid, table.len()
+        ));
+    }
+    p
+}
+
+/// The files a sweep's verdicts actually depend on, beyond the file it mutates.
+///
+/// Row 12 found this the hard way: two sweeps of different probe sets stamped the same `fibmalloc-abi/src/lib.rs`
+/// hash and so looked identical, because identity covered only the mutated artifact. A verdict is produced by the
+/// oracle as much as the code under test - delete the assertion and a real kill becomes a survivor while every
+/// hash of the mutated file still matches.
+///
+/// Derived from what the run asked for rather than hand-listed per round, so a tier cannot forget to add a file:
+///
+/// - an integration target (`cargo test -p pkg --test name`) is `<pkg>/tests/<name>.rs`;
+/// - the `_test` sibling of each mutated file is the module holding its witnesses (`arena.rs` -> `arena_test.rs`,
+///   which is what a `--lib` run compiles in);
+/// - a `--lib` run also needs the crate root, which is where those modules are declared.
+///
+/// Missing paths are dropped rather than reported as `unknown`: a round that mutates `tree.rs` has no `tree_test.rs`
+/// witness to hash, and inventing a line for it would make the gate claim coverage that does not exist.
+pub fn battery_files(root: &Path, pkg: &str, lib: bool, test_target: Option<&str>, mutated: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(t) = test_target {
+        out.push(format!("{pkg}/tests/{t}.rs"));
+    }
+    for m in mutated {
+        if let Some(sib) = m.strip_suffix(".rs") {
+            out.push(format!("{sib}_test.rs"));
+        }
+    }
+    if lib {
+        out.push(format!("{pkg}/src/lib.rs"));
+    }
+    out.retain(|p| root.join(p).try_exists().unwrap_or(false));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `--test` target a runner was pointed at, if any.
+///
+/// `Runner` stores this inside `extra` as the pair `("--test", name)`, so a reader that wants to know which battery
+/// produced a report has to look there rather than guess from the round name.
+pub fn test_target_of(extra: &[String]) -> Option<&str> {
+    extra
+        .iter()
+        .position(|a| a == "--test")
+        .and_then(|i| extra.get(i + 1))
+        .map(String::as_str)
+}
+
 /// Write a labelled, deliberately-superseded run and return the path used.
 ///
 /// The companion to [`labelled_path`], and it exists for the same reason [`write_unique`] does: a tier that builds
@@ -393,6 +701,192 @@ mod evidence_test {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("scratch");
         d
+    }
+
+    /// A report in the exact shape `evidence_text` plus `Report::text` produce, for a 3-edit round.
+    ///
+    /// Written by hand rather than generated so the parser is tested against the format as committed, not
+    /// against whatever the parser happens to like: if the writer's format changes, this fixture should stop
+    /// matching, and that failure is the point.
+    fn fixture_report(round: &str, rev: &str) -> String {
+        format!(
+            "round: {round}\nrunner: cargo test -p fibmalloc-core --lib -- some_filter\nprofile: test(dev)\nfilters: 1\ntotal: 3\nmasked: 0\ntree: submodule {rev}\ntree: workspace 1111111111111111111111111111111111111111\nsource: fibmalloc-core/src/arena.rs git aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nverdict\ta\tKILLED-RUNTIME\tallocate\nverdict\tb\tSURVIVED\tallocate\nverdict\tc\tSURVIVED\tallocate\n\nkilled=1 survived=2 bad=0 skipped=0 restored=yes\nequivalences asserted: 1\nkill paths: KILLED-RUNTIME=1 SURVIVED=2\nneeds attention:\n  GAP c\n"
+        )
+    }
+
+    #[test]
+    fn parse_report_reads_every_committed_key_sam() {
+        let ev = parse_report(&fixture_report("probe", "deadbeef"));
+        assert_eq!(ev.round, "probe");
+        assert_eq!(ev.command, "cargo test -p fibmalloc-core --lib -- some_filter");
+        assert_eq!(ev.total, Some(3));
+        assert_eq!(ev.masked, Some(0));
+        assert_eq!((ev.killed, ev.survived, ev.invalid, ev.skipped), (1, 2, 0, 0));
+        assert!(ev.restored, "restored=yes must be read as satisfied");
+        assert_eq!(ev.equivalences, 1);
+        assert_eq!(ev.verdicts.len(), 3);
+        assert_eq!(ev.survivor_names(), vec!["b", "c"]);
+        assert_eq!(ev.gaps, vec!["c"]);
+        assert!(ev.unexpected_kills.is_empty());
+        assert!(ev.has_identity);
+        assert_eq!(
+            ev.sources.get("fibmalloc-core/src/arena.rs").map(String::as_str),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+    }
+
+    /// The `killed=` line and the `kill paths:` line both contain `KILLED`-shaped tokens and both start with
+    /// letters the other keys share. A prefix match on the wrong one reads the per-bucket line as the tally,
+    /// which would report killed=0 for a round that killed everything.
+    #[test]
+    fn parse_report_does_not_read_the_bucket_line_as_the_tally_sam() {
+        let ev = parse_report(&fixture_report("probe", "deadbeef"));
+        assert_eq!(ev.killed, 1, "kill paths KILLED-RUNTIME=1 is not the tally line");
+        // And a report whose only tally is the summary must not pick up `filters: 1` as a count.
+        let no_summary = "round: x\ntotal: 2\nverdict\ta\tSURVIVED\tt\nverdict\tb\tSURVIVED\tt\n";
+        let ev2 = parse_report(no_summary);
+        assert_eq!(ev2.total, Some(2));
+        assert_eq!(ev2.killed, 0);
+        assert!(!ev2.restored, "an absent restored must read as not-satisfied, never as assumed");
+        assert!(!ev2.has_identity);
+    }
+
+    /// An empty `needs attention:` block would otherwise make every following top-level line a sub-item.
+    #[test]
+    fn parse_report_ends_the_attention_block_on_dedent_sam() {
+        let text = "round: x\nverdict\ta\tSURVIVED\tt\n\nneeds attention:\n  GAP a\nprofile: test(dev)\n";
+        let ev = parse_report(text);
+        assert_eq!(ev.gaps, vec!["a"]);
+        assert_eq!(ev.equivalences, 0, "the line after the block must not be swallowed");
+    }
+
+    #[test]
+    fn closure_problems_accepts_a_clean_row_and_names_every_hole_sam() {
+        let root = std::env::temp_dir();
+        let table = vec![("a", false), ("b", true), ("c", false)];
+        // Identity is checked against the tree, so pass no files: this cell is about the verdict logic.
+        let ok = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &table, &["c"], &root, &[]);
+        assert_eq!(ok, Vec::<String>::new(), "a consistent report must close: {ok:?}");
+
+        // Wrong round label.
+        let p = closure_problems(&parse_report(&fixture_report("other", "d")), "probe", &table, &["c"], &root, &[]);
+        assert!(p.iter().any(|s| s.contains("not \"probe\"")), "{p:?}");
+
+        // An unexcused survivor is a hole, and naming it is the whole point of the gate.
+        let p = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &table, &[], &root, &[]);
+        assert!(
+            p.iter().any(|s| s.contains("\"c\"") && s.contains("neither labelled equivalent")),
+            "an unlabelled survivor must be reported: {p:?}"
+        );
+
+        // A survivor the table never listed at all (a new edit added to the table after the sweep).
+        let grown = vec![("a", false), ("b", true), ("c", false), ("d", false)];
+        let p = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &grown, &["c"], &root, &[]);
+        assert!(p.iter().any(|s| s.contains("has no verdict row") && s.contains("\"d\"")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("does not match the round table")), "{p:?}");
+
+        // An equivalence the sweep killed: claimed equivalent, actually KILLED.
+        let killed_equiv = "round: probe\ntotal: 1\nmasked: 0\nverdict\tb\tKILLED-RUNTIME\tt\n\n\
+            killed=1 survived=0 bad=0 skipped=0 restored=yes\nequivalences asserted: 0\n";
+        let p = closure_problems(
+            &parse_report(killed_equiv),
+            "probe",
+            &[("b", true)],
+            &[],
+            &root,
+            &[],
+        );
+        assert!(p.iter().any(|s| s.contains("claimed equivalent but the sweep killed it")), "{p:?}");
+
+        // `restored` absent, and `masked` absent, both fail closed rather than default to passing.
+        let thin = "round: probe\ntotal: 0\nverdict\t\n";
+        let p = closure_problems(&parse_report(thin), "probe", &[], &[], &root, &[]);
+        assert!(p.iter().any(|s| s.contains("restored")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("masked")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("no submodule revision")), "{p:?}");
+    }
+
+    /// The parser must read the real artifacts, not just this module's own fixture: a gate that agrees with a
+    /// fixture it wrote and disagrees with a sweep it shipped is worse than no gate, because it looks verified.
+    #[test]
+    fn parse_report_reads_a_committed_sweep_sam() {
+        let dir = evidence_dir();
+        let path = resolve_report(&dir, "alloc");
+        if !path.is_file() {
+            // Row 1's report is committed in this tree, so a missing file is a real finding, not a skip - but
+            // the cell still has to run in a checkout that has never swept, so say which case it is.
+            eprintln!("skipped: no committed alloc report at {}", path.display());
+            return;
+        }
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let ev = parse_report(&text);
+        assert_eq!(ev.round, "alloc");
+        assert_eq!(ev.total, Some(14), "the alloc round has 14 edits");
+        assert_eq!(ev.verdicts.len(), 14);
+        assert_eq!(ev.killed, 13, "the alloc sweep killed 13 of 14");
+        assert_eq!(ev.survived, 1);
+        assert_eq!(ev.invalid, 0);
+        assert_eq!(ev.skipped, 0);
+        assert_eq!(ev.masked, Some(0));
+        assert!(ev.restored);
+        assert!(ev.has_identity);
+        assert_eq!(ev.equivalences, 1);
+        assert!(ev.gaps.is_empty(), "alloc left no unlabelled survivor: {:?}", ev.gaps);
+        // The header keys differ across families; `alloc` is a `runner:` writer.
+        assert!(ev.command.starts_with("cargo test -p fibmalloc-core"), "{}", ev.command);
+    }
+
+    /// `battery_files` is what makes a report's identity cover the oracle, so its inclusion rules have to be
+    /// pinned: hashing nothing extra is the hole that let two different probe sets look identical on row 12.
+    #[test]
+    fn battery_files_derives_the_oracle_from_the_run_sam() {
+        // A real checkout, because existence filtering cannot be exercised against a path that does not exist.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("rs-fibmalloc");
+        if !root.join("fibmalloc-core/src/arena.rs").is_file() {
+            eprintln!("skipped: no submodule checkout at {}", root.display());
+            return;
+        }
+        // The core rounds: `--lib` over `arena.rs`, so the witness module and the crate root both matter.
+        let core = battery_files(&root, "fibmalloc-core", true, None, &["fibmalloc-core/src/arena.rs"]);
+        assert!(
+            core.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            "the file holding the assertions must be hashed: {core:?}"
+        );
+        assert!(
+            core.iter().any(|p| p == "fibmalloc-core/src/lib.rs"),
+            "a --lib run compiles the crate root, which is where the test modules are declared: {core:?}"
+        );
+
+        // An integration target resolves under the package's tests/ directory.
+        let facade = battery_files(&root, "fibmalloc", false, Some("uc11_aligned_sam"), &["fibmalloc/src/lib.rs"]);
+        assert!(
+            facade.iter().any(|p| p == "fibmalloc/tests/uc11_aligned_sam.rs"),
+            "{facade:?}"
+        );
+
+        // Nonexistent siblings are dropped, not recorded as `unknown`: a round over a file with no witness
+        // module has nothing extra to hash, and a line claiming otherwise would be a false coverage claim.
+        let bare = battery_files(&root, "fibmalloc-core", false, None, &["fibmalloc-core/src/topology.rs"]);
+        assert!(
+            bare.iter().all(|p| root.join(p).is_file()),
+            "only existing paths may be listed: {bare:?}"
+        );
+        let ghost = battery_files(&root, "fibmalloc-core", false, Some("no_such_target_sam"), &["no/where.rs"]);
+        assert!(ghost.is_empty(), "{ghost:?}");
+    }
+
+    /// `Runner` hides the target inside `extra`, so a reader needs one agreed way to pull it back out.
+    #[test]
+    fn test_target_of_reads_the_pair_runner_stores_sam() {
+        let v: Vec<String> = ["--profile", "test", "--test", "uc11_aligned_sam"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(test_target_of(&v), Some("uc11_aligned_sam"));
+        assert_eq!(test_target_of(&[]), None);
+        // A trailing `--test` with no name must not index past the end.
+        let dangling: Vec<String> = vec!["--test".to_string()];
+        assert_eq!(test_target_of(&dangling), None);
     }
 
     #[test]
