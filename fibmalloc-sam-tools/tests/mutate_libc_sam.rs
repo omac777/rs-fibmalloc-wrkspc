@@ -343,10 +343,11 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// KILLED (the default), EQUIV (the single labelled guard), or GAP (named in `LIBC_GAP_NOTES`). A name in the gap
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
-/// one equivalence and the register must show the other ten silent paths as ten gaps. The counts are the
-/// measured split of `libc-abi-20261226-023844.txt` (8 killed, 1 equivalence, 10 gaps), after the one prediction
-/// that failed, `realloc zero size`, moved from predicted-kill to registered-gap for the errno reason its table
-/// comment records.
+/// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
+/// split of `libc-abi-20261226-062327.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
+/// 8/1/10 recorded in `libc-abi-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
+/// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
+/// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).
 #[test]
 fn libc_predicted_verdicts_partition_the_table_sam() {
     let gap_names: BTreeSet<&str> = libc::LIBC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
@@ -378,7 +379,7 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
         vec!["free null guard removed"],
         "exactly the p01-backed guard may be an equivalence in this row"
     );
-    // The three buckets are disjoint and cover the table: 1 equiv + 10 gaps + 8 kills = 19.
+    // The three buckets are disjoint and cover the table: 1 equiv + 1 gap + 17 kills = 19.
     let kills = libc::LIBC_ABI
         .mutants
         .iter()
@@ -391,18 +392,22 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
     );
     assert_eq!(
         gap_names.len(),
-        10,
-        "the row's thesis, measured: the existing child is silent on ten ABI paths; if the child gains the \
-         missing assertions the register must shrink and the dashboard text must change with it"
+        1,
+        "the child still cannot judge exactly one ABI path (the preserved_align upper clamp, whose effect is a \
+         grant size with no oracle asserting an expected value); if a probe closes it the register must empty and \
+         the dashboard text must change with it, and if a new silent path appears it must be registered here \
+         rather than surviving unexplained"
     );
     assert_eq!(
-        kills, 8,
-        "eight edits are killed by an assertion in the existing child (§6 twice: the free release and the cfree \
-         alias; §12 twice: the product check and the zero-fill on reused extent; §14's alignment carry-forward; \
-         §9's page alignment; §15's rejection; §16's errno writer). A ninth edit, the realloc zero-size arm, was \
-         predicted killed and measured SURVIVED: the crust's own realloc_from_ptr frees and nulls on a zero \
-         layout, so §13's pointer and usable assertions pass on the mutant; the arm's real job is leaving errno \
-         alone and §13 reads no errno. It is registered as a gap, not relabelled equivalent."
+        kills, 17,
+        "seventeen edits are killed: eight by assertions the child already had (§6 twice: the free release and \
+         the cfree alias; §12 twice: the product check and the zero-fill on reused extent; §14's alignment \
+         carry-forward; §9's page alignment; §15's rejection; §16's errno writer) and nine by the probes §17-§25 \
+         added after the first sweep measured 8/1/10. Each of the nine names its killing § on its own mutant, and \
+         §17's attribution was verified by deleting the probe and re-sweeping to watch the edit survive again. \
+         The realloc zero-size arm that the first sweep found SURVIVED is now killed by §22: the crust's own \
+         realloc_from_ptr frees and nulls on a zero layout, so §13's pointer and usable assertions pass on the \
+         mutant and only an errno read separates the arms."
     );
 }
 
@@ -521,7 +526,12 @@ fn write_evidence(rnd: &str, text: &str) {
 /// The `tree:`/`source:` lines come from the shared [`evidence::tree_identity`] and name the bytes this sweep
 /// judged. Row 12's committed report predates them, which is exactly the hole the rows 1-6 audit found: a verdict
 /// that cannot be tied to a revision is a claim about some tree, not about this one.
-fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) -> String {
+fn evidence_text(
+    r: &'static mutate::Round,
+    runner: &Runner,
+    report: &Report,
+    measurement: &str,
+) -> String {
     let args = runner.args(
         &r.filters
             .iter()
@@ -537,7 +547,16 @@ fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) ->
         report.total,
         report.masked
     );
-    s.push_str(&evidence::tree_identity(&repo_root(), &files));
+    // The mutated artifact alone is not this row's identity. Every verdict here is produced by the preloaded
+    // child, so two sweeps of the same `lib.rs` bytes with a different probe set are different measurements and
+    // must not stamp the same header - they did, across the 8-of-19 and 17-of-19 sweeps, until the oracle's own
+    // bytes were added to the identity.
+    let mut id_files = files.clone();
+    id_files.push("fibmalloc/tests/abi_interpose_sam.rs");
+    id_files.push("fibmalloc/tests/libc_surface_sam.rs");
+    s.push_str(&evidence::tree_identity(&repo_root(), &id_files));
+    // Measurements ride after the identity lines so they are tied to the bytes that produced them.
+    s.push_str(measurement);
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
@@ -665,7 +684,28 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
     let mut runner = runner.clone();
     let report: Report = sweep(&view, &root, &opts, &mut runner);
     eprint!("{}", report.text());
-    let evidence = evidence_text(r, &runner, &report);
+    // One more run of the child, now that the tree is restored, purely to carry what it measured. The sweep
+    // keeps output only from runs that *fail*, so a fact the oracle reports without asserting (the
+    // `preserved_align` clamp's observed alignment, §26) would otherwise appear in no log. Recording it is what
+    // lets the gap register say "measured, no value oracle" instead of "unexamined", and it is stamped with the
+    // bytes it came from below, so it cannot be reused after the oracle changes. `--nocapture` is needed because
+    // a *passing* test's output is otherwise hidden by the harness, and this one is expected to pass.
+    let mut mf = r.filters.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
+    mf.push("--exact".to_string());
+    mf.push("--nocapture".to_string());
+    let measurement = runner
+        .run(&root, &mf)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("measured, not asserted:"))
+        .map(|l| format!("measure\t{l}\n"))
+        .collect::<String>();
+    assert!(
+        !measurement.is_empty(),
+        "the child reported no `measured, not asserted:` line, so the row's one unasserted measurement is \
+         absent from this report - the evidence would read as an unexamined path rather than a measured one"
+    );
+    let evidence = evidence_text(r, &runner, &report, &measurement);
     // Written before the checks, so a sweep that measured something awkward still leaves its report behind.
     write_evidence(r.name, &evidence);
     let _ = std::fs::remove_file(&lease);

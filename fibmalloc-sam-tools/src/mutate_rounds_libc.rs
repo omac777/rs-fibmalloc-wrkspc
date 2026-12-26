@@ -23,33 +23,39 @@
 //! # Why a survivor here is the finding, not a failure
 //!
 //! The child is a strong witness where it asserts and silent where it does not, and it was written for rows 6 and
-//! 7's entry points, not this row's. The sweep (evidence-sam/libc-abi-20261226-023844.txt) measured 8 KILLED, 1
-//! EQUIV, and 10 GAP, and the shape of that split is the row's real verdict. Eight edits are killed because an
-//! existing assertion happens to exercise the mutated line: the two `calloc` product and zero-fill checks at §12,
-//! the `free`/`cfree` release pair at §6, the `realloc` alignment carry-forward at §14, `valloc`'s page alignment
-//! at §9, `mallopt`'s rejection at §15, and the single `set_errno` writer at §16. One edit - `free`'s null guard -
-//! is a measured EQUIVALENCE whose redundancy `libc_surface_sam.rs::p01` proves. The other ten are coverage gaps
-//! in the row's own oracle: paths the child never walks. `LIBC_GAP_NOTES` names each one with the reason.
+//! 7's entry points, not this row's. The first sweep (evidence-sam/libc-abi-20261226-023844.txt) measured 8 KILLED,
+//! 1 EQUIV and 10 GAP, and the shape of that split was the row's real verdict: most of the published interposer
+//! was untested. A second round of probes (§17-§26 of the child) closed nine of those ten, giving 17 KILLED, 1
+//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-062322.txt. The killed-by-whom attribution below is measured
+//! per edit, not assumed: §17 in particular was checked by deleting it and re-sweeping to watch `malloc grant
+//! failure leaves errno stale` go back to surviving.
 //!
-//! The most instructive of the ten is `realloc zero size rewrites errno for a request that succeeded`. My
-//! pre-sweep reading of it, in an earlier revision of this table, was that §13 kills it because disabling the
-//! zero-size arm "keeps the block alive" - which is false, and the sweep proved it false. `realloc_from_ptr` in
-//! the crust has its own `new.size() == 0` branch (`fibmalloc/src/lib.rs:489-494`) that frees the block and
-//! returns null, so §13's `zr.is_null()` and `usable(z) == 0` assertions both pass on the mutant. The arm is not
-//! decorative: the source comment on it says it exists to leave `errno` alone, and with it removed the crust's
-//! null re-enters the entry point's `if out.is_null() { set_errno(ENOMEM) }` and writes 12 for a request that
-//! succeeded. §13 asserts the pointer and the dead block but never reads errno, so that real behavioural change
-//! is invisible. Renaming and registering it as a tenth gap - rather than quietly moving it to `equiv` - is the
-//! honest fix and is what this table now carries. The mistake is worth keeping in the comment because the same
-//! trap is open for anyone who edits the other entry points: a shim arm whose job is the errno channel, not the
-//! return value, will look equivalent to a child that reads only the return value.
+//! The most instructive finding is `realloc zero size rewrites errno for a request that succeeded`. My pre-sweep
+//! reading of it, in an earlier revision of this table, was that §13 kills it because disabling the zero-size arm
+//! "keeps the block alive" - which is false, and the first sweep proved it false. `realloc_from_ptr` in the crust
+//! has its own `new.size() == 0` branch (`fibmalloc/src/lib.rs:489-494`) that frees the block and returns null, so
+//! §13's `zr.is_null()` and `usable(z) == 0` assertions both pass on the mutant. The arm is not decorative: the
+//! source comment on it says it exists to leave `errno` alone, and with it removed the crust's null re-enters the
+//! entry point's `if out.is_null() { set_errno(ENOMEM) }` and writes 12 for a request that succeeded. §13 asserts
+//! the pointer and the dead block but never reads errno, so that real behavioural change is invisible. §22 closes
+//! it by reading errno. Registering it as a tenth gap rather than quietly moving it to `equiv` was the honest
+//! interim fix. The mistake is worth keeping in the comment because the same trap is open for anyone who edits the
+//! other entry points: a shim arm whose job is the errno channel, not the return value, will look equivalent to a
+//! child that reads only the return value.
 //!
-//! The general point survives the specific mistake: an allocator whose promise is "your C program needs no
-//! changes" is exactly where those ten silent paths matter. `realloc(NULL, n)` returning null instead of
-//! allocating, `malloc(usize::MAX)` inventing an address, and six unread `ENOMEM`/`EINVAL` channels are
-//! conforming-looking entry points that misreport to a real caller. The sweep turned that reading into measured
-//! evidence, and every survivor stayed in the record as a gap rather than being relabelled an equivalence - the
-//! one failure mode this row must not commit.
+//! `realloc stopped treating null input as malloc` is the second instructive one, and it is closed by an input,
+//! not by an assertion style. §21's `realloc(NULL, 64)` does *not* kill it: the ABI's null branch and `realloc_ptr`'s
+//! own null-means-allocate arm (`fibmalloc/src/lib.rs:486`) implement the same C rule twice and agree on every
+//! non-zero size, so no non-zero request can tell the branch being present from it being absent. The two disagree
+//! only at `realloc(NULL, 0)`, where the branch delegates to `malloc(0)` (a block, per §25) and the fall-through
+//! reaches a `size == 0` arm that returns null. That input is not chosen to suit the mutant; it is the point where
+//! the port's own two documented rules contradict each other, and what a caller sees as an allocation failure for a
+//! request the same library satisfies.
+//!
+//! The general point: an allocator whose promise is "your C program needs no changes" is exactly where silent paths
+//! matter, and the sweep turned that reading into measured evidence. One path is still silent - `preserved_align`'s
+//! upper clamp, whose effect is grant size and for which no oracle states a decidable expected value. It stays in
+//! the record as a gap rather than being relabelled an equivalence, the one failure mode this row must not commit.
 //!
 //! # The premise cells, and what they can and cannot prove
 //!
@@ -150,8 +156,9 @@ pub static LIBC_ABI: Round = Round {
 /// never exercises the path, so a survivor is a coverage hole recorded in `LIBC_GAP_NOTES`, not an innocence).
 pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
     // ---------------------------------------------------------------- malloc
-    // Expected GAP. The child calls malloc only at 48, 64, 96, 32, all served: it never drives `malloc` to a
-    // refused grant, so the `set_errno(ENOMEM)` arm on the null return is not read. §16 reads errno after a
+    // Expected KILLED at §17 (see the note on §16 below for why the original prediction was wrong). Child
+    // calls malloc only at 48, 64, 96, 32, all served: it never drove `malloc` to a
+    // refused grant, so the `set_errno(ENOMEM)` arm on the null return was not read. §16 reads errno after a
     // refused grant but goes through `memalign`, not `malloc`.
     Mutant::new(
         "malloc grant failure leaves errno stale",
@@ -159,8 +166,8 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    if p.is_null() {\n        set_errno(ENOMEM);\n    }",
         "    if p.is_null() {\n        let _ = p;\n    }",
     ),
-    // Expected GAP. `c_layout` answers `None` only for a size whose aligned extent passes `isize::MAX`; the
-    // child's `malloc` inputs are all small, so the invented-address arm is never reached. The promise (null, not
+    // Expected KILLED at §18. `c_layout` answers `None` only for a size whose aligned extent passes `isize::MAX`; the
+    // child's `malloc` inputs were all small, so the invented-address arm was never reached. The promise (null, not
     // a fabricated pointer) is a real contract - the module docs call out the same bug class for the zero case -
     // and nothing in the current oracle proves it for `malloc`.
     Mutant::new(
@@ -190,16 +197,16 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "Allocator::alloc_zeroed(layout).cast::<c_void>()",
         "Allocator::alloc(layout).cast::<c_void>()",
     ),
-    // Expected GAP. The overflow arm's `set_errno(ENOMEM)` is reached by `calloc(usize::MAX, 2)` at §12, but §12
-    // asserts only the null return, never errno, so a stale errno there is unobserved.
+    // Expected KILLED at §19. The overflow arm's `set_errno(ENOMEM)` is reached by `calloc(usize::MAX, 2)` at §12, but §12
+    // asserted only the null return, never errno, so a stale errno there was unobserved.
     Mutant::new(
         "calloc overflow arm leaves errno stale",
         "calloc",
         "        set_errno(ENOMEM);\n        return core::ptr::null_mut();",
         "        let _ = (n, nmemb);\n        return core::ptr::null_mut();",
     ),
-    // Expected GAP. The child never drives `calloc` to a refused-but-legal grant (the product never passes the
-    // check while exceeding the arena ceiling), so this `set_errno` arm is never reached.
+    // Expected KILLED at §20. The child never drove `calloc` to a refused-but-legal grant (the product never passes the
+    // check while exceeding the arena ceiling), so this `set_errno` arm was never reached.
     Mutant::new(
         "calloc grant failure leaves errno stale",
         "calloc",
@@ -207,9 +214,11 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    if p.is_null() {\n        let _ = p;\n    }",
     ),
     // ---------------------------------------------------------------- realloc
-    // Expected GAP. `realloc(NULL, n)` must allocate (the idiom is universal in C). The child exercises only the
-    // *opposite* direction - §3 asserts a foreign non-null pointer is refused - and never calls `realloc` with a
-    // null first argument, so returning null here instead of allocating is unobserved. This is a genuine hole, not
+    // Expected KILLED at §21b (not §21: `realloc(NULL, 64)` passes with this arm deleted, because `realloc_ptr`
+    // carries its own null-means-allocate arm at lib.rs:486 and the two agree on every non-zero size).
+    // `realloc(NULL, 0)` is the input they disagree on. The child had exercised only the
+    // *opposite* direction - §3 asserts a foreign non-null pointer is refused - and never called `realloc` with a
+    // null first argument, so returning null there instead of allocating was unobserved. This is a genuine hole, not
     // an equivalence: the edit changes the answer for real callers.
     Mutant::new(
         "realloc stopped treating null input as malloc",
@@ -246,9 +255,9 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "preserved_align(p.cast::<u8>())",
         "C_ALIGN",
     ),
-    // Expected GAP, but the arm IS reached: §3 calls `realloc(foreign, 16)` on a stack address, `realloc_ptr`
-    // refuses it and returns null, so this `set_errno(ENOMEM)` executes. §3 asserts only the null return
-    // (`moved.is_null()`), never errno, so writing no errno survives. The gap is the unread channel, not an
+    // Expected KILLED at §23, but the arm WAS reached even before: §3 calls `realloc(foreign, 16)` on a stack address,
+    // `realloc_ptr` refuses it and returns null, so this `set_errno(ENOMEM)` executes. §3 asserts only the null return
+    // (`moved.is_null()`), never errno, so writing no errno survived. The gap is the unread channel, not an
     // unexecuted line.
     Mutant::new(
         "realloc grant failure leaves errno stale",
@@ -289,9 +298,9 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    let _ = p;",
     ),
     // ---------------------------------------------------------------- memalign
-    // Expected GAP. §8 pins the null answer for `memalign(24, 48)` and `memalign(0, 48)`, but reads no errno
+    // Expected KILLED at §24. §8 pins the null answer for `memalign(24, 48)` and `memalign(0, 48)`, but read no errno
     // after either. The guard still returns null once the `set_errno(EINVAL)` is removed, so the null assertions
-    // pass and only the `EINVAL` channel - which a real C caller can check - is lost silently.
+    // passed and only the `EINVAL` channel - which a real C caller can check - was lost silently.
     Mutant::new(
         "memalign bad alignment leaves errno stale",
         "memalign",
@@ -329,9 +338,9 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    lowest.max(C_ALIGN)",
     ),
     // ---------------------------------------------------------------- c_layout
-    // Expected GAP. `c_layout` is `malloc`/`calloc`'s path to a layout, and its `.max(1)` is what makes
-    // `malloc(0)` a block rather than the dangling address the Rust path returns. The child calls `malloc`/`calloc`
-    // only with nonzero sizes, so removing the floor is never exercised; §7c's `malloc(0)`-equivalent is
+    // Expected KILLED at §25. `c_layout` is `malloc`/`calloc`'s path to a layout, and its `.max(1)` is what makes
+    // `malloc(0)` a block rather than the dangling address the Rust path returns. The child called `malloc`/`calloc`
+    // only with nonzero sizes, so removing the floor was never exercised; §7c's `malloc(0)`-equivalent is
     // `aligned_alloc(64, 0)`, which goes through `allocate_aligned`, not `c_layout`.
     Mutant::new(
         "c layout served the caller's zero size",
@@ -355,52 +364,22 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
 /// see it. Pinned in the battery so the number cannot drift from the table.
 pub const TOTAL: usize = LIBC_ABI_MUTANTS.len();
 
-/// The predicted survivors on paths the existing child does not walk, named so the row's verdict is a coverage
-/// statement rather than a kill count. Each says which path is silent. These are gaps to close in the oracle, not
-/// equivalences: only `free null guard removed` is a measured equivalence (backed by `p01`), and it is not listed
-/// here. The sweep's `gaps` bucket must contain exactly these names, so a survivor that is *not* one of them is a
-/// new hole and a listed one that is suddenly killed means the child grew the missing assertion.
+/// The survivors the oracle still cannot judge, named so the row's verdict is a coverage statement rather than a
+/// kill count. These are gaps to close in the oracle, not equivalences: `free null guard removed` is a measured
+/// equivalence (backed by `p01`) and is deliberately not listed here. The sweep's `gaps` bucket must contain
+/// exactly these names, so a survivor that is *not* on this list is a new hole and a listed one that is suddenly
+/// killed means the child grew a missing assertion. Nine of the ten gaps the first sweep measured are now killed;
+/// each is annotated on its own mutant with the § that closes it, and those nine were dropped from this register
+/// because leaving them here would make the register a guess rather than a statement about the current oracle.
 pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[
     (
-        "malloc grant failure leaves errno stale",
-        "no malloc exhaustion probe in the child (§16 routes exhaustion through memalign)",
-    ),
-    (
-        "malloc invented an address for an illegal layout",
-        "no malloc at a size past isize::MAX in the child",
-    ),
-    (
-        "calloc overflow arm leaves errno stale",
-        "§12 asserts calloc(MAX,2) null but reads no errno",
-    ),
-    (
-        "calloc grant failure leaves errno stale",
-        "no calloc at a legal-but-over-ceiling size in the child",
-    ),
-    (
-        "realloc stopped treating null input as malloc",
-        "child never calls realloc(NULL, n); §3 tests a foreign non-null pointer only",
-    ),
-    (
-        "realloc zero size rewrites errno for a request that succeeded",
-        "§13 asserts realloc(z,0) null and usable(z)==0, both of which the crust's own size==0 branch still \
-         satisfies; it reads no errno, so the ENOMEM the fall-through now writes is invisible",
-    ),
-    (
-        "realloc grant failure leaves errno stale",
-        "no realloc to a refused grant in the child",
-    ),
-    (
-        "memalign bad alignment leaves errno stale",
-        "§8 asserts memalign(24,48)/memalign(0,48) null but reads no errno for EINVAL",
-    ),
-    (
         "preserved_align clamp dropped",
-        "§14 reallocs a wide block with only >=size and %64 checks, both clamp-invariant",
-    ),
-    (
-        "c layout served the caller's zero size",
-        "child never calls malloc(0)/calloc(0,*); §7c zero-size is aligned_alloc, a different path",
+        "§26 measures the clamp's effect (it changes the grant size handed to the facade) and the child's \
+         `measured, not asserted:` line is carried into every report from this round, but no oracle states a \
+         decidable expected value: §14's checks are clamp-invariant in both directions, and payload alignment \
+         depends on where the grant landed in the arena, which a caller cannot control. So this is a reported \
+         distribution, not an unexamined line - and not an equivalence either, because dropping the clamp does \
+         change what a caller is charged.",
     ),
 ];
 
