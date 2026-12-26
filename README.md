@@ -34,7 +34,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |9|hand the memory back (teardown)|✓|✓|✓|✓|**100**|
 |10|free from another thread|½|✗|✗|✗|**13**|
 |11|be the process allocator (`GlobalAlloc`)|✓|✓|✗|½|**63**|
-|12|replace `libc` symbols for C programs|✓|✓|✗|½|**63**|
+|12|replace `libc` symbols for C programs|✓|✓|✓|½|**88**|
 |13|batch allocate (`balloc` family)|✓|✓|✓|✓|**100**|
 |14|hardening (redzones, laundering)|✗|✗|✗|✗|**0**|
 
@@ -83,9 +83,28 @@ an equivalence: deleting push's own `spill_hot()` left the other 425 tests in th
 failed only `push_spills_a_too_big_hot_block_before_serving_a_cached_slot`, because the redundant flush inside
 `take_slot`/`whole` masks it on every route but the cached-slot one. That masking is measured, not asserted:
 `batch_too_big_spill_masking_is_measured_at_full_battery_sam` reads the full-battery report at
-`evidence-sam/batch-core-FULLBATTERY-*.txt`, which no filtered sweep produces. The work now is
-rows 10-12 and row 14: filling the missing S and B columns with tests, not with
-prose.
+`evidence-sam/batch-core-FULLBATTERY-*.txt`, which no filtered sweep produces. Row 12's breadth is one
+`libc-abi` round (`mutate_rounds_libc.rs`) over 19 distinct ABI edits and 19 sweeps, judged by the preloaded child
+alone (`cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process`) and read back
+by `libc_union_closes_against_the_committed_report_sam`, recorded at
+`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-024806.txt`: measured 8 `KILLED-RUNTIME`, 1 measured
+equivalence, 10 registered coverage gaps, `masked = 0`, `bad = 0`, `restored = yes`, tree byte-exact. The
+equivalence is `free null guard removed`, and its premise is `p01`'s `Allocator::dealloc(std::ptr::null_mut())`,
+which neither faults, writes through, nor disturbs a live block. The ten survivors stay listed with reasons in
+`LIBC_GAP_NOTES` rather than being relabelled: six are the `errno` channel - three where the child asserts a null
+return without reading `errno` (§8, §12, §13), and three where it never makes the refused call at all (`malloc`,
+`calloc`, `realloc` past the arena ceiling; §16 poisons `errno` and reads it back, but only through `memalign` and
+`posix_memalign`), so a removed `set_errno` arm that still returns null is invisible; the other four are paths the
+child never calls (`malloc` past `isize::MAX`, `realloc(NULL, n)`, the `preserved_align` clamp, `c_layout`'s
+zero-size floor). `p02` is what makes the errno survivors gaps rather than equivalences: it pins the exhaustion arm
+as reachable and observes the refusal, so the silence is the oracle's, not the code's. The row was closed against a
+measurement that disagreed with its own prediction table: the first sweep returned 8/1/10 where 9/1/9 had been annotated, and the disagreement was
+resolved by re-reading the child and the crust rather than by moving a survivor into `equiv`. Its S is ✓ because
+`UC-16` is now registered in `API-SPEC-sam.md` and `abi_interpose_sam.rs` is that scenario, judged at the altitude
+the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, and `fibmalloc` does not depend on
+it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the
+round is re-swept. After this row the S cell is absent on rows 10, 11 and 14, and B is short on rows 10-12 and 14;
+row 11 is the one that is otherwise strong. The work is still filling those columns with tests, not with prose.
 
 ## How to verify
 
