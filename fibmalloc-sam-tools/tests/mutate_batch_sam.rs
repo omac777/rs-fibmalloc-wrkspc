@@ -2269,10 +2269,12 @@ mod tests {
     ///
     /// Until now the only record of it, `batch-core-FULLBATTERY-*.txt`, was hand-written in a docs commit. No
     /// test produced it, it carried no `tree:`/`source:` identity, and the gate that reads it greped its own text
-    /// for `425 passed; 1 failed` plus a `git status --short: CLEAN` line. That count was transcribed on
-    /// 2026-12-26, so it was already stale on the day the battery grew a test, and the transcript lines proved
-    /// nothing about the tree. This writes the header every other report carries, so the claim is tied to the
-    /// bytes it judged. Opt-in like the sweeps: one rebuild for the mutant plus a baseline pass.
+    /// for `425 passed; 1 failed` plus a `git status --short: CLEAN` line. Those numbers turned out to be right -
+    /// the control measures 426 tests passing unmutated and one failing under the edit, i.e. 425 - which is
+    /// exactly the problem: a pasted count cannot be checked, so it certifies nothing about the tree it claims to
+    /// describe and goes stale silently the day the battery changes size. This writes the header every other
+    /// report carries, so the claim is tied to the bytes it judged. Opt-in like the sweeps: one rebuild for the
+    /// mutant plus a baseline pass.
     #[test]
     fn batch_core_masking_control_sam() {
         if !full_sweeps_enabled() {

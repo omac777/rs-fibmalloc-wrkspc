@@ -47,10 +47,21 @@ equivalence on the crust. The 137 sweeps behind rows 1-6 are committed under
 `fibmalloc-sam-tools/evidence-sam/` and read back by `alloc_evidence_closes_row_1_sam`,
 `free_evidence_closes_row_2_sam`, `resize_evidence_closes_rows_3_and_4_sam`,
 `zeroed_evidence_closes_row_5_sam` and `align_evidence_closes_row_6_sam`; each report hashes the oracle that judged
-it, not only the mutated file, so it stops verifying if the assertions it cites are changed. Two earlier sets are
-kept under uppercase labels that no gate auto-selects: `ORACLEUNHASHED` (identity covered only the mutated file)
-and `SIBLINGDERIVED` (identity guessed the witness from a `_test` sibling name). They record how the derivation was
-wrong; they are not the evidence for the row. Row 7 is closed the same way: six `usage-*` rounds sweep the 38 distinct
+it, not only the mutated file, so it stops verifying if the assertions it cites are changed. Four earlier sets are
+kept under uppercase labels that no gate auto-selects: `ORACLEUNHASHED` (identity covered only the mutated file),
+`SIBLINGDERIVED` (identity guessed the witness from a `_test` sibling name), `SOURCEONLY` (row 11's reports hashed
+`lib.rs` but not the two harnesses that produced the kills), and `NOIDENTITY` (rows 7, 8, 9 and 13 recorded no tree
+and no hashes at all, and their gates asked only that a command line be non-empty). They record how the derivation
+was wrong; they are not the evidence for the row. Row 13's `HANDWRITTEN-FULLBATTERY` record is the same story in a
+fifth shape: the file that supported "passed the other 425 arena tests" was a pasted terminal transcript that no
+test produced, so `batch_core_masking_control_sam` now measures it - 426 unit tests pass unmutated, exactly one
+fails under the edit, and it is the witness - with `batch_too_big_spill_masking_is_measured_at_full_battery_sam`
+reading the fields the shared writer emits instead of the paste. Rows 7, 8, 9 and 13 are closed the same way rows
+1-6 are: one `runner_for(name)` shared by each sweep and its gate, `round_identity` stamped by the writer, and
+`require_report_identity` in the gate, which rejects a report with no revision, a round whose filters resolve to no
+test that exists, or any recorded file whose bytes have changed. The gates also re-derive the command from the runner
+rather than trusting a non-empty `cargo:` line, so a report swept against a different package, target or filter set
+is rejected. Row 7: six `usage-*` rounds sweep the 38 distinct
 heap-introspection edits against the arena unit tests, the level-0 scenario, the level-1 matrix, the same-process
 facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
 measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
