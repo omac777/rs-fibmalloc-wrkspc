@@ -972,3 +972,146 @@ fn read_call_args(chars: &[char], mut j: usize) -> (Vec<String>, usize) {
     args.push(cur.trim().to_string());
     (args, j)
 }
+
+/// Row 6's closure gate: five rounds, two distinct edit sets, and the union is what closes the row.
+///
+/// Four tiers (`align-facade`, `align-scenario`, `align-matrix`, `align-route`) all sweep the same ten shift
+/// edits through different batteries, and `align-abi` alone sweeps the eleven ABI entry-point edits. No single
+/// tier kills all ten shift edits: `grant does not reserve a tag` survives facade, matrix and scenario and is
+/// killed by route, while `dangling answer not the alignment` survives route and scenario and is killed by
+/// matrix. The row therefore closes on union, and the exemption is read from the sibling reports rather than
+/// written by hand - a hardcoded list would keep the row green after the test that justified it was deleted.
+///
+/// `align-abi`'s eleven edits are swept through the preloaded C child, so its oracle file is hashed into
+/// identity explicitly: the child is a separate translation unit and the runner cannot name it.
+#[test]
+fn align_evidence_closes_row_6_sam() {
+    let root = repo_root();
+    let dir = fibmalloc_sam_tools::evidence::evidence_dir();
+    let committed = |name: &str| -> Option<fibmalloc_sam_tools::evidence::Committed> {
+        let p = fibmalloc_sam_tools::evidence::resolve_report(&dir, name);
+        p.is_file()
+            .then(|| fibmalloc_sam_tools::evidence::parse_report(&std::fs::read_to_string(&p).expect("readable")))
+    };
+
+    let facade = mutate::Runner { pkg: "fibmalloc".to_string(), lib: true, ..Default::default() };
+    let scenario = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("uc11_aligned_sam");
+    let matrix = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("uc11_aligned_matrix_sam");
+    let route = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("abi_interpose_sam");
+    let abi = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("abi_interpose_sam");
+
+    let rounds: &[(&mutate::Round, mutate::Runner, &[&str])] = &[
+        (&align::ALIGN_FACADE, facade, &[]),
+        (&align::ALIGN_SCENARIO, scenario, &[]),
+        (&align::ALIGN_MATRIX, matrix, &[]),
+        (&align::ALIGN_ROUTE, route, &[]),
+        (
+            &align::ALIGN_ABI,
+            abi,
+            &["fibmalloc/tests/abi_interpose_sam.rs", "fibmalloc/tests/libc_surface_sam.rs"],
+        ),
+    ];
+
+    // Kills per tier, from the files.
+    let kills: Vec<Vec<String>> = rounds
+        .iter()
+        .map(|(r, _, _)| {
+            committed(r.name)
+                .unwrap_or_default()
+                .verdicts
+                .iter()
+                .filter(|(_, s, _)| fibmalloc_sam_tools::evidence::Committed::is_kill(s))
+                .map(|(n, _, _)| n.clone())
+                .collect()
+        })
+        .collect();
+
+    let mut union_seen: Vec<String> = Vec::new();
+    let mut union_killed: Vec<String> = Vec::new();
+    for (i, (r, runner, extra)) in rounds.iter().enumerate() {
+        let ev = match committed(r.name) {
+            Some(ev) => ev,
+            None => {
+                assert!(
+                    mutate::full_sweeps_enabled(),
+                    "no committed report at {}: row 6 cites round {:?} and nothing on disk records it. Run \
+                     FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_align_sam -- \
+                     --test-threads=1, then commit the reports.",
+                    fibmalloc_sam_tools::evidence::resolve_report(&dir, r.name).display(),
+                    r.name
+                );
+                return;
+            }
+        };
+        // Only the shared shift-edit tiers excuse each other; the ABI round's edits exist nowhere else.
+        let allow: Vec<&str> = if r.mutants.len() == align::ALIGN_SHIFT_MUTANTS.len() {
+            ev.survivor_names()
+                .into_iter()
+                .filter(|n| {
+                    kills.iter().enumerate().any(|(j, ks)| j != i && ks.iter().any(|k| k == *n))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
+        let id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+        let checked = fibmalloc_sam_tools::evidence::gate(
+            r.name,
+            r.mutants.len(),
+            &fibmalloc_sam_tools::evidence::table_of(r.mutants),
+            &allow,
+            &root,
+            &id_files,
+            &runner.pkg,
+            runner.lib,
+            &runner.extra,
+            &format!("cargo {}", runner.args(&filters).join(" ")),
+            extra,
+        );
+        for (n, s, _) in &checked.verdicts {
+            if !union_seen.iter().any(|x| x == n) {
+                union_seen.push(n.clone());
+            }
+            if fibmalloc_sam_tools::evidence::Committed::is_kill(s) && !union_killed.iter().any(|x| x == n) {
+                union_killed.push(n.clone());
+            }
+        }
+    }
+
+    // The row's claim: 51 sweeps over 21 distinct edits - 10 shift edits closed on the union across the four
+    // batteries, 11 ABI entry points closed by `align-abi`, whose one survivor is `power-of-two rule dropped`,
+    // labelled equivalent in the table. So the requirement is that every edit the table does *not* claim
+    // equivalent has been killed somewhere, not that all 21 died: demanding a kill for a declared equivalence
+    // would fail a correct sweep and invite deleting the label to get green.
+    assert_eq!(union_seen.len(), 21, "distinct align edits: {union_seen:?}");
+    let shift: Vec<&String> = union_seen
+        .iter()
+        .filter(|n| align::ALIGN_SHIFT_MUTANTS.iter().any(|m| &m.name == n))
+        .collect();
+    assert_eq!(shift.len(), 10, "all ten shift edits must be swept somewhere");
+    let equiv = |n: &str| {
+        align::ALIGN_SHIFT_MUTANTS
+            .iter()
+            .chain(align::ALIGN_ENTRY_MUTANTS.iter())
+            .any(|m| m.name == n && m.labels.equiv)
+    };
+    let uncovered: Vec<&String> = union_seen
+        .iter()
+        .filter(|n| !union_killed.contains(n) && !equiv(n))
+        .collect();
+    assert!(
+        uncovered.is_empty(),
+        "row 6 cannot close: {uncovered:?} survive every battery that swept them and are not labelled \
+         equivalent"
+    );
+    // And the declared equivalence must actually have survived: a kill there means the claim is wrong.
+    assert!(
+        !union_killed.iter().any(|n| equiv(n)),
+        "a labelled equivalence was killed, so the label is stale"
+    );
+}

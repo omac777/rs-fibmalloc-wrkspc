@@ -755,3 +755,34 @@ fn read_call_args(chars: &[char], mut j: usize) -> (Vec<String>, usize) {
     args.push(cur.trim().to_string());
     (args, j)
 }
+
+/// Row 2's closure gate: the committed `free` report must close the row, or it does not close.
+///
+/// Same contract as row 1's: command and round must match what this tier runs, identity must cover
+/// `arena.rs` and the witness file that judged it, and the four survivors must be the four labelled
+/// equivalences rather than holes. See `alloc_evidence_closes_row_1_sam` for why an absent report is a failure
+/// and not a skip.
+#[test]
+fn free_evidence_closes_row_2_sam() {
+    let runner = mutate::Runner::default();
+    let filters: Vec<String> = free::FREE.filters.iter().map(|s| (*s).to_string()).collect();
+    let ev = fibmalloc_sam_tools::evidence::gate(
+        free::FREE.name,
+        free::TOTAL,
+        &fibmalloc_sam_tools::evidence::table_of(free::FREE.mutants),
+        &[],
+        &repo_root(),
+        &free::FREE.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        &runner.pkg,
+        runner.lib,
+        &runner.extra,
+        &format!("cargo {}", runner.args(&filters).join(" ")),
+        &[],
+    );
+    if ev.round.is_empty() {
+        return;
+    }
+    // 31 of 35 killed; the survivors are `size source flipped`, `scrub value dropped`, `huge tombstone dropped`
+    // and `ts_pop null guard dropped`, each labelled equivalent in the table by a precondition argument.
+    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (31, 4, 0, 4));
+}

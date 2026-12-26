@@ -652,3 +652,61 @@ fn read_call_args(chars: &[char], mut j: usize) -> (Vec<String>, usize) {
     args.push(cur.trim().to_string());
     (args, j)
 }
+
+/// Rows 3 and 4's closure gate: one `resize` sweep backs both promises, so both rest on this artifact.
+///
+/// Row 3 is "grow a block, keep its bytes" and row 4 is "shrink a block in place"; the round edits the four
+/// documented arms of `Arena::resize` and a single sweep therefore closes both rows, which is why this cell is
+/// named for the pair rather than for one number. Grow-specific and shrink-specific kills are broken out below
+/// so a re-sweep that loses either half fails, instead of a tally that stays at 9 while the surviving edits
+/// rotate to the other side.
+#[test]
+fn resize_evidence_closes_rows_3_and_4_sam() {
+    let runner = mutate::Runner::default();
+    let filters: Vec<String> = resize::RESIZE.filters.iter().map(|s| (*s).to_string()).collect();
+    let ev = fibmalloc_sam_tools::evidence::gate(
+        resize::RESIZE.name,
+        resize::TOTAL,
+        &fibmalloc_sam_tools::evidence::table_of(resize::RESIZE.mutants),
+        &[],
+        &repo_root(),
+        &resize::RESIZE.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        &runner.pkg,
+        runner.lib,
+        &runner.extra,
+        &format!("cargo {}", runner.args(&filters).join(" ")),
+        &[],
+    );
+    if ev.round.is_empty() {
+        return;
+    }
+    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (9, 3, 0, 3));
+
+    // Per-arm: row 3's promises need the grow and copy arms killed, row 4's needs the shrink arm.
+    let verdict = |name: &str| {
+        ev.verdicts
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, s, _)| s.clone())
+            .unwrap_or_else(|| panic!("no verdict row for {name:?}"))
+    };
+    for grow in [
+        "grow: null fresh unchecked",
+        "grow: off-by-one request",
+        "copy: bound is keep alone",
+        "shrink: n < old",
+    ] {
+        let which = if grow.starts_with("shrink") { "row 4" } else { "row 3" };
+        assert!(
+            fibmalloc_sam_tools::evidence::Committed::is_kill(&verdict(grow)),
+            "{grow:?} must stay killed: it is the {which} witness"
+        );
+    }
+    // The three survivors are labelled equivalences, and the row's prose relies on that being so.
+    let surv = ev.survivor_names();
+    assert_eq!(surv.len(), 3, "{surv:?}");
+    assert!(
+        !surv.contains(&"shrink arm: no return"),
+        "dropping the return is a real kill, not an equivalence: row 4 rests on it"
+    );
+}

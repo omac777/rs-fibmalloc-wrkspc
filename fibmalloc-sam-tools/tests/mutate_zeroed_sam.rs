@@ -759,9 +759,8 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
 /// gate that reads a report and treats the missing file as a pass is the silent-skip hole this change exists to
 /// close, so that path stays out of here entirely.
 ///
-/// TODO(zeroed-evidence-union): once `FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test
-/// mutate_zeroed_sam` has been run, a union gate may read `evidence::resolve_report` and check the tallies
-/// against the tables. It must fail, not skip, when the file is absent.
+/// The union gate this note asked for is [`zeroed_evidence_closes_row_5_sam`]: it reads the committed reports,
+/// fails rather than skips when one is absent, and cross-checks tallies against the round tables.
 #[test]
 fn zeroed_evidence_naming_matches_round_labels_sam() {
     let stamp = "20260101-000000";
@@ -1046,4 +1045,145 @@ fn zeroed_newest_report_wins_and_the_older_stays_unread_sam() {
         );
     }
     std::fs::remove_dir_all(&dir).expect("scratch removed");
+}
+
+/// Row 5's closure gate: seven rounds back one promise, each checked against its own artifact.
+///
+/// The same edit is judged by different oracles (core unit tests, facade tests, the level-0 scenario, the level-1
+/// matrix, the C child, Miri), and a survivor in one battery is not a gap when another battery kills it. So a
+/// round may report a survivor only if a *sibling round's committed report* kills that same edit. Exemptions are
+/// read out of those files rather than hand-written, because a hand-written list goes stale silently: delete the
+/// sibling's test and a hardcoded exemption keeps the row green with nothing left behind it.
+///
+/// `zeroed-miri` is checked separately. Its runner is the Miri driver, not `cargo`, so the recorded command is not
+/// reconstructible from a `Runner` and is instead required to name the driver it actually ran.
+#[test]
+fn zeroed_evidence_closes_row_5_sam() {
+    let root = repo_root();
+    let dir = fibmalloc_sam_tools::evidence::evidence_dir();
+    let committed = |name: &str| -> Option<fibmalloc_sam_tools::evidence::Committed> {
+        let p = fibmalloc_sam_tools::evidence::resolve_report(&dir, name);
+        p.is_file().then(|| {
+            fibmalloc_sam_tools::evidence::parse_report(&std::fs::read_to_string(&p).expect("readable report"))
+        })
+    };
+
+    // Rounds that run through `cargo`, each with the runner that swept it.
+    let core = mutate::Runner::default();
+    let facade = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() };
+    let edge = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("uc10_calloc_matrix_sam");
+    let cargo_rounds: &[(&mutate::Round, mutate::Runner)] = &[
+        (&zeroed::ZEROED, core.clone()),
+        (&zeroed::ZEROED_CORE_MATRIX, core.clone()),
+        (&zeroed::ZEROED_SCENARIO, core.clone()),
+        (&zeroed::ZEROED_WIDTH_CORE, core.clone()),
+        (&zeroed::ZEROED_FACADE, facade),
+        (&zeroed::ZEROED_EDGE, edge),
+    ];
+
+    // Kills per round, taken from the files, so the exemption below is evidence and not assertion.
+    let kills: Vec<Vec<String>> = cargo_rounds
+        .iter()
+        .map(|(r, _)| {
+            committed(r.name)
+                .unwrap_or_default()
+                .verdicts
+                .iter()
+                .filter(|(_, s, _)| fibmalloc_sam_tools::evidence::Committed::is_kill(s))
+                .map(|(n, _, _)| n.clone())
+                .collect()
+        })
+        .collect();
+
+    let mut union_seen: Vec<String> = Vec::new();
+    let mut union_killed: Vec<String> = Vec::new();
+    let mut absorb = |ev: &fibmalloc_sam_tools::evidence::Committed| {
+        for (n, s, _) in &ev.verdicts {
+            if !union_seen.iter().any(|x| x == n) {
+                union_seen.push(n.clone());
+            }
+            if fibmalloc_sam_tools::evidence::Committed::is_kill(s) && !union_killed.iter().any(|x| x == n) {
+                union_killed.push(n.clone());
+            }
+        }
+    };
+
+    for (i, (r, runner)) in cargo_rounds.iter().enumerate() {
+        let ev = match committed(r.name) {
+            Some(ev) => ev,
+            None => {
+                assert!(
+                    mutate::full_sweeps_enabled(),
+                    "no committed report at {}: row 5 cites round {:?} and nothing on disk records it. Run \
+                     FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_zeroed_sam -- \
+                     --test-threads=1, which writes evidence-sam/, then commit the reports.",
+                    fibmalloc_sam_tools::evidence::resolve_report(&dir, r.name).display(),
+                    r.name
+                );
+                return; // a sweep in this process is about to write it
+            }
+        };
+        // Excuse this round's survivors only where a sibling round's file kills the same edit.
+        let allow: Vec<&str> = ev
+            .survivor_names()
+            .into_iter()
+            .filter(|n| kills.iter().enumerate().any(|(j, ks)| j != i && ks.iter().any(|k| k == *n)))
+            .collect();
+        let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
+        let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+        id_files.sort_unstable();
+        id_files.dedup();
+        let checked = fibmalloc_sam_tools::evidence::gate(
+            r.name,
+            r.mutants.len(),
+            &fibmalloc_sam_tools::evidence::table_of(r.mutants),
+            &allow,
+            &root,
+            &id_files,
+            &runner.pkg,
+            runner.lib,
+            &runner.extra,
+            &format!("cargo {}", runner.args(&filters).join(" ")),
+            &[],
+        );
+        absorb(&checked);
+    }
+
+    // Miri: identity and tally, command required to name the driver.
+    match committed(zeroed::ZEROED_MIRI.name) {
+        Some(ev) => {
+            assert!(
+                ev.command.contains("miri"),
+                "the miri report's command does not name the driver: {:?}",
+                ev.command
+            );
+            let problems = fibmalloc_sam_tools::evidence::closure_problems(
+                &ev,
+                zeroed::ZEROED_MIRI.name,
+                &fibmalloc_sam_tools::evidence::table_of(zeroed::ZEROED_MIRI.mutants),
+                &[],
+                &root,
+                &zeroed::ZEROED_MIRI.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+            );
+            assert!(
+                problems.is_empty(),
+                "the miri report does not close its part of row 5:\n{}",
+                problems.join("\n")
+            );
+            absorb(&ev);
+        }
+        None => assert!(
+            mutate::full_sweeps_enabled(),
+            "no committed miri report for row 5"
+        ),
+    }
+
+    // The row's claim: 25 sweeps over 13 distinct edits, each killed by at least one battery.
+    assert_eq!(union_seen.len(), 13, "distinct zeroed edits: {union_seen:?}");
+    let uncovered: Vec<&String> = union_seen.iter().filter(|n| !union_killed.contains(n)).collect();
+    assert!(
+        uncovered.is_empty(),
+        "row 5 cannot close: {uncovered:?} survive every battery that swept them"
+    );
 }

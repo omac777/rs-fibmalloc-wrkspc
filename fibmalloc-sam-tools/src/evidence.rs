@@ -646,6 +646,85 @@ pub fn test_target_of(extra: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// The `(name, labelled_equivalent)` pairs a closure gate needs, read straight off a round's own table.
+///
+/// This exists so a gate cannot pass a hand-copied list that drifted from the round it claims to check: the
+/// equivalence flags come from the same `Mutant` values the sweep applied, so adding an edit or relabelling one
+/// changes the gate's input automatically. If it did not, editing a table to make a gate green would be as easy
+/// as editing an assertion.
+pub fn table_of(mutants: &[crate::mutate::Mutant]) -> Vec<(&'static str, bool)> {
+    mutants.iter().map(|m| (m.name, m.labels.equiv)).collect()
+}
+
+/// One tier's committed-report check, shared by every row gate so the five cannot drift apart.
+///
+/// Returns the parsed report for the caller to assert its own headline numbers against. Fails closed on an
+/// absent file (which is the point: rows 1-6 read `B = 100` with no report on disk at all) unless
+/// `FIBMALLOC_MUTATE_FULL` is set, in which case the sweep running in this same process is about to write it.
+///
+/// `extra_identity` lets a tier add files the run depends on that the runner cannot name by itself, the way row
+/// 12 lists its C child probes.
+pub fn gate(
+    round: &str,
+    total: usize,
+    table: &[(&str, bool)],
+    allow_survivors: &[&str],
+    root: &Path,
+    mutated_files: &[&str],
+    runner_pkg: &str,
+    runner_lib: bool,
+    runner_extra: &[String],
+    expected_command: &str,
+    extra_identity: &[&str],
+) -> Committed {
+    let path = resolve_report(&evidence_dir(), round);
+    if !path.is_file() {
+        assert!(
+            crate::mutate::full_sweeps_enabled(),
+            "no committed report at {}: the row cites {total} sweeps for round {round:?} and nothing on disk \
+             records them. Run FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test <tier> -- \
+             --test-threads=1, which writes evidence-sam/{round}-<UTC stamp>.txt, then commit it. A silent \
+             skip here is a green that measures nothing on a fresh clone.",
+            path.display()
+        );
+        eprintln!("skipped: FIBMALLOC_MUTATE_FULL is set, so this run writes {round}'s report");
+        return Committed::default();
+    }
+    let text = std::fs::read_to_string(&path).expect("readable report");
+    let ev = parse_report(&text);
+
+    // The command is reconstructed from the round and runner rather than copied out of the file, so a report
+    // recorded against different filters, a different package, or a different target is rejected here instead
+    // of being trusted because it has the right round name.
+    assert_eq!(
+        ev.command, expected_command,
+        "{}: recorded command is not this round's sweep command",
+        path.display()
+    );
+
+    let mut id_files: Vec<&str> = mutated_files.to_vec();
+    let batteries = battery_files(root, runner_pkg, runner_lib, test_target_of(runner_extra), mutated_files);
+    id_files.extend(batteries.iter().map(String::as_str));
+    id_files.extend(extra_identity.iter().copied());
+    id_files.sort_unstable();
+    id_files.dedup();
+    assert!(
+        id_files.len() > mutated_files.len(),
+        "{}: identity covers only the mutated file, so a report would still verify after its assertions were \
+         deleted - derived battery files: {batteries:?}",
+        path.display()
+    );
+
+    let problems = closure_problems(&ev, round, table, allow_survivors, root, &id_files);
+    assert!(
+        problems.is_empty(),
+        "{}: the committed {round} report does not close its row:\n{}",
+        path.display(),
+        problems.join("\n")
+    );
+    ev
+}
+
 /// Write a labelled, deliberately-superseded run and return the path used.
 ///
 /// The companion to [`labelled_path`], and it exists for the same reason [`write_unique`] does: a tier that builds

@@ -617,3 +617,37 @@ fn read_call_args(chars: &[char], mut j: usize) -> (Vec<String>, usize) {
     args.push(cur.trim().to_string());
     (args, j)
 }
+
+/// Row 1's closure gate: the committed report must say the row closes, or the row does not close.
+///
+/// Row 1 has read `B = 100` on a sweep whose output went to stderr, so nothing on disk could distinguish 13
+/// kills from none. This reads the artifact the dashboard cites and requires: the round and command to match
+/// what this tier would run, tree identity over the mutated file *and* the battery that judged it, the tally to
+/// agree with the table, `bad=0`/`skipped=0`/`masked=0`/`restored=yes`, and every survivor to be a labelled
+/// equivalence rather than a hole. An absent report fails rather than skipping, unless a sweep is running in
+/// this process and is about to write one.
+#[test]
+fn alloc_evidence_closes_row_1_sam() {
+    let runner = mutate::Runner::default();
+    let filters: Vec<String> = alloc::ALLOC.filters.iter().map(|s| (*s).to_string()).collect();
+    let ev = fibmalloc_sam_tools::evidence::gate(
+        alloc::ALLOC.name,
+        alloc::TOTAL,
+        &fibmalloc_sam_tools::evidence::table_of(alloc::ALLOC.mutants),
+        &[],
+        &repo_root(),
+        &alloc::ALLOC.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        &runner.pkg,
+        runner.lib,
+        &runner.extra,
+        &format!("cargo {}", runner.args(&filters).join(" ")),
+        &[],
+    );
+    if ev.round.is_empty() {
+        return; // skipped: the sweep in this run writes the report
+    }
+    // The row's own headline, restated so a re-sweep that changes the number fails here, not only in prose.
+    // 13 of 14 killed; the survivor is `zero arm extent`, proved equivalent by the arm's precondition (`n == 0`,
+    // so `Chunk { len: n }` and `Chunk::EMPTY` are the same value) rather than by a run that agreed.
+    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (13, 1, 0, 1));
+}
