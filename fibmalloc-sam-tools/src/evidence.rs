@@ -599,41 +599,45 @@ pub fn closure_problems(
     p
 }
 
-/// The oracle files that judge a round, derived from how it was run and what it asked for.
+/// The oracle files that judge a round, derived from how it was run and what it asked for, plus the
+/// files the round edits.
 ///
-/// Row 12 found this the hard way: two sweeps of different probe sets stamped the same `fibmalloc-abi/src/lib.rs`
-/// hash and so looked identical, because identity covered only the mutated artifact. A verdict is produced by the
-/// oracle as much as the code under test - delete the assertion and a real kill becomes a survivor while every
-/// hash of the mutated file still matches.
+/// Row 12 found this the hard way: two sweeps of different probe sets stamped the same
+/// `fibmalloc-abi/src/lib.rs` hash and so looked identical, because identity covered only the mutated
+/// artifact. A verdict is produced by the oracle as much as the code under test - delete the assertion
+/// and a real kill becomes a survivor while every hash of the mutated file still matches.
 ///
-/// The set is derived, not hand-listed per round, so a tier cannot forget to declare its battery. Derivation uses
-/// the runner's shape and the round's libtest filters:
+/// The set is derived, not hand-listed per round, so a tier cannot forget to declare its battery.
+/// Derivation reads the whole `Runner`, not a hand-picked triple, because the two facts that decide the
+/// answer (`--lib` and the `--test` list) sit in different fields and a caller passing one without the
+/// other gets a quietly smaller oracle set. The rules, checked against cargo's own behaviour:
 ///
-/// - `--test <name>` runs exactly one harness, so `<pkg>/tests/<name>.rs` is the oracle;
-/// - a run without `--test` compiles the package's unit tests plus every integration harness, so the candidates
-///   are `<pkg>/src/**/*.rs` and `<pkg>/tests/*.rs`;
-/// - a candidate is kept only if it *defines* a function whose name begins with one of the filters. A substring
-///   test over-selects: filter text appears in prose, in comments and in helper names, and a file that mentions a
-///   test does not run it. `fn <filter...` is what makes a file the place the witness lives;
+/// - cargo unions target filters rather than letting a later one replace an earlier one. `--lib --test x`
+///   runs the library's unit tests *and* harness `x`, and `--test x --test y` runs both harnesses. A
+///   derivation that read only the first target, or that treated any `--test` as excluding `--lib`, hid
+///   an oracle that judged the edit; the report then claimed kills with no hashed evidence behind them;
+/// - a run with no target filter at all compiles every test target in the package, so candidates are
+///   `<pkg>/src/**/*.rs` and `<pkg>/tests/*.rs`;
+/// - a candidate is kept only if it *defines* a function whose name begins with one of the filters. A
+///   substring test over-selects: filter text appears in prose, in comments and in helper names, and a
+///   file that mentions a test does not run it. `fn <filter...` is what makes a file the witness;
 /// - the mutated files are always kept, because a report should not verify against bytes it did not edit.
 ///
-/// Where the oracle and the mutated file are the same file - a round that edits a crate whose unit tests live in
-/// that crate's own `lib.rs` - the union is legitimately one entry, which is why the caller's check that identity
-/// covers more than the mutated file has to compare sets rather than counts.
+/// Where the oracle and the mutated file are the same file - a round that edits a crate whose unit tests
+/// live in that crate's own `lib.rs` - the union is legitimately one entry, which is why a caller's check
+/// that identity covers more than the mutated file has to compare sets rather than counts.
 ///
-/// Missing paths are dropped rather than reported as `unknown`: inventing a line for a witness that does not
-/// exist would make the gate claim coverage that is not there, and a path no blob can hash would keep every
-/// report for the round permanently stale.
+/// Missing paths are dropped rather than reported as `unknown`: inventing a line for a witness that does
+/// not exist would make the gate claim coverage that is not there, and a path no blob can hash would keep
+/// every report for the round permanently stale.
 pub fn battery_files(
     root: &Path,
-    pkg: &str,
-    lib: bool,
-    test_target: Option<&str>,
+    runner: &crate::mutate::Runner,
     mutated: &[&str],
     filters: &[&str],
 ) -> Vec<String> {
     let mut out: Vec<String> = mutated.iter().map(|m| (*m).to_string()).collect();
-    out.extend(witness_files(root, pkg, lib, test_target, filters));
+    out.extend(witness_files(root, runner, filters));
     out.sort();
     out.dedup();
     out
@@ -647,37 +651,37 @@ pub fn battery_files(
 /// rows 1-6 unclosable.
 pub fn witness_files(
     root: &Path,
-    pkg: &str,
-    lib: bool,
-    test_target: Option<&str>,
+    runner: &crate::mutate::Runner,
     filters: &[&str],
 ) -> Vec<String> {
-    let mut candidates: Vec<String> = match test_target {
-        Some(t) => vec![format!("{pkg}/tests/{t}.rs")],
-        None => {
-            let mut c = Vec::new();
-            collect_rs(root, &root.join(pkg).join("src"), &mut c);
-            c
+    let pkg = runner.pkg.as_str();
+    let targets = test_targets_of(&runner.extra);
+    let mut candidates: Vec<String> = Vec::new();
+    // The unit tests are in scope when `--lib` was asked for, or when no `--test` narrows the run at all
+    // (a plain `cargo test -p pkg` builds every target). Naming a harness does not withdraw `--lib`.
+    if targets.is_empty() || runner.lib {
+        collect_rs(root, &root.join(pkg).join("src"), &mut candidates);
+    }
+    if targets.is_empty() {
+        // No `--test`: a bare run includes every harness, but `--lib` on its own includes none of them.
+        if !runner.lib {
+            let mut tests: Vec<String> = std::fs::read_dir(root.join(pkg).join("tests"))
+                .map(|rd| {
+                    rd.flatten()
+                        .filter_map(|e| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .strip_suffix(".rs")
+                                .map(|s| format!("{pkg}/tests/{s}.rs"))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            tests.sort();
+            candidates.extend(tests);
         }
-    };
-    // A `--lib` run executes the crate's unit tests and nothing else, so its integration harnesses never judged
-    // the edit and must not be claimed as oracles. Without `--lib` and without `--test`, cargo runs every target
-    // in the package, so `tests/*.rs` is in scope too.
-    if !lib && test_target.is_none() {
-        let mut tests: Vec<String> = std::fs::read_dir(root.join(pkg).join("tests"))
-            .map(|rd| {
-                rd.flatten()
-                    .filter_map(|e| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .strip_suffix(".rs")
-                            .map(|s| format!("{pkg}/tests/{s}.rs"))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        tests.sort();
-        candidates.extend(tests);
+    } else {
+        candidates.extend(targets.iter().map(|t| format!("{pkg}/tests/{t}.rs")));
     }
     let mut hits: Vec<String> = Vec::new();
     for c in &candidates {
@@ -755,6 +759,65 @@ pub fn test_target_of(extra: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// Every `--test` target a runner was pointed at, in the order given.
+///
+/// Plural because `Runner::with_target` pushes and a round may name two harnesses so both judge the same
+/// edit (`galloc-crust` runs its release battery and the global-allocator test, `usage-route` the child
+/// and the process-wide allocator). Reading only the first pair would credit a kill to an oracle the
+/// report does not hash.
+pub fn test_targets_of(extra: &[String]) -> Vec<&str> {
+    extra
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| *a == "--test")
+        .filter_map(|(i, _)| extra.get(i + 1).map(String::as_str))
+        .collect()
+}
+
+/// The files a round's report must content-address: what it edits, what judged it, and anything else
+/// the run depended on that no runner field can name.
+///
+/// One derivation, called by the writer and by the gate, so the two cannot disagree about what the
+/// sweep covered. When they did - a tier hashing only its `FileSpec` paths while its verdicts came
+/// from an integration harness elsewhere - the identity block proved the source was current and said
+/// nothing about the battery that produced the kills, which is the hole rows 7, 8, 9, 11 and 13 had:
+/// deleting that harness left every gate green.
+///
+/// A round whose filters resolve to no file is not failed here. That is a real state, not an error:
+/// a unit battery can live inside the very file being edited, and an equivalence round may judge
+/// through a helper no libtest filter names. The gate still insists at least one witness or one
+/// extra file exists, so a report tied to *nothing* that asserts anything stays rejected.
+pub fn identity_files(
+    root: &Path,
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    extra: &[&str],
+) -> Vec<String> {
+    let mutated: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    let filters: Vec<&str> = r.filters.to_vec();
+    let mut out = battery_files(root, runner, &mutated, &filters);
+    for e in extra {
+        if !out.iter().any(|p| p == e) {
+            out.push((*e).to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `tree:`/`source:` lines for [`identity_files`], in sorted order.
+pub fn round_identity(
+    root: &Path,
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    extra: &[&str],
+) -> String {
+    let files = identity_files(root, r, runner, extra);
+    let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    tree_identity(root, &refs)
+}
+
 /// The `(name, labelled_equivalent)` pairs a closure gate needs, read straight off a round's own table.
 ///
 /// This exists so a gate cannot pass a hand-copied list that drifted from the round it claims to check: the
@@ -790,7 +853,6 @@ pub fn gate(
     let round = r.name;
     let table = table_of(r.mutants);
     let total = r.mutants.len();
-    let mutated_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
     let filters: Vec<&str> = r.filters.to_vec();
 
     let path = resolve_report(&evidence_dir(), round);
@@ -823,16 +885,11 @@ pub fn gate(
         path.display()
     );
 
-    // A `--lib` run executes the crate's unit tests and nothing else: it never starts an integration harness. So
-    // a report whose filters resolve to a file outside the mutated crate is claiming kills no command in it ran,
-    // and one whose filters resolve nowhere has no link to an assertion at all.
-    let witnesses = witness_files(
-        root,
-        &runner.pkg,
-        runner.lib,
-        test_target_of(&runner.extra),
-        &filters,
-    );
+    // A witness set that resolves to nothing is the shape a report has when its battery was deleted: the
+    // source hashes still match, every verdict row is present, and no assertion on disk produced any of it.
+    // A round whose oracle *is* the file it edits is legitimate and still has a witness, so this rejects
+    // only the case where the filters name no test anywhere the command could have run.
+    let witnesses = witness_files(root, runner, &filters);
     assert!(
         !witnesses.is_empty() || !extra_identity.is_empty(),
         "{}: nothing in this round's identity defines a test its filters name ({filters:?}), so the report's \
@@ -841,21 +898,10 @@ pub fn gate(
         path.display()
     );
 
-    let batteries = battery_files(
-        root,
-        &runner.pkg,
-        runner.lib,
-        test_target_of(&runner.extra),
-        &mutated_files,
-        &filters,
-    );
-    let mut id_files: Vec<&str> = mutated_files.clone();
-    id_files.extend(batteries.iter().map(String::as_str));
-    id_files.extend(extra_identity.iter().copied());
-    id_files.sort_unstable();
-    id_files.dedup();
+    let id_files = identity_files(root, r, runner, extra_identity);
+    let refs: Vec<&str> = id_files.iter().map(String::as_str).collect();
 
-    let problems = closure_problems(&ev, round, &table, allow_survivors, root, &id_files);
+    let problems = closure_problems(&ev, round, &table, allow_survivors, root, &refs);
     assert!(
         problems.is_empty(),
         "{}: the committed {round} report does not close its row:\n{}",
@@ -1069,7 +1115,7 @@ mod evidence_test {
 
         // The core rounds: a `--lib` run over `arena.rs` filtered on `push_zeroed_`, whose witness is defined in
         // the sibling module, which is what a libtest run of that package compiles in.
-        let core = battery_files(&root, "fibmalloc-core", true, None, &arena, &["push_zeroed_"]);
+        let core = battery_files(&root, &lib_runner("fibmalloc-core", true), &arena, &["push_zeroed_"]);
         assert!(
             core.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "the file holding the assertions must be hashed: {core:?}"
@@ -1077,7 +1123,7 @@ mod evidence_test {
 
         // A filter matches a definition, not a mention. `release_` names tests in several modules of the core
         // crate, so all of them are oracles; a file that merely discusses one in a comment is not.
-        let free = battery_files(&root, "fibmalloc-core", true, None, &arena, &["release_", "pop_"]);
+        let free = battery_files(&root, &lib_runner("fibmalloc-core", true), &arena, &["release_", "pop_"]);
         assert!(
             free.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "{free:?}"
@@ -1087,12 +1133,10 @@ mod evidence_test {
             "a file that only mentions the test name is not the file that runs it: {free:?}"
         );
 
-        // An integration target resolves to exactly that harness.
+        // An integration target resolves to that harness, and no other harness.
         let one = battery_files(
             &root,
-            "fibmalloc",
-            false,
-            Some("uc10_calloc_matrix_sam"),
+            &lib_runner("fibmalloc", false).with_target("uc10_calloc_matrix_sam"),
             &arena,
             &["every_rung", "mass_calloc"],
         );
@@ -1102,11 +1146,67 @@ mod evidence_test {
         );
         assert!(
             one.iter().filter(|p| p.starts_with("fibmalloc/tests/")).count() == 1,
-            "a `--test` run executes one harness, so the others must not be claimed as oracles: {one:?}"
+            "one named harness means one oracle file: {one:?}"
         );
 
-        // A `--lib` run with no `--test` also sweeps the integration harnesses that define a filtered test.
-        let all = battery_files(&root, "fibmalloc", false, None, &["fibmalloc/src/lib.rs"], &["mass_calloc"]);
+        // cargo unions target filters, it does not let the last one win. A `--lib` run that also names a
+        // harness - `usage-facade` does exactly this - executes the unit tests *and* that harness, so each
+        // is an oracle for its own filter. The derivation used to drop `src/` whenever a target was named,
+        // which left unit-test kills with nothing hashed behind them. `witness_files` is queried here rather
+        // than `battery_files` because the mutated file would otherwise satisfy the assertion by itself.
+        let union_runner = lib_runner("fibmalloc", true).with_target("facade_surface_sam");
+        let unit_side = witness_files(&root, &union_runner, &["interior_pointers_are_not_blocks"]);
+        assert!(
+            unit_side.iter().any(|p| p.starts_with("fibmalloc/src/")),
+            "`--lib --test x` still runs the unit tests, so their file must be hashed: {unit_side:?}"
+        );
+        let harness_side =
+            witness_files(&root, &union_runner, &["is_ours_refuses_wild_pointers_without_reading_them"]);
+        assert!(
+            harness_side.iter().any(|p| p == "fibmalloc/tests/facade_surface_sam.rs"),
+            "and the named harness judged the same edit: {harness_side:?}"
+        );
+        let both = battery_files(&root, &union_runner, &["fibmalloc/src/lib.rs"], &[
+            "interior_pointers_are_not_blocks",
+            "is_ours_refuses_wild_pointers_without_reading_them",
+        ]);
+        assert!(
+            both.iter().any(|p| p == "fibmalloc/tests/facade_surface_sam.rs")
+                && both.iter().any(|p| p == "fibmalloc/src/lib.rs"),
+            "the union is what a report records: {both:?}"
+        );
+
+        // Two `--test`s run two harnesses. `galloc-crust` names both, and its filters genuinely split
+        // across them: the release witnesses are in one file, `the_global_allocator_is_actually_ours` in the
+        // other. Crediting a kill to the second harness while hashing only the first is the same hole as
+        // dropping `src/`, in a different shape.
+        let two = battery_files(
+            &root,
+            &lib_runner("fibmalloc", false)
+                .with_target("galloc_release_sam")
+                .with_target("global_allocator_sam"),
+            &["fibmalloc/src/lib.rs"],
+            &[
+                "a_trait_free_ends_the_blocks_liveness",
+                "the_global_allocator_is_actually_ours",
+            ],
+        );
+        assert!(
+            two.iter().any(|p| p == "fibmalloc/tests/galloc_release_sam.rs"),
+            "{two:?}"
+        );
+        assert!(
+            two.iter().any(|p| p == "fibmalloc/tests/global_allocator_sam.rs"),
+            "both named harnesses must be hashed, not just the first: {two:?}"
+        );
+
+        // A run with no target filter sweeps the integration harnesses that define a filtered test.
+        let all = battery_files(
+            &root,
+            &lib_runner("fibmalloc", false),
+            &["fibmalloc/src/lib.rs"],
+            &["mass_calloc"],
+        );
         assert!(
             all.iter().any(|p| p == "fibmalloc/tests/uc10_calloc_matrix_sam.rs"),
             "the harnesses a plain `cargo test -p fibmalloc` runs must be hashed: {all:?}"
@@ -1114,7 +1214,12 @@ mod evidence_test {
 
         // Nonexistent and unmatched paths are dropped rather than recorded as `unknown`: a filter no file
         // defines has no witness to hash, and claiming one would be a false coverage assertion.
-        let bare = battery_files(&root, "fibmalloc-core", false, None, &["fibmalloc-core/src/topology.rs"], &[]);
+        let bare = battery_files(
+            &root,
+            &lib_runner("fibmalloc-core", false),
+            &["fibmalloc-core/src/topology.rs"],
+            &[],
+        );
         assert!(
             bare.iter().all(|p| root.join(p).is_file()),
             "only existing paths may be listed: {bare:?}"
@@ -1124,9 +1229,7 @@ mod evidence_test {
         // fail-closed direction.
         let ghost = battery_files(
             &root,
-            "fibmalloc-core",
-            false,
-            Some("no_such_target_sam"),
+            &lib_runner("fibmalloc-core", false).with_target("no_such_target_sam"),
             &["fibmalloc-core/src/arena.rs"],
             &["no_such_test_at_all_sam"],
         );
@@ -1134,8 +1237,18 @@ mod evidence_test {
 
         // `witness_files` is the same query with the mutated files taken back out, which is what lets the gate
         // tell "the witness is this file" from "no file defines these filters".
-        let none = witness_files(&root, "fibmalloc-core", true, None, &["no_such_test_at_all_sam"]);
+        let none = witness_files(&root, &lib_runner("fibmalloc-core", true), &["no_such_test_at_all_sam"]);
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// A runner with no profile flags, so a target test asserts on target selection alone.
+    fn lib_runner(pkg: &str, lib: bool) -> crate::mutate::Runner {
+        crate::mutate::Runner {
+            program: "cargo".to_string(),
+            pkg: pkg.to_string(),
+            lib,
+            extra: Vec::new(),
+        }
     }
 
     /// Filters are recovered from the recorded command, which is the one artefact both sides read.
@@ -1148,18 +1261,24 @@ mod evidence_test {
         assert!(filters_of("cargo test -p fibmalloc-core --lib").is_empty());
     }
 
-    /// `Runner` hides the target inside `extra`, so a reader needs one agreed way to pull it back out.
+    /// `Runner` hides its targets inside `extra`, so a reader needs one agreed way to pull them back out.
     #[test]
-    fn test_target_of_reads_the_pair_runner_stores_sam() {
-        let v: Vec<String> = ["--profile", "test", "--test", "uc11_aligned_sam"]
+    fn test_targets_of_reads_every_pair_runner_stores_sam() {
+        let one: Vec<String> = ["--profile", "test", "--test", "uc11_aligned_sam"]
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(test_target_of(&v), Some("uc11_aligned_sam"));
-        assert_eq!(test_target_of(&[]), None);
+        assert_eq!(test_targets_of(&one), vec!["uc11_aligned_sam"]);
+        assert_eq!(test_targets_of(&[]), Vec::<&str>::new());
         // A trailing `--test` with no name must not index past the end.
         let dangling: Vec<String> = vec!["--test".to_string()];
-        assert_eq!(test_target_of(&dangling), None);
+        assert_eq!(test_targets_of(&dangling), Vec::<&str>::new());
+        // Two targets, both returned, in order: a round may name two harnesses on purpose.
+        let two: Vec<String> = ["--test", "a_sam", "--no-fail-fast", "--test", "b_sam"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(test_targets_of(&two), vec!["a_sam", "b_sam"]);
     }
 
     #[test]

@@ -2958,7 +2958,6 @@ impl Backend for Scripted {
 
 /// Checks over the sweep machinery itself, kept with the code it guards.
 mod sweep_lease_test {
-    use std::path::{Path, PathBuf};
 
     /// Every sweep tier must claim the tree through the `SweepLease` defined here.
     ///
@@ -2976,6 +2975,7 @@ mod sweep_lease_test {
     /// same reason.
     #[test]
     fn no_tier_reimplements_the_sweep_lease_sam() {
+        use std::path::{Path, PathBuf};
         let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
         let entries: Vec<PathBuf> = std::fs::read_dir(&tests_dir)
             .expect("tests dir")

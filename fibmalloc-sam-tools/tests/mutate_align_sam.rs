@@ -686,26 +686,16 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
     // The oracle's bytes matter as much as the mutated file's. Row 12 hit the opposite case: two sweeps with
     // different probe sets stamped the same `fibmalloc-abi/src/lib.rs` hash, so identity could not tell them
     // apart - a verdict is produced by the test file as much as the code under test, and dropping an assertion
-    // turns a real kill into a survivor while every hash of the mutated file still matches. Derived from the
-    // runner (package, `--lib`, `--test` target) plus each mutated file's `_test` sibling, so a tier cannot
-    // forget to list its battery by hand.
-    let batteries = fibmalloc_sam_tools::evidence::battery_files(
+    // turns a real kill into a survivor while every hash of the mutated file still matches.
+    //
+    // One derivation for both sides of the evidence: the edited files plus the batteries that could have
+    // judged them, read off the round and the runner the sweep actually used. The gate calls the same
+    // function, so a report cannot hash a different set of files from the one its verdicts depend on.
+    s.push_str(&fibmalloc_sam_tools::evidence::round_identity(
         &repo_root(),
-        &runner.pkg,
-        runner.lib,
-        fibmalloc_sam_tools::evidence::test_target_of(&runner.extra),
-        &r.files.iter().map(|f| f.path).collect::<Vec<_>>(),
-        // The round's own filters are the query, so the oracle set is the set of files that define a test the
-        // sweep asked libtest to run. The gate re-derives them from the recorded command, which is the same list.
-        r.filters,
-    );
-    let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
-    id_files.extend(batteries.iter().map(String::as_str));
-    id_files.sort_unstable();
-    id_files.dedup();
-    s.push_str(&fibmalloc_sam_tools::evidence::tree_identity(
-        &repo_root(),
-        &id_files,
+        r,
+        runner,
+        &[],
     ));
     for row in &report.rows {
         s.push_str(&format!(
