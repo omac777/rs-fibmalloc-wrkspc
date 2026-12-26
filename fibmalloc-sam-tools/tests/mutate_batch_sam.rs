@@ -1784,8 +1784,16 @@ mod tests {
         let mut by_round: BTreeMap<&str, RoundEvidence> = BTreeMap::new();
         let mut missing: Vec<&str> = Vec::new();
         for r in batch::all() {
-            match std::fs::read_to_string(evidence_path(r.name)) {
+            let p = evidence_path(r.name);
+            match std::fs::read_to_string(&p) {
                 Ok(text) => {
+                    fibmalloc_sam_tools::evidence::require_report_identity(
+                        r,
+                        &runner_for(r.name),
+                        &text,
+                        &p,
+                        &repo_root(),
+                    );
                     by_round.insert(r.name, parse_evidence(&text));
                 }
                 Err(_) => missing.push(r.name),
@@ -2118,19 +2126,55 @@ mod tests {
         );
     }
 
+    /// The runner that judges each round, keyed by the round's name.
+    ///
+    /// Shared by the sweeps and by the closure gate. Row 13 built a runner inside each test and recorded no
+    /// identity in its reports, so a gate reading one could not tell which tree it measured, and a verdict
+    /// was attributed to a battery nothing content-addressed. A fresh runner per arm, because `with_target`
+    /// pushes onto `extra` and two arms sharing one value would inherit each other's harness.
+    pub(crate) fn runner_for(name: &str) -> Runner {
+        let core = || Runner {
+            pkg: "fibmalloc-core".to_string(),
+            lib: false,
+            ..Default::default()
+        };
+        match name {
+            "batch-core" => mutate::Runner { lib: true, ..core() },
+            "batch-scenario" => core().with_target("uc14_batch_scenario_sam"),
+            "batch-matrix" => core().with_target("uc14_batch_matrix_sam"),
+            "batch-facade" => Runner {
+                pkg: "fibmalloc".to_string(),
+                lib: false,
+                ..Default::default()
+            }
+            .with_target("batch_family_sam"),
+            _ => Runner::default(),
+        }
+    }
+
     /// The verbatim report plus the header a later verdict needs: the round, the exact command (so a reader can
     /// re-run it), the profile, and one machine-readable verdict line per edit.
     fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) -> String {
         let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
         let mut s = format!(
-            "round: {}\nrunner: cargo {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
+            "round: {}\nrunner: {} {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
             r.name,
+            // The program that actually ran, not the literal `cargo`. Row 13 hardcoded it, so a sweep
+            // driven through a different program would still claim to have been cargo.
+            runner.program,
             runner.args(&filters).join(" "),
             runner.profile(),
             r.filters.len(),
             report.total,
             report.masked
         );
+        // Which bytes the sweep judged, and which batteries judged them.
+        s.push_str(&fibmalloc_sam_tools::evidence::round_identity(
+            &repo_root(),
+            r,
+            runner,
+            &[],
+        ));
         for row in &report.rows {
             s.push_str(&format!(
                 "verdict\t{}\t{}\t{}\n",
@@ -2150,12 +2194,7 @@ mod tests {
     /// row's evidence for why the scenario and matrix batteries exist.
     #[test]
     fn batch_core_full_sweep_sam() {
-        let runner = Runner {
-            pkg: "fibmalloc-core".to_string(),
-            lib: true,
-            ..Default::default()
-        };
-        sweep_round(&batch::BATCH_CORE, &runner, "batch-core");
+        sweep_round(&batch::BATCH_CORE, &runner_for("batch-core"), "batch-core");
     }
 
     /// The level-0 sweep: the same fourteen edits, judged by the UC-14 scenario. The target is named because
@@ -2164,26 +2203,18 @@ mod tests {
     /// binary produced.
     #[test]
     fn batch_scenario_full_sweep_sam() {
-        let runner = Runner {
-            pkg: "fibmalloc-core".to_string(),
-            lib: false,
-            ..Default::default()
-        }
-        .with_target("uc14_batch_scenario_sam");
-        sweep_round(&batch::BATCH_SCENARIO, &runner, "batch-scenario");
+        sweep_round(
+            &batch::BATCH_SCENARIO,
+            &runner_for("batch-scenario"),
+            "batch-scenario",
+        );
     }
 
     /// The level-1 sweep: the same fourteen edits, judged by the UC-14 matrix's nine cells. Every cell is
     /// deterministic (no RSS witness in this row), so the whole nine-cell battery is the filter set.
     #[test]
     fn batch_matrix_full_sweep_sam() {
-        let runner = Runner {
-            pkg: "fibmalloc-core".to_string(),
-            lib: false,
-            ..Default::default()
-        }
-        .with_target("uc14_batch_matrix_sam");
-        sweep_round(&batch::BATCH_MATRIX, &runner, "batch-matrix");
+        sweep_round(&batch::BATCH_MATRIX, &runner_for("batch-matrix"), "batch-matrix");
     }
 
     /// The facade sweep: the ten entry-point edits, judged by the committed batch-family API battery. `--lib` on
@@ -2191,12 +2222,6 @@ mod tests {
     /// the inline module is excluded from the row's credit.
     #[test]
     fn batch_facade_full_sweep_sam() {
-        let runner = Runner {
-            pkg: "fibmalloc".to_string(),
-            lib: false,
-            ..Default::default()
-        }
-        .with_target("batch_family_sam");
-        sweep_round(&batch::BATCH_FACADE, &runner, "batch-facade");
+        sweep_round(&batch::BATCH_FACADE, &runner_for("batch-facade"), "batch-facade");
     }
 }
