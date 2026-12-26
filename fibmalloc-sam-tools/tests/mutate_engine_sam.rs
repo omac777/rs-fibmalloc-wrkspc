@@ -61,7 +61,6 @@ use mutate::{
     full_sweeps_enabled, is_code_line, last_ident, mask_against_baseline, options_from_env,
     parse_fn_sig, profile_args, repo_root, round_selected, rounds_from_env, span_between, sweep,
 };
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -2623,44 +2622,13 @@ fn sweep_lock() -> &'static Mutex<()> {
     L.get_or_init(|| Mutex::new(()))
 }
 
-/// A tree-wide marker so two sweeps cannot share one checkout. Deliberately in the target dir, which is
-/// per-worktree, so it stops siblings in this tree rather than every checkout on the machine.
-struct SweepLease {
-    path: PathBuf,
-}
-
-impl SweepLease {
-    fn acquire(root: &Path) -> Option<Self> {
-        let path = root.join("target/mutate-sweep-sam.lock");
-        if let Some(d) = path.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                let _ = writeln!(
-                    f,
-                    "pid {} holding the mutation sweep lease, acquired {:?}, cwd {:?}",
-                    std::process::id(),
-                    std::time::SystemTime::now(),
-                    std::env::current_dir().unwrap_or_default()
-                );
-                Some(Self { path })
-            }
-            Err(_) => None,
-        }
-    }
-}
-
-impl Drop for SweepLease {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
+/// The live sweep, opt-in.
+///
+/// It takes the shared `mutate::SweepLease` rather than a local copy of the mechanism. The version that used to
+/// live here could not tell a live owner from a dead one: it returned `None` on any existing file, so a sweep
+/// killed by the harness or by `cargo` left a lock that blocked every later sweep until it was deleted by hand.
+/// The shared guard parses the recorded pid, takes over when that process is gone, and refuses to steal a file it
+/// cannot read a pid from, because two sweeps on one tree is worse than a sweep that has to be restarted.
 #[test]
 fn check_full_sweep_sam() {
     // A real sweep rewrites arena.rs between builds and cannot share a tree with another sweep or with a
@@ -2684,8 +2652,8 @@ fn check_full_sweep_sam() {
             .any(|w| w == MUTATED_MARKER),
         "arena.rs already carries a mutation marker; another sweep owns this tree"
     );
-    let lease =
-        SweepLease::acquire(&root).expect("another mutation sweep holds the lease; wait for it");
+    let lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), "engine")
+        .unwrap_or_else(|e| panic!("{e}: these sweeps must not run in parallel"));
     let _guard = sweep_lock().lock().unwrap_or_else(|e| e.into_inner());
 
     let opts = options_from_env();

@@ -2955,3 +2955,71 @@ impl Backend for Scripted {
             .unwrap_or_default())
     }
 }
+
+/// Checks over the sweep machinery itself, kept with the code it guards.
+mod sweep_lease_test {
+    use std::path::{Path, PathBuf};
+
+    /// Every sweep tier must claim the tree through the `SweepLease` defined here.
+    ///
+    /// The engine's own copy of this mechanism used to be local, and it was weaker than the shared one in the way that
+    /// matters: it returned `None` on any existing lock file, so it could not distinguish a live owner from a sweep the
+    /// harness killed. A leaked lock then blocked every later sweep in the worktree until someone deleted the file by
+    /// hand, which is a routine event here because an aborting mutant is a legitimate kill and an aborted test binary
+    /// runs no cleanup. Eleven tier bodies had the same shape written out by hand.
+    ///
+    /// Scanning the sources rather than asserting behaviour, because the failure mode is a tier writing its own copy,
+    /// which is exactly what happened here: this file grew the mechanism, eleven tiers copied the shape by hand, and
+    /// the copies drifted in the direction that leaks a lock on any mid-run failure. A behaviour test cannot catch an
+    /// added duplicate, so this reads the tier sources. The list lives in this module rather than in a tier file so the
+    /// banned literals do not appear inside the set being scanned - `evidence.rs` hosts its own naming scan for the
+    /// same reason.
+    #[test]
+    fn no_tier_reimplements_the_sweep_lease_sam() {
+        let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let entries: Vec<PathBuf> = std::fs::read_dir(&tests_dir)
+            .expect("tests dir")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("mutate_"))
+            })
+            .collect();
+        assert!(entries.len() >= 10, "found {} sweep tiers", entries.len());
+        // Signatures, not prose: a comment about the history of the divergence must not trip the check.
+        let banned = [
+            "struct SweepLease",
+            "impl Drop for SweepLease",
+            "remove_file(&lease)",
+            "let lease = root.join(\"target/mutate-sweep-sam.lock\");",
+        ];
+        let mut users = 0usize;
+        for path in &entries {
+            let src = std::fs::read_to_string(path).expect("tier source readable");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            for b in banned {
+                assert!(
+                    !src.contains(b),
+                    "{name} contains {b:?}. The lease belongs to `mutate::SweepLease`, which releases it in `Drop`, \
+                     reclaims one whose pid is gone, and refuses one it cannot parse; a local copy drifts, and the \
+                     engine's drifted by losing the lock on any mid-run failure"
+                );
+            }
+            if src.contains("mutate-sweep-sam.lock") {
+                users += 1;
+                assert!(
+                    src.contains("SweepLease::acquire"),
+                    "{name} touches the sweep lock without acquiring it through `mutate::SweepLease`"
+                );
+            }
+        }
+        // The point of the scan: the tiers really were converted, not just made warn-free. If a refactor dropped every
+        // lease call this test would still pass on an empty set, so the count is pinned.
+        assert!(
+            users >= 10,
+            "expected at least ten tiers to take the shared sweep lease, found {users}"
+        );
+    }
+
+}
