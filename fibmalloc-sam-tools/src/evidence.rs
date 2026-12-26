@@ -130,7 +130,7 @@ pub fn newest_report(dir: &Path, round: &str) -> Option<PathBuf> {
             if !entry.path().is_file() {
                 continue;
             }
-            if best.as_ref().map_or(true, |b| name.as_str() > b.as_str()) {
+            if best.as_ref().is_none_or(|b| name.as_str() > b.as_str()) {
                 best = Some(name);
             }
         }
@@ -363,7 +363,7 @@ mod evidence_test {
             4,
             "four writers produced a shared name: {paths:?}"
         );
-        assert_eq!(newest_report(&d, "libc-abi").is_some(), true);
+        assert!(newest_report(&d, "libc-abi").is_some());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -371,7 +371,7 @@ mod evidence_test {
     fn report_names_and_paths_are_consistent_sam() {
         let d = Path::new("/nonexistent-sam");
         assert_eq!(
-            report_path(&d, "align-abi", "20261226-010203"),
+            report_path(d, "align-abi", "20261226-010203"),
             d.join("align-abi-20261226-010203.txt")
         );
         assert_eq!(
@@ -524,9 +524,17 @@ mod evidence_test {
             bare.is_empty(),
             "these committed reports have no date-time stamp in their name: {bare:?}"
         );
-        // 4 batch + 5 labelled (4 PRE, 1 FULLBATTERY) + 15 renamed legacy = 24 files, matching
-        // `git ls-files fibmalloc-sam-tools/evidence-sam/ | wc -l`.
-        assert_eq!(stamped, 24, "expected every committed report to be stamped");
+        // A floor, not an exact count. The rule this cell exists to enforce is `bare.is_empty()` above, and an
+        // exact total would make a legitimate re-sweep look like a regression: unique timestamped names exist
+        // so a second run adds a file instead of overwriting one, which means growth here is the mechanism
+        // working. The number only guards against a vacuous pass on an empty or partly-deleted directory.
+        // 26 stamped files as of 2026-12-26: 21 unlabelled sweep reports across 20 rounds, plus 5 labelled
+        // superseded runs. Raise when evidence is
+        // added; never lower it to make a failure go away.
+        assert!(
+            stamped >= 26,
+            "expected at least 26 stamped reports, found {stamped}; either files went missing or the \n             naming rule stopped holding",
+        );
     }
 
     #[test]
@@ -573,10 +581,14 @@ mod evidence_test {
         }
         let mut sweep_reports = 0usize;
         let mut labelled_runs = 0usize;
+        let mut shadowed_older = 0usize;
         let mut seen: Vec<String> = Vec::new();
+        // Round -> that round's newest committed report. Grouping first is what lets this cell tolerate more
+        // than one sweep per round, which the old per-file assertion could not.
+        let mut newest_for: std::collections::HashMap<String, (String, String)> = Default::default();
         for entry in std::fs::read_dir(&dir).expect("evidence dir") {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-            let Some((head, _)) = split(&name) else {
+            let Some((head, stamp)) = split(&name) else {
                 seen.push(format!("unparsed {name}"));
                 continue;
             };
@@ -599,28 +611,73 @@ mod evidence_test {
                     !all_round_names().iter().any(|r| r == head),
                     "a round named {head} exists, so its labelled runs would be addressable evidence"
                 );
-            } else {
-                let got = newest_report(&dir, head).unwrap_or_else(|| {
-                    panic!("committed report {name} did not resolve for round {head}")
-                });
-                assert_eq!(
-                    got.file_name().and_then(|s| s.to_str()).unwrap(),
-                    name.as_str(),
-                    "round {head} selected a file other than its newest report"
-                );
-                sweep_reports += 1;
+                // A labelled run is never what closes a row, so it is not a candidate for the per-round
+                // newest check below.
+                continue;
+            }
+            // Unlabelled: the head is the round. Keep the greatest stamp, which is the newest instant because
+            // the stamp is fixed-width UTC with its fields in descending significance, so byte order and
+            // chronological order agree.
+            match newest_for.get(head) {
+                None => {
+                    newest_for.insert(head.to_string(), (name.clone(), stamp.to_string()));
+                }
+                Some((_, best)) if stamp > best.as_str() => {
+                    *newest_for.get_mut(head).unwrap() = (name.clone(), stamp.to_string());
+                }
+                Some(_) => {}
             }
         }
-        // Every committed report is stamped as of this naming change: 19 unlabelled sweeps (4 batch + 6 usage +
-        // 4 teardown + 5 prewarm) and 5 labelled superseded runs (4 PRE + 1 FULLBATTERY). The counts are
-        // re-derived from the directory above, so they are a drift alarm and not the source of the claim.
-        assert_eq!(
-            sweep_reports, 19,
-            "expected 19 resolvable sweep reports; unrecognised files: {seen:?}"
+        for (round, (newest_name, _)) in &newest_for {
+            let got =
+                newest_report(&dir, round).unwrap_or_else(|| panic!("no report resolves for round {round}"));
+            assert_eq!(
+                got.file_name().and_then(|s| s.to_str()).unwrap(),
+                newest_name.as_str(),
+                "round {round} selected a file other than its newest report"
+            );
+            sweep_reports += 1;
+        }
+        // And every committed report that is NOT its round's newest is provably unread. That is the actual
+        // row-closure hazard: libc-abi has two sweeps on disk, the first recording a prediction the second
+        // corrected, and what must never happen is a checker closing a row on the older artifact. The scratch
+        // tests cover two synthetic files; this covers the real ones.
+        for entry in std::fs::read_dir(&dir).expect("evidence dir") {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            let Some((head, _)) = split(&name) else {
+                continue;
+            };
+            if head.bytes().any(|b| b.is_ascii_uppercase()) || newest_for[head].0 == name {
+                continue;
+            }
+            shadowed_older += 1;
+            assert_ne!(
+                newest_report(&dir, head)
+                    .unwrap()
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap(),
+                name.as_str(),
+                "older report {name} is what a checker would read for round {head}"
+            );
+        }
+        // Floors rather than exact totals, for the same reason as the stamping cell: these rise every time a
+        // lane re-sweeps, which is the intended behaviour. 21 rounds with a stamped report and 5 labelled
+        // superseded runs as of 2026-12-26. 21 unlabelled files group into 20 rounds, because libc-abi
+        // has two sweeps: the first recorded a prediction the second corrected.
+        assert!(
+            sweep_reports >= 20,
+            "expected at least 21 resolvable rounds, saw {sweep_reports}; unrecognised files: {seen:?}"
         );
-        assert_eq!(
-            labelled_runs, 5,
-            "expected 5 labelled superseded runs; saw {labelled_runs}"
+        assert!(
+            labelled_runs >= 5,
+            "expected at least 5 labelled superseded runs, saw {labelled_runs}"
+        );
+        // At least one shadowed older report must exist for the newest-wins rule to be tested against the
+        // real artifacts rather than only against scratch fixtures.
+        assert!(
+            shadowed_older >= 1,
+            "no round has more than one committed sweep, so newest-wins is untested against the artifacts \n             it was written for"
         );
     }
 }
