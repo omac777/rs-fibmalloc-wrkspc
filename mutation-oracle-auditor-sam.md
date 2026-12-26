@@ -125,8 +125,31 @@ sweep with no child timeout; an anchor that occurs twice in a file cannot be sco
 editing the wrong function. Record each in the round table with its **measured** reason.
 Never convert an omission into an `[equiv]` to keep the tally tidy.
 
+Decide the label by which of these is true, and say which in the register:
+
+- **the oracle genuinely cannot see it** - a const-false feature, a guard no caller can reach.
+  This is an equivalence only if the edit changes nothing observable, and then it needs a premise test.
+- **the oracle could see it but does not** - no assertion walks that path. This is a *coverage gap*, and
+  the first move is to write the assertion. Row 13 is the model: deleting push's own `spill_hot()` survived
+  the existing batteries because `take_slot` and `whole` each flush independently, so every route but the
+  cached-slot one still emptied the hot block. The response was a new witness for that one route
+  (`push_spills_a_too_big_hot_block_before_serving_a_cached_slot`) plus a tier that re-reads the
+  full-battery report showing the masking. Zero gaps were registered there, and the row still closed at 100.
+- **a hand probe shows the battery is blind** - record it as a measurement. On row 11, replacing the
+  trait `dealloc` body with a total no-op that leaks every block in the process still gave
+  `9 passed; 0 failed`, because libtest's own traffic never inspects arena state. That is far stronger
+  evidence of a missing witness than any count of untargeted edits.
+
+A registered gap is a real result and it costs the row its breadth column. Rows 7-9 and 13 close with
+no gap register at all (survivors == equivalences, asserted). A row that reports untested paths should
+not be marked as though it closed them. Check the mark against the register before publishing it.
+
 ## 7. Evidence: re-runnable, non-overwriting, machine-read back
 
+- Take the sweep lease before editing the shared tree **at all**, including a one-off hand probe that
+  takes ten seconds. A manual mutation is a sweep of length one: two restores racing on a file neither
+  lane owns for its own row ends with one lane committing the other's mutation. The rule is not
+  "lease for long jobs". Seen 02:59Z, caught only by luck because the other lane was in a different crate.
 - Write each sweep report to a **timestamped** name (`<row>-<round>-YYYYMMDD-HHMMSS.txt`)
   and never to a bare `<round>.txt`. Selecting "newest by digits" keeps legacy and labelled
   files readable while a rerun preserves the iteration it is checking. A rerun that destroys
