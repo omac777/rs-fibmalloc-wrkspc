@@ -225,7 +225,7 @@ skills was not the lever; the precedent files were.
 - Evidence read back by tests: `batch_union_closes_the_row_sam` plus the witness and
   premise checks turned "the tables say X" into a machine-checkable claim, and they are
   the reason items 1-3 were caught at all rather than shipped.
-- Timestamped evidence files (`batch-core-20261226-003608.txt`) with pre-correction runs
+- Timestamped evidence files (`batch-core-NOIDENTITY-20261226-003608.txt`) with pre-correction runs
   kept under a `-PRE-` label. The fix is in `evidence_path`/`write_evidence` in the
   sweep battery. Before this, a rerun destroyed the run it was verifying, which made it
   impossible to show that a label was wrong rather than merely different.

@@ -109,11 +109,11 @@ not from grepping for `fn`, which also counts helper functions and helpers calle
 
 | Battery | Tests | Passes today | Declared as a judge by | Named in committed evidence | Named in docs |
 |---|---|---|---|---|---|
-| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route-20261225-061051.txt` | no |
+| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route-NOIDENTITY-20261225-061051.txt` | no |
 | `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, in `usage-route-*.txt` and `usage-abi-*.txt` | no |
 
 That is the strongest form of this evidence, since it records the command that ran rather than a test's
-recollection of it. `usage-route-20261225-061051.txt` line 3 (the file was renamed with its sweep timestamp
+recollection of it. `usage-route-NOIDENTITY-20261225-061051.txt` line 3 (the file was renamed with its sweep timestamp
 later the same day; content unchanged):
 
 ```text
@@ -177,8 +177,8 @@ collisions.
 ## Checked and cleared: per-round `GAP` lines are not uncaught mutations
 
 The committed reports carry a third flag next to `expected`, and reading it first suggests rows 7-9 are not
-100: `teardown-core-20261225-102629.txt` reports `killed=2 survived=16` with 26 lines ending `GAP`, and
-`usage-scenario-20261225-060952.txt`
+100: `teardown-core-NOIDENTITY-20261225-102629.txt` reports `killed=2 survived=16` with 26 lines ending `GAP`, and
+`usage-scenario-NOIDENTITY-20261225-060952.txt`
 has 14. Those numbers look like a dashboard row passing at 100 while its own evidence files 16 survivors.
 
 They are not, and the reason is in the tier's own doc comment (`mutate_usage_sam.rs:933`):

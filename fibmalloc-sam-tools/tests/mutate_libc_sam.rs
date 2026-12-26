@@ -343,7 +343,7 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
 /// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
-/// split of `libc-abi-20261226-110938.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
+/// split of `libc-abi-20261226-112155.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
 /// 8/1/10 recorded in `libc-abi-NOIDENTITY-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
 /// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
 /// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).
@@ -821,7 +821,10 @@ fn libc_union_closes_against_the_committed_report_sam() {
     // oracle grew, would close the row on verdicts that were never measured against this code. Row 12 is worse than
     // most, because its measurement is produced by the *oracle* as much as by the mutated artifact - a sweep whose
     // probe set changed stamps the same `lib.rs` hash - so the child's own bytes are checked here too.
-    let oracle_files = ["fibmalloc/tests/abi_interpose_sam.rs", "fibmalloc/tests/libc_surface_sam.rs"];
+    let oracle_files = [
+        "fibmalloc/tests/abi_interpose_sam.rs",
+        "fibmalloc/tests/libc_surface_sam.rs",
+    ];
     evidence::require_report_identity_extra(
         &libc::LIBC_ABI,
         &runner_for(libc::LIBC_ABI.name),

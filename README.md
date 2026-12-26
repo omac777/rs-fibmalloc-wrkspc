@@ -56,12 +56,22 @@ was wrong; they are not the evidence for the row. Row 13's `HANDWRITTEN-FULLBATT
 fifth shape: the file that supported "passed the other 425 arena tests" was a pasted terminal transcript that no
 test produced, so `batch_core_masking_control_sam` now measures it - 426 unit tests pass unmutated, exactly one
 fails under the edit, and it is the witness - with `batch_too_big_spill_masking_is_measured_at_full_battery_sam`
-reading the fields the shared writer emits instead of the paste. Rows 7, 8, 9 and 13 are closed the same way rows
+reading the fields the shared writer emits instead of the paste. Two further labels mark records that were displaced
+rather than mis-derived, and a renamed file stays on disk as the history of the measurement: `SUPERSEDED` (an older
+sweep of a round that was swept again) and `DIRTYSOURCE` (row 12, below). Rows 7, 8, 9 and 13 are closed the same way rows
 1-6 are: one `runner_for(name)` shared by each sweep and its gate, `round_identity` stamped by the writer, and
 `require_report_identity` in the gate, which rejects a report with no revision, a round whose filters resolve to no
 test that exists, or any recorded file whose bytes have changed. The gates also re-derive the command from the runner
 rather than trusting a non-empty `cargo:` line, so a report swept against a different package, target or filter set
-is rejected. Row 7: six `usage-*` rounds sweep the 38 distinct
+is rejected. A recorded tree is now also checked against itself: `tree_identity` appends ` (dirty)` when tracked
+content differs from `HEAD`, and `require_committed_tree` rejects a dirty sweep outright, then resolves every
+`source:` line against the commit the report names and requires the same blob. That closes the last way a header
+could lie. Row 12's first re-sweep is the case: it stamped `0788809` while hashing a `libc_surface_sam.rs` that
+only exists in a later commit, so `git show 0788809:fibmalloc/tests/libc_surface_sam.rs` contradicted the file's
+own identity, and every gate passed because hashes were compared only to the working copy, never to the tree
+claimed. The invalidated sweep is kept as `libc-abi-DIRTYSOURCE-20261226-110938.txt`; the row is closed by
+`libc-abi-20261226-112155.txt`, re-swept on a committed tree with identical verdicts, and the naming invariant
+rejects any selectable report that admits a dirty tree. Row 7: six `usage-*` rounds sweep the 38 distinct
 heap-introspection edits against the arena unit tests, the level-0 scenario, the level-1 matrix, the same-process
 facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
 measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
@@ -105,7 +115,7 @@ failed only `push_spills_a_too_big_hot_block_before_serving_a_cached_slot`, beca
 `libc-abi` round (`mutate_rounds_libc.rs`) over 19 distinct ABI edits and 19 sweeps, judged by the preloaded child
 alone (`cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process`) and read back
 by `libc_union_closes_against_the_committed_report_sam`, recorded at
-`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-110938.txt`: measured 17 `KILLED-RUNTIME`, 1 measured
+`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-112155.txt`: measured 17 `KILLED-RUNTIME`, 1 measured
 equivalence, 1 registered coverage gap, `masked = 0`, `bad = 0`, `restored = yes`, tree byte-exact. The first sweep
 of this table, `libc-abi-NOIDENTITY-20261226-023844.txt`, measured 8/1/10; probes §17-§26 of the child closed nine of those ten
 gaps. The equivalence is `free null guard removed`, and its premise is `p01`'s `Allocator::dealloc(std::ptr::null_mut())`,
@@ -134,7 +144,7 @@ it, so no in-process cell can exercise the symbols. B stays ½ until the ten gap
 round is re-swept. After this row the S cell is absent on rows 10 and 14, and B is short on rows 10-12 and 14;
 row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
 for real at the crust altitude, not a preload path, which stays row 12's). Its B is now measured rather than
-awaited: `galloc-crust` kills 10 of 14 and `galloc-inherent` kills 10 of 12 at submodule `2af7dfe`, with six
+awaited: `galloc-crust` kills 14 of 18 and `galloc-inherent` kills 13 of 15 at submodule `f4ae99f`, with six
 survivors registered as gaps in `GALLOC_GAP_NOTES` (in `fibmalloc-sam-tools/tests/mutate_galloc_sam.rs`), each with
 the measured reason it cannot be told apart from correct code.
 Three of those six are value-invisible cost (the zeroed routes clear bytes a fresh anonymous page already holds,

@@ -2085,6 +2085,114 @@ mod evidence_test {
         );
     }
 
+    #[test]
+    #[should_panic(expected = "dirty tree")]
+    fn a_sweep_on_an_uncommitted_tree_is_rejected_sam() {
+        // The report measures real bytes but names a commit that does not hold them, so a
+        // reader cannot rebuild the measurement from the identity it prints.
+        let root = repo_root_for_test();
+        let text = format!(
+            "round: probe\ntree: submodule {} (dirty)\ntree: workspace {}\nsource: fibmalloc/src/lib.rs git {}\n",
+            rev(&root),
+            rev(&root.parent().unwrap()),
+            source_hash(&root, "fibmalloc/src/lib.rs")
+        );
+        require_committed_tree(&text, std::path::Path::new("report.txt"), &root);
+    }
+
+    #[test]
+    #[should_panic(expected = "misattributed")]
+    fn a_clean_claim_the_commit_does_not_support_is_rejected_sam() {
+        // A well-formed sha that is not this repo's history stands in for "the tree you named
+        // does not contain these bytes". Before this check, row 12's report made exactly this
+        // claim and every gate passed, because hashes were only compared to the working copy.
+        let root = repo_root_for_test();
+        let text = format!(
+            "round: probe\ntree: submodule {}\nsource: fibmalloc/src/lib.rs git {}\n",
+            "0".repeat(40),
+            source_hash(&root, "fibmalloc/src/lib.rs")
+        );
+        require_committed_tree(&text, std::path::Path::new("report.txt"), &root);
+    }
+
+    #[test]
+    fn docs_cite_evidence_files_that_exist_sam() {
+        // Renaming a report to supersede it is the whole point of the label scheme, and it silently breaks every
+        // prose citation written before the rename. This happened to row 12 twice in one day: the READMEs still
+        // named `libc-abi-20261226-065815.txt` after it had become `SUPERSEDED`, so the documents pointed at files
+        // that no longer exist. A citation is part of the evidence, so a dangling one is a failure, not a typo.
+        // Synthetic names inside `src/evidence.rs`'s own scratch tests are excluded by scanning docs only.
+        let ws = evidence_dir()
+            .parent()
+            .expect("crate dir")
+            .parent()
+            .expect("workspace root")
+            .to_path_buf();
+        let docs = [
+            "README.md",
+            "EVIDENCE-GAP-AUDIT-sam.md",
+            "API-SPEC-sam.md",
+            "JCODE-PAIN-POINTS-sam.md",
+            "rs-fibmalloc/README.md",
+            "rs-fibmalloc/fibmalloc/README.md",
+        ];
+        // `<round>-<YYYYMMDD-HHMMSS>`, with an optional `-{LABEL}` segment between them. Scanned over bytes so a
+        // multi-byte character in the prose cannot land in the middle of a slice.
+        fn is_name_byte(b: u8) -> bool {
+            b.is_ascii_alphanumeric() || b == b'-'
+        }
+        fn stamps(line: &str) -> Vec<(usize, usize)> {
+            let b = line.as_bytes();
+            let mut hits = Vec::new();
+            let mut i = 1usize;
+            while i + 15 <= b.len() {
+                // SAFETY-free: the window is ASCII digits and '-' by construction of is_sweep_stamp, so the
+                // str::from_utf8 check below is what rules out slicing through a character.
+                if let Ok(win) = std::str::from_utf8(&b[i..i + 15]) {
+                    if b[i - 1] == b'-' && is_sweep_stamp(win) {
+                        // Must not be followed by another name byte, or the "stamp" is the middle of a longer run.
+                        if i + 15 == b.len() || !is_name_byte(b[i + 15]) {
+                            hits.push((i, i + 15));
+                        }
+                    }
+                }
+                i += 1;
+            }
+            hits
+        }
+        let mut dangling: Vec<String> = Vec::new();
+        let mut cited = 0usize;
+        for d in docs {
+            let path = ws.join(d);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (ln, line) in text.lines().enumerate() {
+                let b = line.as_bytes();
+                for (stamp_at, end) in stamps(line) {
+                    // Walk back through the round and any label to the first byte that cannot be part of a name.
+                    let mut start = stamp_at - 1;
+                    while start > 0 && is_name_byte(b[start - 1]) {
+                        start -= 1;
+                    }
+                    let name = &line[start..end];
+                    cited += 1;
+                    if !evidence_dir().join(format!("{name}.txt")).is_file() {
+                        dangling.push(format!("{d}:{} -> {name}", ln + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            cited >= 20,
+            "expected to find citations across the docs, found {cited}; a scan that matches nothing is a \n             vacuous pass"
+        );
+        assert!(
+            dangling.is_empty(),
+            "these docs cite an evidence file that is not on disk: {dangling:?}"
+        );
+    }
+
     /// The tree the tiers judge. Duplicated rather than imported from the engine because `evidence` must not
     /// depend on `mutate`.
     fn repo_root_for_test() -> std::path::PathBuf {
@@ -2420,11 +2528,15 @@ mod evidence_test {
             };
             if !text.contains("tree: submodule") {
                 no_identity.push(name);
+            } else if claimed_tree(&text).is_some_and(|(_, dirty)| dirty) {
+                // A dirty-tree sweep is kept as the record of what was seen, but it is not
+                // reproducible from the commit it names, so it must not be selectable evidence.
+                no_identity.push(format!("{name} (uncommitted tree)"));
             }
         }
         assert!(
             no_identity.is_empty(),
-            "these selectable reports record no tree, so a gate could close a row on evidence it cannot tie to \n             a revision: {no_identity:?}"
+            "these selectable reports are not tied to a reproducible tree, so a gate could close a \n             row on evidence it cannot re-derive from the revision it names: {no_identity:?}"
         );
     }
 }
