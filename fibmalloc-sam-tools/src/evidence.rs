@@ -723,13 +723,23 @@ fn collect_rs(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// True when `text` defines a function whose name starts with one of `filters`.
+/// True when `text` defines a function whose name is one of `filters`.
+///
+/// A libtest filter may be module-qualified (`arena_test::push_reuses_the_hot_slot_...`, or the fully
+/// qualified `arena::arena_test::push_...`), while the source defines the bare `fn push_reuses_...`.
+/// Comparing the whole string against the definition site silently finds nothing, which had dropped
+/// every battery whose round filtered by module path - row 13's `batch-core` among them - so the
+/// oracle set came out empty and a deleted test file went unnoticed.
 fn defines_filter(text: &str, filters: &[&str]) -> bool {
     let mut at = 0usize;
     while let Some(rel) = text[at..].find("fn ") {
         let start = at + rel + 3;
         at = start;
-        if filters.iter().any(|f| !f.is_empty() && text[start..].starts_with(f)) {
+        if filters.iter().any(|f| {
+            // The bare name, i.e. everything after the last `::` in the filter.
+            let name = f.rsplit("::").next().unwrap_or(f);
+            (!name.is_empty()) && text[start..].starts_with(name)
+        }) {
             return true;
         }
     }
@@ -1166,6 +1176,38 @@ mod evidence_test {
             core.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "the file holding the assertions must be hashed: {core:?}"
         );
+
+        // A module-qualified filter names the same test the runner runs. Row 13's `batch-core` round filters on
+        // `arena_test::push_...` while the source defines a bare `fn push_...`, and the comparison used to
+        // match the whole string: the battery dropped out of the identity set, so deleting `arena_test.rs`
+        // would have left the row's gate with nothing to notice.
+        let qualified = battery_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &arena,
+            &["arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine"],
+        );
+        assert!(
+            qualified.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            "a `module::test` filter must resolve to the file defining the test: {qualified:?}"
+        );
+        // Fully qualified, as the engine reports a crashing test name, resolves the same way. A filter whose
+        // last segment matches nothing still resolves to nothing rather than to a file that only mentions it.
+        let fully = witness_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &["arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine"],
+        );
+        assert!(
+            fully.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            "{fully:?}"
+        );
+        let nores = witness_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &["arena_test::no_such_test_defined_anywhere_sam"],
+        );
+        assert!(nores.is_empty(), "an unmatched qualified filter invents no witness: {nores:?}");
 
         // A filter matches a definition, not a mention. `release_` names tests in several modules of the core
         // crate, so all of them are oracles; a file that merely discusses one in a comment is not.

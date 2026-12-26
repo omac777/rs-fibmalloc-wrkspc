@@ -1,0 +1,44 @@
+round: batch-core
+runner: cargo test -p fibmalloc-core --lib -- arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot arena_test::push_takes_a_parked_whole_run_for_a_rank_request arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss arena_test::push_reenters_the_gate_it_narrowed arena_test::hot_pop_accepts_only_the_outstanding_slot arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear arena_test::spill_hot_empties_the_slot_and_clears_hot arena_test::spill_hot_on_an_empty_slot_is_a_no_op
+profile: test(dev)
+filters: 9
+total: 14
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 3b843bf528c9c428df7b809bec22a69fce8910c8
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+verdict	small-tier zero guard dropped	KILLED-RUNTIME	push
+verdict	small-tier bound widened to every size	KILLED-RUNTIME	push
+verdict	hot availability test inverted	KILLED-RUNTIME	push
+verdict	reuse window flipped	KILLED-RUNTIME	push
+verdict	reuse arm forgets to release the slot	KILLED-RUNTIME	push
+verdict	spill on the too-big request dropped	KILLED-RUNTIME	push
+verdict	cached-slot route removed	KILLED-RUNTIME	push
+verdict	empty-magazine guard dropped	KILLED-RUNTIME	push
+verdict	parked-run re-serve guard never taken	KILLED-RUNTIME	push
+verdict	parked-run re-serve bound test deleted	SURVIVED	push
+verdict	whole-tier bound one rung short	SURVIVED	push
+verdict	fall-through tail answers nothing	KILLED-RUNTIME	push
+verdict	class table index granularity halved	KILLED-RUNTIME	push
+verdict	laundering arm forced live	KILLED-RUNTIME	push
+
+KILLED-RUNTIME  small-tier zero guard dropped (line 6764) 1 test(s) failed: arena::arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss
+KILLED-RUNTIME  small-tier bound widened to every size (line 6764) 3 test(s) failed: arena::arena_test::push_reenters_the_gate_it_narrowed, arena::arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss, arena::arena_test::push_takes_a_parked_whole_run_for_a_rank_request
+KILLED-RUNTIME  hot availability test inverted (line 6767) 4 test(s) failed: arena::arena_test::hot_pop_accepts_only_the_outstanding_slot, arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine, arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+KILLED-RUNTIME  reuse window flipped (line 6779) 2 test(s) failed: arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine, arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+KILLED-RUNTIME  reuse arm forgets to release the slot (line 6790) 3 test(s) failed: arena::arena_test::hot_pop_accepts_only_the_outstanding_slot, arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine
+KILLED-RUNTIME  spill on the too-big request dropped (line 6826) 1 test(s) failed: arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+KILLED-RUNTIME  cached-slot route removed (line 6835) 2 test(s) failed: arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine, arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+KILLED-RUNTIME  empty-magazine guard dropped (line 6835) 2 test(s) failed: arena::arena_test::push_reenters_the_gate_it_narrowed, arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine
+KILLED-RUNTIME  parked-run re-serve guard never taken (line 6887) 3 test(s) failed: arena::arena_test::push_reenters_the_gate_it_narrowed, arena::arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss, arena::arena_test::push_takes_a_parked_whole_run_for_a_rank_request
+SURVIVED        parked-run re-serve bound test deleted (line 6887) tests ran, 9 ok expected
+SURVIVED        whole-tier bound one rung short (line 6876) tests ran, 9 ok expected
+KILLED-RUNTIME  fall-through tail answers nothing (line 6906) 3 test(s) failed: arena::arena_test::push_reenters_the_gate_it_narrowed, arena::arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss, arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine
+KILLED-RUNTIME  class table index granularity halved (line 6830) 2 test(s) failed: arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine, arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+KILLED-RUNTIME  laundering arm forced live (line 6752) 7 test(s) failed: arena::arena_test::hot_pop_accepts_only_the_outstanding_slot, arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::push_reenters_the_gate_it_narrowed, arena::arena_test::push_refuses_zero_and_falls_through_on_a_queue_miss, arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine, arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot, arena::arena_test::push_takes_a_parked_whole_run_for_a_rank_request
+
+killed=12 survived=2 bad=0 skipped=0 restored=yes
+equivalences asserted: 2
+kill paths: KILLED-RUNTIME=12 SURVIVED=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 9 ok)
