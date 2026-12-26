@@ -36,7 +36,23 @@ Work the rows in order. Do not mark a row closed before step 7 passes.
 - Sweep the code that changed, and the logic whose failure is expensive, before sweeping for
   its own sake. A mutation score over unchanged code is a poor use of a slow loop.
 
-## 1b. The oracle is the specification, not the implementation
+## 1b. Name which kind of oracle a battery uses
+
+Four kinds. A matrix should say which one each cell uses rather than leaving it implied:
+
+- **Assertion**: the expected value is written down. Cheap, and brittle to an intended change.
+- **Property**: an invariant must hold for all inputs - conservation, idempotence, range. This is what a
+  bounded-memory or all-handles-distinct cell already is, whether or not it is called that.
+- **Differential**: compared against a reference implementation. The C-ABI cells that cross-attribute a
+  failure to the system allocator are differential oracles, and so are the traced-vs-untraced cells.
+- **Metamorphic**: a relation over input transformations, so no expected value is needed at all. `alloc`,
+  `dealloc`, `alloc` of the same size must equal a direct `alloc`; the same path under tracing must match
+  the path untraced.
+
+A battery of assertion oracles alone passes a refactor that changes nothing observable and breaks on one
+that changes something intended. Naming the kind is how you notice the whole suite is one kind.
+
+## 1c. The oracle is the specification, not the implementation
 
 A witness that only restates what the code currently does converts a bug into a guarantee.
 Derive the assertion from the promise (the spec row, the upstream C++ test it came from, the
@@ -139,6 +155,10 @@ Never convert an omission into an `[equiv]` to keep the tally tidy.
 ## 9. Close the row
 
 - Check every number in the docs against the evidence files with a command, not from memory.
+- Copy each published reproduction command and run it. A command that names a nonexistent cargo target fails
+  outright (exit 101), which is easier to catch than one that silently selects the wrong battery.
+- Before you "correct" a claim, read the artifact that carries it. A correction you have not measured is worse
+  than the error it replaces, because it now looks checked.
 - Check that a claim repeated in several files was actually measured at the stated scale.
   Repetition is not evidence: three files saying "passed the whole battery" is one inference
   copied twice. If no recorded run measured it, run it.

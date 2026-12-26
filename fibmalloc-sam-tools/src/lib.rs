@@ -60,3 +60,10 @@ pub mod mutate_rounds_zeroed;
 /// `retire_in` / `pointer_to_grant`, kept out of the generated catalogue for the same reason as the other hand
 /// rows. See the module docs.
 pub mod mutate_rounds_batch;
+/// Row 11 (spec UC-15): the hand-authored GALLOC rounds over the process-allocator crust - `Allocator`'s
+/// inherent surface, `with_arena`'s one-arena resolution, and `impl GlobalAlloc for Allocator`. Kept out of the
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_galloc;
+/// Row 12 (spec UC-16): the hand-authored LIBC rounds over the `fibmalloc-abi` C entry points. Kept out of the
+/// generated catalogue for the same reason as the other hand rows. See the module docs.
+pub mod mutate_rounds_libc;
