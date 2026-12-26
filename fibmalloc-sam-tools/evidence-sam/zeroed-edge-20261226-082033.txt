@@ -1,0 +1,21 @@
+round: zeroed-edge
+runner: cargo test -p fibmalloc --test uc10_calloc_matrix_sam -- every_rung zeroing_a_grant object_array mass_calloc an_aligned_zeroed uc10_calloc alloc_zeroed
+profile: test(dev)
+filters: 7
+total: 2
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 1c8a8989e9577ceabb436e4e6078f251b41367e7
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc/tests/uc10_calloc_matrix_sam.rs git 03249313b095f2eff9212bf7bff92e5012106279
+verdict	clear one page of the grant	KILLED-RUNTIME	push_zeroed
+verdict	clear one byte past the grant	KILLED-RUNTIME	push_zeroed
+
+KILLED-RUNTIME  clear one page of the grant (line 7545) 3 test(s) failed: an_aligned_zeroed_request_clears_the_payload_it_promised, every_rung_clears_the_committed_extent_after_reuse, object_array_shapes_arrive_zero_whole
+KILLED-RUNTIME  clear one byte past the grant (line 7545) test process aborted (null/UB dereference or panic)
+
+killed=2 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 5 ok)

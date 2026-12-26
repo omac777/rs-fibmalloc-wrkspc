@@ -1,0 +1,45 @@
+round: alloc
+runner: cargo test -p fibmalloc-core --lib -- allocate_ cadence_
+profile: test(dev)
+filters: 2
+total: 14
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 1c8a8989e9577ceabb436e4e6078f251b41367e7
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc-core/src/arena_test.rs git 4fe38fe44ce96b9bdae36ebf7303c5df7b0f7241
+verdict	zero guard dropped	KILLED-RUNTIME	allocate
+verdict	zero arm extent	SURVIVED	allocate
+verdict	overflow guard dropped	KILLED-RUNTIME	allocate
+verdict	overflow guard off-by-one	KILLED-RUNTIME	allocate
+verdict	boot guard dropped	KILLED-RUNTIME	allocate
+verdict	boot guard polarity	KILLED-RUNTIME	allocate
+verdict	oom guard inverted	KILLED-RUNTIME	allocate
+verdict	standby guard dropped	KILLED-RUNTIME	allocate
+verdict	standby guard inverted	KILLED-RUNTIME	allocate
+verdict	cadence boundary	KILLED-RUNTIME	allocate
+verdict	tier 1 boundary	KILLED-RUNTIME	allocate
+verdict	class index floor	KILLED-RUNTIME	allocate
+verdict	tier 2 boundary	KILLED-RUNTIME	allocate
+verdict	rank truncates instead of rounding up	KILLED-RUNTIME	allocate
+
+KILLED-RUNTIME  zero guard dropped (line 6560) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+SURVIVED        zero arm extent (line 6560) tests ran, 4 ok expected
+KILLED-RUNTIME  overflow guard dropped (line 6564) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+KILLED-RUNTIME  overflow guard off-by-one (line 6564) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+KILLED-RUNTIME  boot guard dropped (line 6573) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+KILLED-RUNTIME  boot guard polarity (line 6573) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+KILLED-RUNTIME  oom guard inverted (line 6568) 4 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots, arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive, arena::arena_test::cadence_advances_only_while_a_standby_exists, arena::arena_test::cadence_fires_prepare_window_at_the_thirty_two_boundary
+KILLED-RUNTIME  standby guard dropped (line 6578) 2 test(s) failed: arena::arena_test::cadence_advances_only_while_a_standby_exists, arena::arena_test::cadence_fires_prepare_window_at_the_thirty_two_boundary
+KILLED-RUNTIME  standby guard inverted (line 6578) 2 test(s) failed: arena::arena_test::cadence_advances_only_while_a_standby_exists, arena::arena_test::cadence_fires_prepare_window_at_the_thirty_two_boundary
+KILLED-RUNTIME  cadence boundary (line 6580) 1 test(s) failed: arena::arena_test::cadence_fires_prepare_window_at_the_thirty_two_boundary
+KILLED-RUNTIME  tier 1 boundary (line 6586) 3 test(s) failed: arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive, arena::arena_test::cadence_advances_only_while_a_standby_exists, arena::arena_test::cadence_fires_prepare_window_at_the_thirty_two_boundary
+KILLED-RUNTIME  class index floor (line 6589) 1 test(s) failed: arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive
+KILLED-RUNTIME  tier 2 boundary (line 6591) 1 test(s) failed: arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive
+KILLED-RUNTIME  rank truncates instead of rounding up (line 6596) 1 test(s) failed: arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive
+
+killed=13 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=13 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 4 ok)

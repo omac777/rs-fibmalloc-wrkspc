@@ -1,0 +1,28 @@
+round: zeroed-facade
+runner: cargo test -p fibmalloc -- alloc_zeroed zero_size oversized_and_zero object_array mass_calloc every_rung an_aligned_zeroed zeroing_a_grant uc10_calloc
+profile: test(dev)
+filters: 9
+total: 5
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 1c8a8989e9577ceabb436e4e6078f251b41367e7
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+source: fibmalloc/tests/uc10_calloc_matrix_sam.rs git 03249313b095f2eff9212bf7bff92e5012106279
+source: fibmalloc/tests/uc10_calloc_sam.rs git 8d7f62e6f4c0d28cf3384609cda2855c6551544c
+verdict	route to the unzeroed push	KILLED-RUNTIME	alloc_zeroed_in
+verdict	zero-size guard removed	KILLED-RUNTIME	alloc_zeroed_in
+verdict	empty layout answers null	KILLED-RUNTIME	alloc_zeroed_in
+verdict	null grant reported as a block	KILLED-RUNTIME	alloc_zeroed_in
+verdict	grant extent assertion reversed	KILLED-RUNTIME	alloc_zeroed_in
+
+KILLED-RUNTIME  route to the unzeroed push (line 338) 1 test(s) failed: tests::alloc_zeroed_clears_the_whole_grant_not_just_the_request
+KILLED-RUNTIME  zero-size guard removed (line 326) 1 test(s) failed: oversized_and_zero_requests_keep_their_documented_answers
+KILLED-RUNTIME  empty layout answers null (line 330) 1 test(s) failed: oversized_and_zero_requests_keep_their_documented_answers
+KILLED-RUNTIME  null grant reported as a block (line 339) 1 test(s) failed: try_alloc_zeroed_delivers_zeros_or_the_layout_it_refused
+KILLED-RUNTIME  grant extent assertion reversed (line 345) 2 test(s) failed: tests::alloc_zeroed_arrives_zeroed, tests::alloc_zeroed_clears_the_whole_grant_not_just_the_request
+
+killed=5 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=5
+profile: test(dev)
+baseline: SURVIVED (tests ran, 15 ok)

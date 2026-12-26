@@ -1,0 +1,39 @@
+round: align-facade
+runner: cargo test -p fibmalloc --lib -- grant_alignment_matches_the_layout grant_round_trips_through_pointer_to_grant zero_size_block_round_trips_without_touching_memory owns_tracks_the_lifetime_of_a_block
+profile: test(dev)
+filters: 4
+total: 10
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 1c8a8989e9577ceabb436e4e6078f251b41367e7
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	floor not raised to a tag word	KILLED-RUNTIME	tag
+verdict	grant misaligned by one	KILLED-RUNTIME	tag
+verdict	header written to the payload address	KILLED-RUNTIME	tag
+verdict	header stored one word too low	KILLED-RUNTIME	tag
+verdict	grant does not reserve a tag	SURVIVED	grant_bytes
+verdict	grant does not reserve the alignment	KILLED-RUNTIME	grant_bytes
+verdict	grant overflows instead of refusing	KILLED-COMPILE	grant_bytes
+verdict	null grant answered as a block	SURVIVED	alloc_in
+verdict	zero-size grant asks the arena	KILLED-RUNTIME	alloc_in
+verdict	dangling answer not the alignment	KILLED-RUNTIME	dangling
+
+KILLED-RUNTIME  floor not raised to a tag word (line 141) 3 test(s) failed: tests::grant_alignment_matches_the_layout, tests::grant_round_trips_through_pointer_to_grant, tests::owns_tracks_the_lifetime_of_a_block
+KILLED-RUNTIME  grant misaligned by one (line 141) 3 test(s) failed: tests::grant_alignment_matches_the_layout, tests::grant_round_trips_through_pointer_to_grant, tests::owns_tracks_the_lifetime_of_a_block
+KILLED-RUNTIME  header written to the payload address (line 148) 3 test(s) failed: tests::grant_alignment_matches_the_layout, tests::grant_round_trips_through_pointer_to_grant, tests::owns_tracks_the_lifetime_of_a_block
+KILLED-RUNTIME  header stored one word too low (line 148) 3 test(s) failed: tests::grant_alignment_matches_the_layout, tests::grant_round_trips_through_pointer_to_grant, tests::owns_tracks_the_lifetime_of_a_block
+SURVIVED        grant does not reserve a tag (line 135) tests ran, 4 ok GAP
+KILLED-RUNTIME  grant does not reserve the alignment (line 135) 1 test(s) failed: tests::grant_alignment_matches_the_layout
+KILLED-COMPILE  grant overflows instead of refusing (line 135) error[E0308] (type system refuses the edit)
+SURVIVED        null grant answered as a block (line 289) tests ran, 4 ok GAP
+KILLED-RUNTIME  zero-size grant asks the arena (line 283) 1 test(s) failed: tests::zero_size_block_round_trips_without_touching_memory
+KILLED-RUNTIME  dangling answer not the alignment (line 273) 1 test(s) failed: tests::zero_size_block_round_trips_without_touching_memory
+
+killed=8 survived=2 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=7 KILLED-COMPILE=1 SURVIVED=2
+profile: test(dev)
+baseline: SURVIVED (tests ran, 4 ok)
+needs attention:
+  GAP grant does not reserve a tag
+  GAP null grant answered as a block
