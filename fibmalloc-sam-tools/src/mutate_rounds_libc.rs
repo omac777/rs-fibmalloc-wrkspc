@@ -26,7 +26,7 @@
 //! 7's entry points, not this row's. The first sweep (evidence-sam/libc-abi-20261226-023844.txt) measured 8 KILLED,
 //! 1 EQUIV and 10 GAP, and the shape of that split was the row's real verdict: most of the published interposer
 //! was untested. A second round of probes (§17-§26 of the child) closed nine of those ten, giving 17 KILLED, 1
-//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-064934.txt. The killed-by-whom attribution below is measured
+//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-065815.txt. The killed-by-whom attribution below is measured
 //! per edit, not assumed: §17 in particular was checked by deleting it and re-sweeping to watch `malloc grant
 //! failure leaves errno stale` go back to surviving.
 //!

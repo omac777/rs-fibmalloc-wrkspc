@@ -343,7 +343,7 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
 /// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
-/// split of `libc-abi-20261226-064934.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
+/// split of `libc-abi-20261226-065815.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
 /// 8/1/10 recorded in `libc-abi-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
 /// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
 /// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).

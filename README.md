@@ -87,7 +87,7 @@ failed only `push_spills_a_too_big_hot_block_before_serving_a_cached_slot`, beca
 `libc-abi` round (`mutate_rounds_libc.rs`) over 19 distinct ABI edits and 19 sweeps, judged by the preloaded child
 alone (`cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process`) and read back
 by `libc_union_closes_against_the_committed_report_sam`, recorded at
-`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-064934.txt`: measured 17 `KILLED-RUNTIME`, 1 measured
+`fibmalloc-sam-tools/evidence-sam/libc-abi-20261226-065815.txt`: measured 17 `KILLED-RUNTIME`, 1 measured
 equivalence, 1 registered coverage gap, `masked = 0`, `bad = 0`, `restored = yes`, tree byte-exact. The first sweep
 of this table, `libc-abi-20261226-023844.txt`, measured 8/1/10; probes §17-§26 of the child closed nine of those ten
 gaps. The equivalence is `free null guard removed`, and its premise is `p01`'s `Allocator::dealloc(std::ptr::null_mut())`,
