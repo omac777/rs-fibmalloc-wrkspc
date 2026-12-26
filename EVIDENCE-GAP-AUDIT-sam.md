@@ -478,3 +478,56 @@ Consequences, stated so the next reader does not inherit my overreach:
 - The acceptance bar for row 11's sweep should be per-method, not a blanket "must kill the dealloc
   no-op". It still must kill the dealloc no-op, because that is the actual blind spot, but a table
   that kills alloc/realloc/alloc_zeroed is not thereby proving the crust: those were already covered.
+
+## The identity header was not self-consistent, and the gates could not see it (measured 2026-12-26 11:12 UTC)
+
+Rows 7-13 were re-swept onto identity-checked reports, and the derivation had one more hole.
+`tree_identity` took the revision from `git rev-parse HEAD` and the `source:` hashes from the
+files **as they stand**, so a sweep taken with an uncommitted edit printed a commit that does not
+contain the bytes it hashed. `git show <tree>:<file>` contradicted the report's own `source:` line.
+
+This was not hypothetical. Row 12's re-sweep stamped `0788809` while hashing a
+`fibmalloc/tests/libc_surface_sam.rs` that only exists in the later commit, and it **passed every
+gate**, because every check compares recorded hashes to the working copy. A report can be internally
+inconsistent and still close a row. The labelled families in this audit each record a header that was
+*incomplete* (wrong file set, no producer); this one is different in kind - a header that was complete
+and self-contradictory, which is the first shape the gates had no way to reject.
+
+What was wrong, in order of how badly it mattered:
+
+1. **Nothing recorded whether the tree was clean.** The header had one revision field, and a clean
+   tree and a dirty one printed identically.
+2. **Nothing resolved the header against itself.** No gate ever asked whether the named commit
+   holds the recorded blobs.
+3. **Two gates did identity inline instead of through the shared helper.** Row 12's gate kept its
+   own hash loop, so a fix pushed into `require_report_identity` would not have reached it; row 11
+   had the same shape. Worse, row 12's filters never name the oracle, so filter-derived witnesses
+   alone miss `abi_interpose_sam.rs` entirely - the file whose growth *is* the row's measurement.
+4. **Rows 1-6 collect problems instead of panicking**, so any fix had to be usable on both paths or
+   six closed rows would keep the hole.
+
+Fixes, in `fibmalloc-sam-tools/src/evidence.rs`:
+
+- `tree_identity` appends ` (dirty)` when tracked content differs from `HEAD` (submodule and
+  workspace lines alike). If git cannot answer it says dirty: a clean claim has to be earned.
+- `tree_claim_problems(claim, sources, root)` rejects a dirty sweep, rejects a revision that is not
+  a commit, and requires every recorded blob to be the blob that commit holds. It takes parsed
+  fields rather than a `Committed` or raw text so `require_report_identity_extra` (asserting) and
+  `closure_problems` (collecting) run one implementation. A non-git root is skipped, which only
+  affects temp-directory fixtures; no committed evidence's root is outside a work tree.
+- `require_report_identity_extra` adds witness files the filters cannot name. Row 12 now hashes and
+  checks the preloaded child through the same path as its mutated artifact.
+- Rows 11 and 12 migrated to the shared helpers, with one `runner_for` each.
+
+Evidence: the row 12 sweep that exposed this is kept as
+`libc-abi-DIRTYSOURCE-20261226-110938.txt`; `libc-abi-20261226-112155.txt` re-swept on a committed
+tree with byte-identical verdicts, so the misattribution cost a report, not a result. Row 11 was
+re-swept the same way at `c330c1c` (14 of 18, 13 of 15, control at the same revision), also with
+verdicts unchanged.
+
+The rule is proven live, not only in unit cells: pointing a committed row 1 report at a real
+ancestor commit left every working-copy hash check passing and made the collecting gate name both
+unsupported files; pointing row 11's at a commit predating `global_allocator_sam.rs` did the same.
+`docs_cite_evidence_files_that_exist_sam` found ten doc citations to files the relabelling had moved
+- including row 11's prose, which had cited `10 killed of 14` / `10 of 12` since `054aa9f` while no
+report in the tree ever carried a total of 14 or 12.
