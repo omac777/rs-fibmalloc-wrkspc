@@ -482,12 +482,18 @@ mod evidence_test {
         // behaviour. `resolve_report` must prefer a stamp and use the bare name only when nothing is stamped.
         let dir = scratch("legacy-fallback");
         std::fs::write(dir.join("usage-core.txt"), "legacy").unwrap();
-        assert_eq!(resolve_report(&dir, "usage-core"), dir.join("usage-core.txt"));
+        assert_eq!(
+            resolve_report(&dir, "usage-core"),
+            dir.join("usage-core.txt")
+        );
         assert!(newest_report(&dir, "usage-core").is_none());
         // Once a stamped run exists it wins, and the bare file is no longer selected.
         let fresh = write_unique_in(&dir, "usage-core", "stamped");
         assert_eq!(resolve_report(&dir, "usage-core"), fresh);
-        assert!(dir.join("usage-core.txt").exists(), "the fallback file is kept, not deleted");
+        assert!(
+            dir.join("usage-core.txt").exists(),
+            "the fallback file is kept, not deleted"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

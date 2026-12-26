@@ -381,12 +381,18 @@ table being adjusted to fit the run, because the extra survivor was a real blind
 spot found on the way: `realloc(p, 0)` rewrites errno on a request that succeeds,
 and disabling `realloc`'s zero-size arm routes through `realloc_from_ptr`, which
 has its own zero-size branch. The battery's assertions all still hold, and one
-externally visible ABI behaviour changes. `libc_surface_sam` p03 covers this, which
-is why it is registered as covered by a level-0 premise rather than as unmeasured.
+externally visible ABI behaviour changes. The null return then re-enters the entry
+point's own `if out.is_null() { set_errno(ENOMEM) }`, so errno becomes 12 for a
+request that succeeded. §13 asserts the pointer and `usable(z) == 0` and reads no
+errno, so the change is invisible to the row's own oracle. It is registered as the
+tenth **gap**, not as a premise-backed equivalence: `libc_surface_sam` p03 is about
+`Layout::from_size_align` rejecting non-powers-of-two, and has nothing to do with
+errno.
 
 This is the same shape as row 11's dealloc hole: the fallthrough preserves every
-assertion the battery makes while changing what the ABI promises. It is not
-evidence of a weak table; it is two independent measurements of one kind of blind
-spot, namely a delegation that re-routes without changing observable state. Worth
-keeping in mind for rows 1-6, where 95 edits were swept once and no report survives
-to be re-read for this pattern.
+assertion the battery makes while changing behaviour the promise covers. Neither is
+evidence of a weak table. Both are one kind of blind spot, a delegation that
+re-routes without changing anything the judging battery looks at, which is why
+"the row's oracle reads errno or it does not" is a question worth asking before a
+survivor is called an equivalence. Worth carrying into the rows 1-6 backfill, where
+95 edits were swept once and no report survives to be re-read for it.
