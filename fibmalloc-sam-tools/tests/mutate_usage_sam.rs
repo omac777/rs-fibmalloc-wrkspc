@@ -973,20 +973,14 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
         })
         .collect();
 
-    let lease = root.join("target/mutate-sweep-sam.lock");
-    let _ = std::fs::create_dir_all(lease.parent().expect("target exists"));
-    let handle = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lease)
-        .expect("another mutation sweep holds the lease; wait for it");
-    std::io::Write::write_all(
-        &mut std::io::BufWriter::new(&handle),
-        format!("pid {} {label} sweep\n", std::process::id()).as_bytes(),
-    )
-    .ok();
-    drop(handle);
-
+    // The same lease file every other whole-tree sweep uses, so they serialise against each
+    // other, held by a guard rather than written-and-dropped. The old shape left the file on
+    // disk whenever a sweep failed an assertion mid-run, which is routine here because a
+    // runtime abort is a legitimate kill; every later sweep then refused with "another
+    // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
+    // not `_`: `let _ = guard;` drops on the next statement and releases early.
+    let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), label)
+        .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
     let opts = options_from_env();
     let view = r.select_targets(&opts.targets.iter().map(|s| s.as_str()).collect::<Vec<_>>());
     let report: Report = sweep(&view, &root, &opts, runner);
@@ -1006,7 +1000,6 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
             path.display()
         );
     }
-    let _ = std::fs::remove_file(&lease);
     assert_eq!(report.total, r.mutants.len(), "the report saw every mutant");
     // What this round alone must be clean about: every row was measured (no masking, no invalid edit), every
     // `[equiv]` claim held as an assertion rather than a kill, and the tree came back byte-for-byte. Survivors

@@ -44,7 +44,6 @@ use mutate::{
     options_from_env, repo_root, round_selected, sweep,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The battery files whose cell names the filters select. Relative to the `rs-fibmalloc` checkout, which is what
@@ -862,16 +861,14 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
     // The same lease file every whole-tree sweep uses. Row 11 edits `fibmalloc/src/lib.rs`, which the rows 1-6
     // backfill sweeps also edit, so the lease is what keeps a concurrent snapshot-restore from reverting a
     // mutant mid-run and turning a kill into a false SURVIVED.
-    let lease = root.join("target/mutate-sweep-sam.lock");
-    std::fs::create_dir_all(lease.parent().expect("target exists")).expect("target dir");
-    let mut handle = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lease)
+    // The same lease file every other whole-tree sweep uses, so they serialise against each
+    // other, held by a guard rather than written-and-dropped. The old shape left the file on
+    // disk whenever a sweep failed an assertion mid-run, which is routine here because a
+    // runtime abort is a legitimate kill; every later sweep then refused with "another
+    // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
+    // not `_`: `let _ = guard;` drops on the next statement and releases early.
+    let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), label)
         .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
-    let _ = handle.write_all(format!("pid {} {label} sweep\n", std::process::id()).as_bytes());
-    drop(handle);
-
     let opts = options_from_env();
     let keys: Vec<&str> = opts.targets.iter().map(|s| s.as_str()).collect();
     let view = r.select_targets(&keys);
@@ -879,7 +876,6 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
     eprint!("{}", report.text());
     let ev = evidence_text(r, runner, &report);
     write_evidence(r.name, &ev);
-    let _ = std::fs::remove_file(&lease);
 
     for (path, before) in &originals {
         let after = std::fs::read(path).expect("round file readable");
@@ -971,16 +967,14 @@ fn galloc_control_inherited_sam() {
         "the facade already carries a mutation marker; another sweep owns this tree"
     );
 
-    let lease = root.join("target/mutate-sweep-sam.lock");
-    std::fs::create_dir_all(lease.parent().expect("target exists")).expect("target dir");
-    let mut handle = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lease)
-        .expect("another mutation sweep holds the lease");
-    let _ = handle.write_all(format!("pid {} galloc control\n", std::process::id()).as_bytes());
-    drop(handle);
-
+    // The same lease file every other whole-tree sweep uses, so they serialise against each
+    // other, held by a guard rather than written-and-dropped. The old shape left the file on
+    // disk whenever a sweep failed an assertion mid-run, which is routine here because a
+    // runtime abort is a legitimate kill; every later sweep then refused with "another
+    // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
+    // not `_`: `let _ = guard;` drops on the next statement and releases early.
+    let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), "galloc-acceptance")
+        .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
     let view = r.select_targets(&[]);
     let m = view
         .mutants
@@ -1044,7 +1038,6 @@ fn galloc_control_inherited_sam() {
         evidence::newest_report(&dir, r.name).map(|n| n != p).unwrap_or(true),
         "the control file at {p:?} is selectable as the round's sweep evidence, so a control run could close B",
     );
-    let _ = std::fs::remove_file(&lease);
 
     assert!(restored, "the control must leave the facade byte-identical");
     assert_eq!(

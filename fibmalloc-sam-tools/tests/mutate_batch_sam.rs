@@ -72,7 +72,6 @@ mod tests {
     };
     use fibmalloc_sam_tools::mutate_rounds_batch as batch;
     use std::collections::{BTreeMap, BTreeSet};
-    use std::io::Write;
     use std::path::{Path, PathBuf};
 
     /// The tree the rounds edit (`fibmalloc-core/src/arena.rs` and `fibmalloc/src/lib.rs` are relative to it).
@@ -2039,18 +2038,14 @@ mod tests {
             })
             .collect();
 
-        let lease = root.join("target/mutate-sweep-sam.lock");
-        std::fs::create_dir_all(lease.parent().expect("target exists")).expect("target dir");
-        let mut handle = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lease)
-            .expect(
-                "another mutation sweep holds the lease; these sweeps must not run in parallel",
-            );
-        let _ = handle.write_all(format!("pid {} {label} sweep\n", std::process::id()).as_bytes());
-        drop(handle);
-
+        // The same lease file every other whole-tree sweep uses, so they serialise against each
+        // other, held by a guard rather than written-and-dropped. The old shape left the file on
+        // disk whenever a sweep failed an assertion mid-run, which is routine here because a
+        // runtime abort is a legitimate kill; every later sweep then refused with "another
+        // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
+        // not `_`: `let _ = guard;` drops on the next statement and releases early.
+        let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), label)
+            .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
         let opts = options_from_env();
         let keys: Vec<&str> = opts.targets.iter().map(|s| s.as_str()).collect();
         let view: RoundView<'_> = r.select_targets(&keys);
@@ -2061,7 +2056,6 @@ mod tests {
         // Written before the checks, so a sweep that measured something awkward still leaves its report behind:
         // discarding the evidence of a failure is how a row ends up argued instead of measured.
         write_evidence(r.name, &evidence);
-        let _ = std::fs::remove_file(&lease);
 
         for (path, before) in &originals {
             let after = std::fs::read(path).expect("round file readable");
