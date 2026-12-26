@@ -434,6 +434,11 @@ pub struct Committed {
     pub unexpected_kills: Vec<String>,
     /// Whether the report records a submodule revision it can be tied to.
     pub has_identity: bool,
+    /// The revision the report claims and whether it admitted a dirty tree, from `claimed_tree`.
+    ///
+    /// Kept as parsed fields rather than re-derived from text so a gate that holds a [`Committed`] and a gate
+    /// that holds the raw report apply the same rule.
+    pub tree_claim: Option<(String, bool)>,
     /// `source: <path> git <hash>` pairs, path -> hash.
     pub sources: BTreeMap<String, String>,
 }
@@ -516,6 +521,7 @@ pub fn parse_report(text: &str) -> Committed {
     }
     let (have, sources) = parse_identity(text);
     ev.has_identity = have;
+    ev.tree_claim = claimed_tree(text);
     ev.sources = sources;
     ev
 }
@@ -545,6 +551,12 @@ pub fn closure_problems(
     if !ev.has_identity {
         p.push("report records no submodule revision, so it cannot be tied to a tree".to_string());
     }
+    // The same rule the asserting gates use: the commit named must actually hold the bytes hashed.
+    p.extend(tree_claim_problems(
+        ev.tree_claim.as_ref(),
+        &ev.sources,
+        root,
+    ));
     for path in identity_files {
         let want = source_hash(root, path);
         match ev.sources.get(*path) {
@@ -1001,49 +1013,84 @@ pub fn require_report_identity_extra(
     require_committed_tree(text, path, root);
 }
 
-/// Require that a report's own tree claim reconstructs the bytes it hashed.
+/// Problems with a tree claim, given the claim and the sources the report hashed.
 ///
-/// A report that admits a dirty tree measured real bytes but names a commit that does not contain them, so a
-/// reader cannot rebuild the measurement: the sweep has to run on a committed tree. A report that claims a
-/// clean tree is checked against that commit, because an unverifiable clean claim is exactly the misattribution
-/// the header exists to prevent. Filters are excluded by the caller's derivation, not here.
-pub fn require_committed_tree(text: &str, path: &Path, root: &Path) {
-    let Some((sha, dirty)) = claimed_tree(text) else {
-        return;
+/// A dirty-tree report measured real bytes but names a commit that does not contain them, so the measurement
+/// cannot be reproduced from the identity it prints. A clean-tree report is checked against that commit, because
+/// an unverifiable clean claim is exactly the misattribution the header exists to prevent. Takes fields rather
+/// than a `Committed` so the asserting gates and the problem-collecting one share one implementation.
+pub fn tree_claim_problems(
+    claim: Option<&(String, bool)>,
+    sources: &BTreeMap<String, String>,
+    root: &Path,
+) -> Vec<String> {
+    let mut p = Vec::new();
+    let Some((sha, dirty)) = claim else {
+        return p;
     };
-    assert!(
-        !dirty,
-        "{}: swept against a dirty tree at {sha}, so the sources it hashed are not the bytes that commit \
-         holds and the measurement cannot be reproduced from the identity it records; commit the tree and \
-         re-sweep",
-        path.display()
-    );
-    for l in text.lines().filter(|l| l.starts_with("source: ")) {
-        let mut f = l.trim_start_matches("source: ").split_whitespace();
-        let file = f.next().unwrap_or_default();
-        let hash = f.next_back().unwrap_or_default();
+    if *dirty {
+        p.push(format!(
+            "swept against a dirty tree at {sha}, so the sources it hashed are not the bytes that commit holds \
+             and the measurement cannot be reproduced from the identity it records; commit the tree and re-sweep"
+        ));
+        return p;
+    }
+    // A root that is not a git work tree has no history to resolve against, so there is nothing to check. That
+    // is only true of synthetic fixtures: every gate's root is the judged checkout, so committed evidence is
+    // never waved through by this branch.
+    if !git_output(root, &["rev-parse", "--is-inside-work-tree"]).is_some_and(|v| v == "true") {
+        return p;
+    }
+    // A revision the repository does not have is a claim nothing can reproduce, whether or not the hashes
+    // happen to match the files on disk: `source_hash` reads the working copy, so a fabricated `tree:` line
+    // would otherwise pass every other check in this module.
+    if git_output(root, &["cat-file", "-t", &format!("{sha}^{{commit}}")]).as_deref()
+        != Some("commit")
+    {
+        p.push(format!(
+            "claims tree {sha}, which is not a commit in this repository, so the identity cannot be resolved \
+             and the sweep must be re-run on a real revision"
+        ));
+        return p;
+    }
+    for (file, hash) in sources {
         if hash == "unknown" {
             continue;
         }
-        let in_tree = std::process::Command::new("git")
-            .args([
-                "-C",
-                root.to_string_lossy().as_ref(),
-                "rev-parse",
-                &format!("{sha}:{file}"),
-            ])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        assert!(
-            in_tree == hash,
-            "{}: claims a clean tree at {sha} but {sha}:{file} is {in_tree}, not the recorded {hash}, so the \
-             report's identity is misattributed and the sweep must be re-run on a committed tree",
-            path.display()
-        );
+        let in_tree =
+            git_output(root, &["rev-parse", &format!("{sha}:{file}")]).unwrap_or_default();
+        if &in_tree != hash {
+            p.push(format!(
+                "claims a clean tree at {sha} but {sha}:{file} is {in_tree}, not the recorded {hash}, so the \
+                 report's identity is misattributed and the sweep must be re-run on a committed tree"
+            ));
+        }
     }
+    p
+}
+
+/// `git <args>` stdout from `dir`, trimmed, or `None` if git could not be run or failed.
+fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir);
+    cmd.args(args);
+    cmd.output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// Require that a report's own tree claim reconstructs the bytes it hashed.
+pub fn require_committed_tree(text: &str, path: &Path, root: &Path) {
+    let (_, sources) = parse_identity(text);
+    let claim = claimed_tree(text);
+    let problems = tree_claim_problems(claim.as_ref(), &sources, root);
+    assert!(
+        problems.is_empty(),
+        "{}: {}",
+        path.display(),
+        problems.join("; ")
+    );
 }
 
 /// The `(name, labelled_equivalent)` pairs a closure gate needs, read straight off a round's own table.
@@ -2094,7 +2141,7 @@ mod evidence_test {
         let text = format!(
             "round: probe\ntree: submodule {} (dirty)\ntree: workspace {}\nsource: fibmalloc/src/lib.rs git {}\n",
             rev(&root),
-            rev(&root.parent().unwrap()),
+            rev(&root.parent().expect("a workspace above the judged tree")),
             source_hash(&root, "fibmalloc/src/lib.rs")
         );
         require_committed_tree(&text, std::path::Path::new("report.txt"), &root);
@@ -2103,9 +2150,104 @@ mod evidence_test {
     #[test]
     #[should_panic(expected = "misattributed")]
     fn a_clean_claim_the_commit_does_not_support_is_rejected_sam() {
-        // A well-formed sha that is not this repo's history stands in for "the tree you named
-        // does not contain these bytes". Before this check, row 12's report made exactly this
-        // claim and every gate passed, because hashes were only compared to the working copy.
+        // The exact shape row 12's invalidated sweep had: a real commit, real hashes of the bytes on disk, and
+        // the two do not agree because the tree was dirty when it was measured. Every other check in this module
+        // passes on that report, because they all compare recorded hashes to the working copy.
+        let root = repo_root_for_test();
+        let file = "fibmalloc/src/lib.rs";
+        let hash = source_hash(&root, file);
+        // An ancestor whose copy of the file differs, so the claim is checkable and false.
+        let mut other = None;
+        for c in (1..40).flat_map(|n| {
+            let spec = format!("HEAD~{n}");
+            std::process::Command::new("git")
+                .args(["-C", root.to_string_lossy().as_ref(), "rev-parse", &spec])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        }) {
+            let blob = std::process::Command::new("git")
+                .args([
+                    "-C",
+                    root.to_string_lossy().as_ref(),
+                    "rev-parse",
+                    &format!("{c}:{file}"),
+                ])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            if !blob.is_empty() && blob != hash {
+                other = Some(c);
+                break;
+            }
+        }
+        let sha = other.expect("a commit whose lib.rs differs from the working copy");
+        let text = format!("round: probe\ntree: submodule {sha}\nsource: {file} git {hash}\n");
+        require_committed_tree(&text, std::path::Path::new("report.txt"), &root);
+    }
+
+    #[test]
+    fn the_collecting_gate_applies_the_same_tree_rule_sam() {
+        // Rows 1-6 collect problems instead of panicking, so the rule has to be proven on that path as well:
+        // a gate that checked it only for rows 7-13 would leave six closed rows on unverifiable headers.
+        let root = repo_root_for_test();
+        let file = "fibmalloc/src/lib.rs";
+        let hash = source_hash(&root, file);
+        let head = rev(&root);
+        let mut prior = None;
+        for n in 1..40 {
+            let sha = git_output(&root, &["rev-parse", &format!("HEAD~{n}")]).unwrap_or_default();
+            let blob =
+                git_output(&root, &["rev-parse", &format!("{sha}:{file}")]).unwrap_or_default();
+            if !sha.is_empty() && !blob.is_empty() && blob != hash {
+                prior = Some(sha);
+                break;
+            }
+        }
+        let mk = |sha: &str| {
+            format!(
+                "round: probe\nrunner: cargo test -p fibmalloc --lib -- x\ntotal: 1\nmasked: 0\n\
+                 tree: submodule {sha}\nsource: {file} git {hash}\n\
+                 killed=1 survived=0 bad=0 skipped=0 restored=yes\n\
+                 verdict\ta\tKILLED-RUNTIME\tx\n\n\n"
+            )
+        };
+        // Same tree as the sources, same everything else: the rule stays silent on a report it cannot fault.
+        let clean = closure_problems(
+            &parse_report(&mk(&head)),
+            "probe",
+            &[("a", false)],
+            &[],
+            &root,
+            &[],
+        );
+        assert_eq!(
+            clean,
+            Vec::<String>::new(),
+            "the tree rule rejected a report whose tree matches: {clean:?}"
+        );
+        let bad = closure_problems(
+            &parse_report(&mk(&prior.expect("an ancestor with a different lib.rs"))),
+            "probe",
+            &[("a", false)],
+            &[],
+            &root,
+            &[],
+        );
+        assert!(
+            bad.iter().any(|x| x.contains("misattributed")),
+            "the collecting gate did not apply the tree rule: {bad:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "not a commit")]
+    fn a_tree_that_does_not_exist_is_rejected_sam() {
+        // A fabricated revision passes every working-copy hash check, because those hashes are taken from the
+        // files as they stand. Only resolving the claim against history catches it.
         let root = repo_root_for_test();
         let text = format!(
             "round: probe\ntree: submodule {}\nsource: fibmalloc/src/lib.rs git {}\n",

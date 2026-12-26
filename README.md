@@ -64,14 +64,24 @@ sweep of a round that was swept again) and `DIRTYSOURCE` (row 12, below). Rows 7
 test that exists, or any recorded file whose bytes have changed. The gates also re-derive the command from the runner
 rather than trusting a non-empty `cargo:` line, so a report swept against a different package, target or filter set
 is rejected. A recorded tree is now also checked against itself: `tree_identity` appends ` (dirty)` when tracked
-content differs from `HEAD`, and `require_committed_tree` rejects a dirty sweep outright, then resolves every
-`source:` line against the commit the report names and requires the same blob. That closes the last way a header
+content differs from `HEAD`, and `tree_claim_problems` rejects a dirty sweep outright, then resolves every
+`source:` line against the commit the report names and requires the same blob, and rejects a revision that is not
+a commit at all. One function serves both kinds of gate, so every row that has sweep evidence carries the rule -
+rows 1-6 through the problem-collecting `closure_problems`, rows 7-9, 11, 12 and 13 through `require_report_identity`
+in `require_report_identity_extra`; rows 10 and 14 have no committed sweeps to check, which is their open finding,
+not a gap in this one. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
+and by editing a committed row 1 report
+in place - pointing `alloc-20261226-081431.txt` at a real ancestor commit made every working-copy hash check still
+pass and the gate still fail, naming both files the claim could not support. That closes the last way a header
 could lie. Row 12's first re-sweep is the case: it stamped `0788809` while hashing a `libc_surface_sam.rs` that
 only exists in a later commit, so `git show 0788809:fibmalloc/tests/libc_surface_sam.rs` contradicted the file's
 own identity, and every gate passed because hashes were compared only to the working copy, never to the tree
 claimed. The invalidated sweep is kept as `libc-abi-DIRTYSOURCE-20261226-110938.txt`; the row is closed by
 `libc-abi-20261226-112155.txt`, re-swept on a committed tree with identical verdicts, and the naming invariant
-rejects any selectable report that admits a dirty tree. Row 7: six `usage-*` rounds sweep the 38 distinct
+rejects any selectable report that admits a dirty tree. Row 11 was then re-swept the same way at `c330c1c` - 14
+of 18 and 13 of 15, verdicts unchanged, plus its inherited-battery control at the same revision - and its gate
+migrated to the shared check, which was proved by rewriting its report's `tree:` to a commit that predates
+`global_allocator_sam.rs`: every hash still matched the tree, and the gate failed on the claim. Row 7: six `usage-*` rounds sweep the 38 distinct
 heap-introspection edits against the arena unit tests, the level-0 scenario, the level-1 matrix, the same-process
 facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
 measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
