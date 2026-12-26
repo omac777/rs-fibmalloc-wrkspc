@@ -23,18 +23,33 @@
 //! # Why a survivor here is the finding, not a failure
 //!
 //! The child is a strong witness where it asserts and silent where it does not, and it was written for rows 6 and
-//! 7's entry points, not this row's. Reading each edit below against the child's numbered sections (not against a
-//! second oracle that does not exist) predicts the outcome before any sweep: a handful of edits are KILLED because
-//! an existing assertion happens to exercise the mutated line (the `calloc` product check at §12, `valloc`'s page
-//! alignment at §9, `mallopt`'s rejection at §15, the `realloc` alignment carry-forward at §14, the single
-//! `set_errno` writer at §16), one is a measured EQUIVALENCE (`free`'s null guard, whose redundancy
-//! `libc_surface_sam.rs::p01` proves), and the rest are predicted SURVIVORS. Those survivors are coverage gaps in
-//! the row's own oracle on paths the child never walks: no `malloc(0)`, no `free(NULL)`, no `realloc(NULL, n)`,
-//! no exhaustion probe on `malloc` or `calloc`, and no `errno` read after any `EINVAL` arm. `LIBC_GAP_NOTES` names
-//! each one. An allocator whose promise is "your C program needs no changes" is exactly where those silent paths
-//! matter: `realloc(NULL, n)` returning null instead of allocating is a conforming-looking entry point that breaks
-//! every C caller using the idiom. The sweep turns that reading into measured evidence, and the gaps stay in the
-//! record as gaps rather than being relabelled equivalences - the one failure mode this row must not commit.
+//! 7's entry points, not this row's. The sweep (evidence-sam/libc-abi-20261226-023844.txt) measured 8 KILLED, 1
+//! EQUIV, and 10 GAP, and the shape of that split is the row's real verdict. Eight edits are killed because an
+//! existing assertion happens to exercise the mutated line: the two `calloc` product and zero-fill checks at §12,
+//! the `free`/`cfree` release pair at §6, the `realloc` alignment carry-forward at §14, `valloc`'s page alignment
+//! at §9, `mallopt`'s rejection at §15, and the single `set_errno` writer at §16. One edit - `free`'s null guard -
+//! is a measured EQUIVALENCE whose redundancy `libc_surface_sam.rs::p01` proves. The other ten are coverage gaps
+//! in the row's own oracle: paths the child never walks. `LIBC_GAP_NOTES` names each one with the reason.
+//!
+//! The most instructive of the ten is `realloc zero size rewrites errno for a request that succeeded`. My
+//! pre-sweep reading of it, in an earlier revision of this table, was that §13 kills it because disabling the
+//! zero-size arm "keeps the block alive" - which is false, and the sweep proved it false. `realloc_from_ptr` in
+//! the crust has its own `new.size() == 0` branch (`fibmalloc/src/lib.rs:489-494`) that frees the block and
+//! returns null, so §13's `zr.is_null()` and `usable(z) == 0` assertions both pass on the mutant. The arm is not
+//! decorative: the source comment on it says it exists to leave `errno` alone, and with it removed the crust's
+//! null re-enters the entry point's `if out.is_null() { set_errno(ENOMEM) }` and writes 12 for a request that
+//! succeeded. §13 asserts the pointer and the dead block but never reads errno, so that real behavioural change
+//! is invisible. Renaming and registering it as a tenth gap - rather than quietly moving it to `equiv` - is the
+//! honest fix and is what this table now carries. The mistake is worth keeping in the comment because the same
+//! trap is open for anyone who edits the other entry points: a shim arm whose job is the errno channel, not the
+//! return value, will look equivalent to a child that reads only the return value.
+//!
+//! The general point survives the specific mistake: an allocator whose promise is "your C program needs no
+//! changes" is exactly where those ten silent paths matter. `realloc(NULL, n)` returning null instead of
+//! allocating, `malloc(usize::MAX)` inventing an address, and four unread `ENOMEM`/`EINVAL` channels are
+//! conforming-looking entry points that misreport to a real caller. The sweep turned that reading into measured
+//! evidence, and every survivor stayed in the record as a gap rather than being relabelled an equivalence - the
+//! one failure mode this row must not commit.
 //!
 //! # The premise cells, and what they can and cannot prove
 //!
@@ -200,11 +215,22 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    if p.is_null() {",
         "    if false {",
     ),
-    // Expected KILLED at §13. `realloc(z, 0)` must both return null and leave the block dead (`usable(z) == 0`);
-    // disabling the zero-size arm falls through to a realloc that keeps the extent, so the released-half
-    // assertion fails even if the null return survives.
+    // Predicted GAP, MEASURED AS SURVIVED, and my first read of it was wrong in a way worth recording. I
+    // claimed §13 kills this; the sweep says it does not. Disabling the `if size == 0` arm does NOT keep the
+    // block alive the way the name says: the call falls through to `Allocator::realloc_ptr(p, layout)` with
+    // `size == 0`, and `realloc_from_ptr` has its own `new.size() == 0` branch (`fibmalloc/src/lib.rs:489-494`)
+    // that frees the block and returns null. So §13's two assertions, `zr.is_null()` and `usable(z) == 0`, both
+    // still pass on the crust's answer - the block really is released and the return really is null.
+    //
+    // The arm is not decorative, though: it exists to leave `errno` alone, and the source comment on it says so
+    // ("a caller that checks it after a null `realloc` cannot tell this path from an exhaustion without a stale
+    // value in the way"). With the arm removed, the null from the crust re-enters the fall-through's
+    // `if out.is_null() { set_errno(ENOMEM); }` and errno becomes 12 - so `realloc(p, 0)` that used to leave
+    // errno untouched now reports ENOMEM for a request that succeeded. §13 asserts the pointer and the dead
+    // block but reads no errno, so that real behavioural change is invisible to the child. That is a genuine
+    // coverage gap on the errno channel, not an equivalence: the edit changes what a C caller sees.
     Mutant::new(
-        "realloc zero size kept the block alive",
+        "realloc zero size rewrites errno for a request that succeeded",
         "realloc",
         "    if size == 0 {",
         "    if false {",
@@ -352,6 +378,11 @@ pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[
     (
         "realloc stopped treating null input as malloc",
         "child never calls realloc(NULL, n); §3 tests a foreign non-null pointer only",
+    ),
+    (
+        "realloc zero size rewrites errno for a request that succeeded",
+        "§13 asserts realloc(z,0) null and usable(z)==0, both of which the crust's own size==0 branch still \
+         satisfies; it reads no errno, so the ENOMEM the fall-through now writes is invisible",
     ),
     (
         "realloc grant failure leaves errno stale",

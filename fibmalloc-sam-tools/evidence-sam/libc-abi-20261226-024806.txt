@@ -1,0 +1,61 @@
+round: libc-abi
+profile: test(dev)
+cargo: test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process
+total: 19
+masked: 0
+verdict	malloc grant failure leaves errno stale	SURVIVED	malloc
+verdict	malloc invented an address for an illegal layout	SURVIVED	malloc
+verdict	calloc product check unchecked	KILLED-RUNTIME	calloc
+verdict	calloc answered from the dirty route	KILLED-RUNTIME	calloc
+verdict	calloc overflow arm leaves errno stale	SURVIVED	calloc
+verdict	calloc grant failure leaves errno stale	SURVIVED	calloc
+verdict	realloc stopped treating null input as malloc	SURVIVED	realloc
+verdict	realloc zero size rewrites errno for a request that succeeded	SURVIVED	realloc
+verdict	realloc inferred the C floor instead of the pointer	KILLED-RUNTIME	realloc
+verdict	realloc grant failure leaves errno stale	SURVIVED	realloc
+verdict	free null guard removed	SURVIVED	free
+verdict	free accepted a block and released nothing	KILLED-RUNTIME	free
+verdict	cfree stopped being the alias	KILLED-RUNTIME	cfree
+verdict	memalign bad alignment leaves errno stale	SURVIVED	memalign
+verdict	valloc asked for the C floor, not a page	KILLED-RUNTIME	valloc
+verdict	mallopt accepted every tunable	KILLED-RUNTIME	mallopt
+verdict	preserved_align clamp dropped	SURVIVED	preserved
+verdict	c layout served the caller's zero size	SURVIVED	clayout
+verdict	set_errno computed the value and wrote nothing	KILLED-RUNTIME	seterrno
+
+SURVIVED        malloc grant failure leaves errno stale (line 156) tests ran, 1 ok GAP
+SURVIVED        malloc invented an address for an illegal layout (line 154) tests ran, 1 ok GAP
+KILLED-RUNTIME  calloc product check unchecked (line 171) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  calloc answered from the dirty route (line 176) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        calloc overflow arm leaves errno stale (line 172) tests ran, 1 ok GAP
+SURVIVED        calloc grant failure leaves errno stale (line 179) tests ran, 1 ok GAP
+SURVIVED        realloc stopped treating null input as malloc (line 196) tests ran, 1 ok GAP
+SURVIVED        realloc zero size rewrites errno for a request that succeeded (line 200) tests ran, 1 ok GAP
+KILLED-RUNTIME  realloc inferred the C floor instead of the pointer (line 207) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        realloc grant failure leaves errno stale (line 216) tests ran, 1 ok GAP
+SURVIVED        free null guard removed (line 234) tests ran, 1 ok expected
+KILLED-RUNTIME  free accepted a block and released nothing (line 238) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  cfree stopped being the alias (line 249) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        memalign bad alignment leaves errno stale (line 276) tests ran, 1 ok GAP
+KILLED-RUNTIME  valloc asked for the C floor, not a page (line 288) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  mallopt accepted every tunable (line 388) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        preserved_align clamp dropped (line 121) tests ran, 1 ok GAP
+SURVIVED        c layout served the caller's zero size (line 108) tests ran, 1 ok GAP
+KILLED-RUNTIME  set_errno computed the value and wrote nothing (line 103) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+
+killed=8 survived=11 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=8 SURVIVED=11
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP malloc grant failure leaves errno stale
+  GAP malloc invented an address for an illegal layout
+  GAP calloc overflow arm leaves errno stale
+  GAP calloc grant failure leaves errno stale
+  GAP realloc stopped treating null input as malloc
+  GAP realloc zero size rewrites errno for a request that succeeded
+  GAP realloc grant failure leaves errno stale
+  GAP memalign bad alignment leaves errno stale
+  GAP preserved_align clamp dropped
+  GAP c layout served the caller's zero size

@@ -339,7 +339,10 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// KILLED (the default), EQUIV (the single labelled guard), or GAP (named in `LIBC_GAP_NOTES`). A name in the gap
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
-/// one equivalence and the register must show the other nine silent paths as nine gaps.
+/// one equivalence and the register must show the other ten silent paths as ten gaps. The counts are the
+/// measured split of `libc-abi-20261226-023844.txt` (8 killed, 1 equivalence, 10 gaps), after the one prediction
+/// that failed, `realloc zero size`, moved from predicted-kill to registered-gap for the errno reason its table
+/// comment records.
 #[test]
 fn libc_predicted_verdicts_partition_the_table_sam() {
     let gap_names: BTreeSet<&str> = libc::LIBC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
@@ -371,7 +374,7 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
         vec!["free null guard removed"],
         "exactly the p01-backed guard may be an equivalence in this row"
     );
-    // The three buckets are disjoint and cover the table: 1 equiv + 9 gaps + 9 kills = 19.
+    // The three buckets are disjoint and cover the table: 1 equiv + 10 gaps + 8 kills = 19.
     let kills = libc::LIBC_ABI
         .mutants
         .iter()
@@ -384,14 +387,18 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
     );
     assert_eq!(
         gap_names.len(),
-        9,
-        "the row's thesis is that the existing child is silent on nine ABI paths; if the child gained the \
-         assertions the register must shrink and the dashboard text must change with it"
+        10,
+        "the row's thesis, measured: the existing child is silent on ten ABI paths; if the child gains the \
+         missing assertions the register must shrink and the dashboard text must change with it"
     );
     assert_eq!(
-        kills, 9,
-        "nine edits are predicted KILLED by an assertion in the existing child (§6 twice, §12 twice, §13, §14, \
-         §9, §15, §16); a different count means a witness claim was edited without editing the register"
+        kills, 8,
+        "eight edits are killed by an assertion in the existing child (§6 twice: the free release and the cfree \
+         alias; §12 twice: the product check and the zero-fill on reused extent; §14's alignment carry-forward; \
+         §9's page alignment; §15's rejection; §16's errno writer). A ninth edit, the realloc zero-size arm, was \
+         predicted killed and measured SURVIVED: the crust's own realloc_from_ptr frees and nulls on a zero \
+         layout, so §13's pointer and usable assertions pass on the mutant; the arm's real job is leaving errno \
+         alone and §13 reads no errno. It is registered as a gap, not relabelled equivalent."
     );
 }
 
@@ -791,19 +798,65 @@ fn libc_union_closes_against_the_committed_report_sam() {
     }
     // The one labelled equivalence must have survived as claimed (a kill contradicts the label); a compile-path
     // verdict is not claimed by this row.
+    let gap_names: BTreeSet<&str> = libc::LIBC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
+    let mut equiv_survived = 0usize;
     for m in libc::LIBC_ABI.mutants {
-        if let Some((_, status, _)) = ev.rows.iter().find(|(n, _, _)| n == m.name)
-            && m.labels.equiv
-        {
-            assert_eq!(
-                status,
-                "SURVIVED",
-                "{}: {:?} is labelled equiv but was reported {status}",
-                p.display(),
-                m.name
-            );
+        if let Some((_, status, _)) = ev.rows.iter().find(|(n, _, _)| n == m.name) {
+            if m.labels.equiv {
+                assert_eq!(
+                    status,
+                    "SURVIVED",
+                    "{}: {:?} is labelled equiv but was reported {status}",
+                    p.display(),
+                    m.name
+                );
+                equiv_survived += 1;
+            }
+            // The closure check this gate was missing. A SURVIVED row that is neither the labelled equivalence
+            // nor a registered coverage gap is a survivor nobody accounted for - the laundering path the row
+            // exists to close. The live sweep already checks this against its in-memory report, but a committed
+            // file that was hand-edited, or a table whose register drifted after the sweep, reaches this gate
+            // alone, so the read side has to fail closed too. This is what bit on the first sweep: 11 survivors
+            // measured, 9 registered plus 1 equivalence = 10 accounted, and `realloc zero size` slipped through
+            // until it was registered for the errno reason its table comment now gives.
+            if status == "SURVIVED" {
+                assert!(
+                    m.labels.equiv || gap_names.contains(m.name),
+                    "{}: {:?} SURVIVED but is neither the labelled equivalence nor a registered gap: an \
+                     unaccounted survivor is a coverage hole the row's prose does not describe. Register it with \
+                     the measured reason; do not let the tier pass by leaving it invisible.",
+                    p.display(),
+                    m.name
+                );
+            } else {
+                // Killed. It must not be a registered gap, or the child grew the assertion the register says it
+                // lacks, and the dashboard text needs updating with it.
+                assert!(
+                    !gap_names.contains(m.name),
+                    "{}: registered gap {:?} was KILLED ({status}), so the child does exercise that path after \
+                     all - shrink LIBC_GAP_NOTES and update the row prose to match.",
+                    p.display(),
+                    m.name
+                );
+            }
         }
     }
+    // Counts as well as membership: every SURVIVED row is one of the two accounted buckets, and the two buckets
+    // are exactly the register plus the single equivalence surviving. This catches a survivor the per-row loop
+    // above would also catch, and catches a gap registered but killed from the other direction.
+    let survivors = ev.rows.iter().filter(|(_, s, _)| s == "SURVIVED").count();
+    assert_eq!(
+        survivors,
+        gap_names.len() + equiv_survived,
+        "{}: {} survivors reported, but {} registered gaps + {} surviving equivalences = {} accounted. A \
+         survivor that is unregistered, or a registered gap that came back killed, breaks the row's claim to \
+         have classified every survivor.",
+        p.display(),
+        survivors,
+        gap_names.len(),
+        equiv_survived,
+        gap_names.len() + equiv_survived
+    );
     assert!(
         ev.summary.contains("restored=yes") || ev.summary.contains("bad=0"),
         "{}: the summary does not show a clean, restored sweep: {:?}",
