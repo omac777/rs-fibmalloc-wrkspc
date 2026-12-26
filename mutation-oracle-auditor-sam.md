@@ -166,6 +166,22 @@ Never convert an omission into an `[equiv]` to keep the tally tidy.
 
 ## 9. Close the row
 
+- A union gate must close in both directions. Checking that every labelled equivalence survived and that every
+  edit has a verdict line is half a gate: it proves nothing about the survivors you did not predict. The missing
+  clause is `every SURVIVED row is either labelled equivalent or named in the gap register`, and without it a
+  survivor nobody expected passes a green tier. Seen 02:40Z on row 12: the sweep measured 10 gap-tagged
+  survivors against 9 registered, the extra one being an edit whose comment asserted a kill from a child
+  assertion that does not actually walk it, and `libc_union_closes_against_the_committed_report_sam` still
+  passed 12/12. Predicted-versus-measured counts belong in the gate, not in the report prose.
+- Make the gate fail on the current table before you fix the table, so you can see it bite. A closure check
+  written after the register is already complete is untested, and an untested negative check is the same
+  vacuity trap as an untested assertion.
+- Do not hand-roll a gate for a single-oracle row. The four committed union gates already encode this rule, and
+  `batch_union_closes_the_row_sam` is the closest shape to copy: it walks `r.mutants`, and for each one rejects
+  both directions, `m.labels.equiv && v != "SURVIVED"` and `v == "SURVIVED" && !m.labels.equiv`, then asserts the
+  collected list empty. Rows 7-9 use the same clause across batteries instead of per round, because their
+  contract is union killing (`killed_in.is_empty() && !m.labels.equiv` is a gap). Both forms are correct for
+  their row; what neither form allows is an unaccounted survivor, which is only the row-12 gate.
 - Check every number in the docs against the evidence files with a command, not from memory.
 - Copy each published reproduction command and run it. A command that names a nonexistent cargo target fails
   outright (exit 101), which is easier to catch than one that silently selects the wrong battery.
