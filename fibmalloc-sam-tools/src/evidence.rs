@@ -23,6 +23,7 @@
 //! - Writes go through [`write_unique`], which uses `create_new` and retries on a same-second collision, so two
 //!   runs cannot race into one name. The batch version's plain `fs::write` would silently truncate.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The one-second-resolution UTC stamp used in evidence names: `YYYYMMDD-HHMMSS`.
@@ -255,6 +256,88 @@ pub fn labelled_path(dir: &Path, round: &str, label: &str, stamp: &str) -> PathB
     dir.join(format!("{round}-{label}-{stamp}.txt"))
 }
 
+/// The tree a measurement judged, as header lines.
+///
+/// Written into a report so a later reader can tie a verdict to the bytes that produced it. Without this, a report
+/// swept at one revision is textually indistinguishable from one swept at another, which is the hazard that made
+/// rows 1-6 scratch evidence silently stale: the round tables carry line references and anchor strings, so a
+/// re-sweep after any edit to the judged source can invalidate a committed verdict, and nothing on disk says
+/// which source was judged.
+///
+/// `root` is the judged checkout (the `rs-fibmalloc` submodule), and its parent is taken as the workspace. `files`
+/// are paths relative to `root`, and each is content-addressed with `git hash-object` rather than a hand-rolled
+/// digest: the engine already stores pre-edit bytes, and this gives a stable id with no new dependency. A missing
+/// git or unreadable file records `unknown` rather than failing the sweep, because losing the measurement is
+/// worse than a header that admits it could not be completed.
+pub fn tree_identity(root: &Path, files: &[&str]) -> String {
+    let mut s = String::new();
+    s.push_str(&format!("tree: submodule {}\n", rev(root)));
+    let workspace = root
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.to_path_buf());
+    s.push_str(&format!("tree: workspace {}\n", rev(&workspace)));
+    for f in files {
+        s.push_str(&format!("source: {f} git {}\n", source_hash(root, f)));
+    }
+    s
+}
+
+/// `HEAD` of `dir`, or `unknown`.
+pub fn rev(dir: &Path) -> String {
+    std::process::Command::new("git")
+        .args(["-C", dir.to_string_lossy().as_ref(), "rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The content id of `path` (relative to `root`) as it stands right now.
+pub fn source_hash(root: &Path, path: &str) -> String {
+    use std::io::Write;
+    let text = std::fs::read(root.join(path)).unwrap_or_default();
+    let mut child = std::process::Command::new("git")
+        .args(["-C", root.to_string_lossy().as_ref(), "hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    match child {
+        Ok(mut c) => {
+            let _ = c.stdin.as_mut().map(|i| i.write_all(&text));
+            c.wait_with_output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|| "unknown".to_string())
+        }
+        Err(_) => "unknown".to_string(),
+    }
+}
+
+/// The identity lines of a report: whether a submodule rev was recorded, and path -> recorded hash.
+pub fn parse_identity(text: &str) -> (bool, BTreeMap<String, String>) {
+    let mut have_rev = false;
+    let mut sources = BTreeMap::new();
+    for l in text.lines() {
+        if let Some(rest) = l.strip_prefix("tree: submodule ") {
+            if !rest.trim().is_empty() && rest.trim() != "unknown" {
+                have_rev = true;
+            }
+        } else if let Some(rest) = l.strip_prefix("source: ") {
+            // `source: <path> git <hash>`: paths in this repo have no spaces, so take the first and last field.
+            let mut f = rest.split_whitespace();
+            let path = f.next().unwrap_or_default().to_string();
+            let _ = f.next();
+            if let Some(h) = f.next() {
+                sources.insert(path, h.to_string());
+            }
+        }
+    }
+    (have_rev, sources)
+}
+
 /// Write a labelled, deliberately-superseded run and return the path used.
 ///
 /// The companion to [`labelled_path`], and it exists for the same reason [`write_unique`] does: a tier that builds
@@ -430,6 +513,9 @@ mod evidence_test {
             "fn matches_report_name(",
             "fn matches_labelled_name(",
             "fn labelled_path(",
+            "fn tree_identity(",
+            "fn parse_identity(",
+            "fn source_hash(",
         ];
         for path in &entries {
             let src = std::fs::read_to_string(path).expect("tier source readable");
@@ -623,6 +709,49 @@ mod evidence_test {
         assert_eq!(newest_report(&d, "batch-core"), Some(real));
         assert!(pre.exists(), "the superseded record must survive on disk");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn identity_lines_survive_a_write_and_round_trip_sam() {
+        let d = scratch("identity");
+        // The submodule checkout is the judged tree for every tier, so identity must resolve inside it rather than
+        // against the sam-tools crate that asks.
+        let root = repo_root_for_test();
+        let files: Vec<&str> = vec!["fibmalloc/src/lib.rs"];
+        let header = tree_identity(&root, &files);
+        let text = format!("round: probe\n{header}verdict\tx\tSURVIVED\ty\n");
+        let body = write_unique_in(&d, "probe", &text);
+        let read = std::fs::read_to_string(&body).unwrap();
+        let (have_rev, sources) = parse_identity(&read);
+        assert!(have_rev, "a report written through the shared header lost its revision");
+        // A recorded content id must equal the file's current one, or the gate would reject its own reports.
+        let want = source_hash(&root, files[0]);
+        assert_ne!(want, "unknown", "git hash-object could not be run in this environment");
+        assert_eq!(
+            sources.get(files[0]),
+            Some(&want),
+            "identity did not round-trip through a written report"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_report_with_no_identity_lines_is_reported_as_such_sam() {
+        // A gate that treats a missing revision as "nothing to check" is the bug this guards, not a design: the
+        // pre-identity reports must fail closed so no tier can quietly drop the header.
+        let (have_rev, sources) = parse_identity("round: probe\nverdict\tx\tSURVIVED\ty\n");
+        assert!(!have_rev);
+        assert!(sources.is_empty());
+        let (unknown, _) = parse_identity("tree: submodule unknown\n");
+        assert!(!unknown, "'unknown' is a failed lookup, not a revision");
+    }
+
+    /// The tree the tiers judge. Duplicated rather than imported from the engine because `evidence` must not
+    /// depend on `mutate`.
+    fn repo_root_for_test() -> std::path::PathBuf {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let sibling = manifest.join("..").join("rs-fibmalloc");
+        sibling.canonicalize().unwrap_or(sibling)
     }
 
     #[test]

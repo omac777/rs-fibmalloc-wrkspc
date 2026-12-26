@@ -517,6 +517,10 @@ fn write_evidence(rnd: &str, text: &str) {
 /// The verbatim report plus the header a later verdict needs. The `cargo:` line is the exact command (so a reader
 /// can re-run it), taken from `runner.args`, never hand-written. The `verdict` lines are the machine-readable
 /// copy of `report.rows`, written from the struct rather than re-parsed from its `Display` output.
+///
+/// The `tree:`/`source:` lines come from the shared [`evidence::tree_identity`] and name the bytes this sweep
+/// judged. Row 12's committed report predates them, which is exactly the hole the rows 1-6 audit found: a verdict
+/// that cannot be tied to a revision is a claim about some tree, not about this one.
 fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) -> String {
     let args = runner.args(
         &r.filters
@@ -524,6 +528,7 @@ fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) ->
             .map(|s| (*s).to_string())
             .collect::<Vec<String>>(),
     );
+    let files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
     let mut s = format!(
         "round: {}\nprofile: {}\ncargo: {}\ntotal: {}\nmasked: {}\n",
         r.name,
@@ -532,6 +537,7 @@ fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) ->
         report.total,
         report.masked
     );
+    s.push_str(&evidence::tree_identity(&repo_root(), &files));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
