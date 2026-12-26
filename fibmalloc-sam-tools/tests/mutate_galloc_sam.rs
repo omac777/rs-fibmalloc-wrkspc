@@ -1135,32 +1135,7 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
         // derivation, so the gate hashes the batteries as well as the edited file - which is the whole
         // point, since a kill is produced by an assertion. Gating on content rather than the submodule rev
         // is kept deliberate: an unrelated commit elsewhere does not invalidate this round.
-        let (have_rev, recorded) = evidence::parse_identity(&text);
-        assert!(
-            have_rev,
-            "{}: the report records no submodule revision, so it cannot be tied to a tree",
-            p.display()
-        );
-        let witnesses = evidence::witness_files(&repo_root(), &runner, r.filters);
-        assert!(
-            !witnesses.is_empty(),
-            "{}: nothing this round's filters name as a test is in the tree, so the report's verdicts are \
-             tied to no assertion and a deleted battery would go unnoticed",
-            p.display()
-        );
-        for f in evidence::identity_files(&repo_root(), r, &runner, &[]) {
-            let want = evidence::source_hash(&repo_root(), &f);
-            match recorded.get(f.as_str()) {
-                Some(h) if h == &want => {}
-                other => panic!(
-                    "{}: recorded source hash for {:?} is {:?} but the tree now holds {want}, so this report \
-                     predates an edit the measurement depends on and cannot close B",
-                    p.display(),
-                    f,
-                    other
-                ),
-            }
-        }
+        evidence::require_report_identity(r, &runner, &text, &p, &repo_root());
         assert_eq!(ev.round, r.name, "{}: wrong round", p.display());
         assert_eq!(
             ev.cargo,
