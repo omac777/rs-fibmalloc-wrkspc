@@ -43,7 +43,14 @@ Rows 1-5 are closed on behavioral evidence in the instrumented debug build, Miri
 `restored=yes` in every round). Row 6 is closed the same way: five `align-*` rounds sweep the ten facade shift
 edits against the facade unit tests, the level-0 scenario, the level-1 matrix, and the preloaded C child, and the
 eleven ABI entry-point edits through the child - union 10 of 10 on the shift edits, 10 kills plus one measured
-equivalence on the crust. Row 7 is closed the same way: six `usage-*` rounds sweep the 38 distinct
+equivalence on the crust. The 137 sweeps behind rows 1-6 are committed under
+`fibmalloc-sam-tools/evidence-sam/` and read back by `alloc_evidence_closes_row_1_sam`,
+`free_evidence_closes_row_2_sam`, `resize_evidence_closes_rows_3_and_4_sam`,
+`zeroed_evidence_closes_row_5_sam` and `align_evidence_closes_row_6_sam`; each report hashes the oracle that judged
+it, not only the mutated file, so it stops verifying if the assertions it cites are changed. Two earlier sets are
+kept under uppercase labels that no gate auto-selects: `ORACLEUNHASHED` (identity covered only the mutated file)
+and `SIBLINGDERIVED` (identity guessed the witness from a `_test` sibling name). They record how the derivation was
+wrong; they are not the evidence for the row. Row 7 is closed the same way: six `usage-*` rounds sweep the 38 distinct
 heap-introspection edits against the arena unit tests, the level-0 scenario, the level-1 matrix, the same-process
 facade/route pair, and the preloaded ABI child - union 36 of 38 killed by at least one battery, the other two
 measured equivalences (`window lookup rounds the address down a page`, `trim body emptied`), `bad=0`, `skipped=0`,
