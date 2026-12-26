@@ -250,9 +250,15 @@ This is the laundering path the row exists to close, arriving as a prediction er
 it is worth recording that the tier is otherwise unusually honest: its doc comment explicitly refuses to credit
 `libc_surface_sam` as a sweep oracle, and that refusal is true and verified. `rg fibmalloc-abi fibmalloc/Cargo.toml`
 returns only a path-comment at `:15`, so the matrix binary links no ABI code and no edit to the shim can move a
-cell of it. `p03` also asserts both directions, that `Layout::from_size_align` rejects 0 and every non-power-of-two
-alignment *and* accepts every power of two to 4096, which is what makes the one `EQUIV` a measured claim instead of
-a one-sided check.
+cell of it. `p01` also asserts both directions of the claim the one `EQUIV` rests on, that a refused release
+(`dealloc(null)`, `dealloc(foreign)`) leaves the live block intact *and* that the owned release lands
+(`usable(live) == 0` afterward), which is what makes `free null guard removed` a measured equivalence rather
+than a one-sided check: a crust that ignored every pointer, not just null, would pass the first half and fail
+the second. (`p03` is two-sided too, over `Layout::from_size_align` rejecting 0 and every non-power-of-two
+alignment *and* accepting every power of two to 4096, but that is row 6's premise for
+`power-of-two rule dropped` and backs nothing in row 12. An earlier revision of this paragraph credited `p03`
+with the equivalence, which is the conflation corrected again at the tenth gap below and in the register at
+`mutate_rounds_libc.rs`.)
 
 Not a family-wide defect: I read the four committed gates and rows 7-9 and 13 all carry the missing clause. The
 batch gate rejects both directions per edit (`labels.equiv && v != "SURVIVED"`, and `v == "SURVIVED" &&
