@@ -1184,8 +1184,37 @@ fn zeroed_evidence_closes_row_5_sam() {
         ),
     }
 
-    // The row's claim: 25 sweeps over 13 distinct edits, each killed by at least one battery.
-    assert_eq!(union_seen.len(), 13, "distinct zeroed edits: {union_seen:?}");
+    // Sweeps and distinct edits are counted from the rounds themselves, not from a number in a comment. The
+    // first version of this gate asserted 13 distinct edits because that was the figure in the backfill note;
+    // the tables carry 25 sweeps over 12 names, so the assertion was a claim about prose, and it would have
+    // failed a correct sweep rather than describing the evidence. `union_seen` is what the reports actually
+    // record, so it is compared against the union of the round tables rather than a remembered total.
+    let declared: Vec<&str> = {
+        let mut v: Vec<&str> = cargo_rounds
+            .iter()
+            .chain(std::iter::once(&&zeroed::ZEROED_MIRI))
+            .flat_map(|r| r.mutants.iter().map(|m| m.name))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let sweeps: usize = cargo_rounds
+        .iter()
+        .chain(std::iter::once(&&zeroed::ZEROED_MIRI))
+        .map(|r| r.mutants.len())
+        .sum();
+    assert_eq!(
+        union_seen.len(),
+        declared.len(),
+        "the committed reports cover {} distinct edits, the seven rounds declare {}: {union_seen:?}",
+        union_seen.len(),
+        declared.len()
+    );
+    assert_eq!(
+        sweeps, 25,
+        "row 5 is described as 25 sweeps over its batteries; the round tables now declare {sweeps}"
+    );
     let uncovered: Vec<&String> = union_seen.iter().filter(|n| !union_killed.contains(n)).collect();
     assert!(
         uncovered.is_empty(),

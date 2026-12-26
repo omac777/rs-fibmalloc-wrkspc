@@ -1007,7 +1007,13 @@ fn align_evidence_closes_row_6_sam() {
         (&align::ALIGN_ROUTE, &[]),
         (
             &align::ALIGN_ABI,
-            &["fibmalloc/tests/abi_interpose_sam.rs", "fibmalloc/tests/libc_surface_sam.rs"],
+            // Only the harness this round's runner names. `libc_surface_sam.rs` belongs to the row 12 sweep,
+            // which loads the shared object under a real libc call; `align-abi` filters on
+            // `interposed_symbols_serve_a_real_process`, which lives in `abi_interpose_sam.rs`. Declaring the
+            // extra file was a copy of row 12's identity list, and it asserted a dependency that no command in
+            // this round executes - the gate then rejected the report because the file it never ran had no
+            // recorded hash.
+            &["fibmalloc/tests/abi_interpose_sam.rs"],
         ),
     ];
 
