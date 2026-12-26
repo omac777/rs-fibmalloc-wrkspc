@@ -216,13 +216,29 @@ the API shape is exactly what needs a human decision first.
 These are the four API decisions the library must settle. They are decisions, not tasks; an agent should
 not pick them unilaterally.
 
-- **D1 - Does the Rust port expose a C ABI at all?** The C++ ships one (9 weak symbols) because replacing
+- **D1 - Does the Rust port expose a C ABI at all?** RESOLVED 2026-12-26 by the
+  project owner: "I'm ok with the surface you have." That is the recommended
+  (a) + (b) shape, both as built: `fibmalloc-abi` exposes the `extern "C"`
+  symbols and `fibmalloc` carries `impl GlobalAlloc`. Resolution is a decision to
+  keep testing the surface, not to freeze it: the row 11 and row 12 evidence is
+  what has to stay honest, and the registered gaps against it are listed on
+  SPEC-CHECKLIST rows 11 and 12 rather than waived.
+  Original question, kept for the record: the C++ ships one (9 weak symbols) because replacing
   `libc` is its whole commercial purpose. A Rust port has three options: (a) `extern "C"` symbols behind a
   feature, matching C++; (b) only `impl GlobalAlloc` for Rust programs; (c) only the safe Rust API and let
   downstream crates do the FFI. Each implies a different set of `unsafe` obligations and a different test
   strategy. Recommendation for discussion: (a) + (b), as separate features, because they are different
   promises; but this is the project's product question, not mine.
-- **D2 - Where does per-thread arena resolution live?** The C++ hides it behind a thread-local and
+- **D2 - Where does per-thread arena resolution live?** RESOLVED 2026-12-26 by
+  the project owner, ratifying the shape already built rather than either option
+  written here: neither a `thread_local!` registry nor a caller-supplied
+  `ArenaHandle`. The facade resolves through one process-wide `GlobalArena`
+  behind a `SpinLock` (`fibmalloc/src/lib.rs`), which is why it needs the
+  `unsafe impl Sync for GlobalArena`, while `fibmalloc-core` stays explicit-arena
+  and keeps the `no_std` rule. Consequence to keep in view: that lock is a
+  correctness story under contention, not a performance one, and it is separate
+  from D3, which still governs what a caller may do with an `Arena` it holds.
+  Original question, kept for the record: the C++ hides it behind a thread-local and
   `__boot_abcmalloc()`. In Rust the honest options are a `thread_local!` registry inside the crate (needs a
   std dependency or a hand-rolled TLS, and interacts with the `no_std` rule), or caller-supplied arenas
   (`ArenaHandle` passed around explicitly), which changes the port from a drop-in allocator into an arena
@@ -315,8 +331,8 @@ not, and should not pretend to be, a requirements record. §2 is the requirement
 |---|---|---|---|
 |§1 Promises P1-P11|☐|☐||
 |§2 Use cases UC-01..UC-13|RTM reviewed 01:29|☐|four provenance cells were wrong and are corrected; UC-06 is a false green; UC-09 is not a test. **[00:45Z: UC-14 was added after that review, so this row's range no longer covers the table; UC-14's own provenance is asserted from markers, not from a vendored C++ file, and it has not been RTM-reviewed.]**|
-|§3.2 Decision D1 (C ABI scope)|☐|☐||
-|§3.2 Decision D2 (arena resolution)|☐|☐||
+|§3.2 Decision D1 (C ABI scope)|☑|☐|owner 2026-12-26: keep the surface as built, (a)+(b); row 12 gaps stay registered, not waived|
+|§3.2 Decision D2 (arena resolution)|☑|☐|owner 2026-12-26: ratifies the built shape, process-wide `GlobalArena` under a `SpinLock`, not TLS and not `ArenaHandle`|
 |§3.2 Decision D3 (Send/Sync contract)|☐|☐||
 |§3.2 Decision D4 (descoped capabilities)|☐|☐||
 |§4 Test altitudes and the three-level rule|☐|☐||
