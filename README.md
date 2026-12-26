@@ -79,9 +79,11 @@ mutated `push` line) and dropping that guard still answers empty (via `push(0)` 
 agree on, `bad=0`, `skipped=0`, `masked=0`, and `restored=yes` in every recorded report
 under `fibmalloc-sam-tools/evidence-sam/batch-*.txt`, which `batch_union_closes_the_row_sam` reads back. Two of
 those 52 rows reversed their pre-registered label when measured, and one survivor was a real blind spot rather than
-an equivalence: deleting push's own `spill_hot()` passed all 425 arena unit tests, because the redundant flush
-inside `take_slot`/`whole` masks it on every route but the cached-slot one, until
-`push_spills_a_too_big_hot_block_before_serving_a_cached_slot` closed it. The work now is
+an equivalence: deleting push's own `spill_hot()` left the other 425 tests in the arena battery passing and
+failed only `push_spills_a_too_big_hot_block_before_serving_a_cached_slot`, because the redundant flush inside
+`take_slot`/`whole` masks it on every route but the cached-slot one. That masking is measured, not asserted:
+`batch_too_big_spill_masking_is_measured_at_full_battery_sam` reads the full-battery report at
+`evidence-sam/batch-core-FULLBATTERY-*.txt`, which no filtered sweep produces. The work now is
 rows 10-12 and row 14: filling the missing S and B columns with tests, not with
 prose.
 

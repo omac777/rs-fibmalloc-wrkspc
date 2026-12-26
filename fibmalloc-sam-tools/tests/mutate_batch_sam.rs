@@ -1743,6 +1743,67 @@ mod tests {
         }
     }
 
+    /// Both READMEs claim the too-big-spill survivor was a blind spot rather than an equivalence, in a specific
+    /// measurable form: deleting push's own `[arena-push-8]` `spill_hot()` passes the whole arena unit battery and
+    /// fails only the witness. The `batch-core` sweep cannot show that, because it runs nine filtered tests, so the
+    /// claim used to rest on a run nobody had recorded. This reads the full-battery report: 425 pass, one fails,
+    /// and the one is the witness. Any other outcome means either the masking story is wrong or the battery grew a
+    /// test that sees the edit, and in both cases the sentence in the docs has to change.
+    #[test]
+    fn batch_too_big_spill_masking_is_measured_at_full_battery_sam() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam");
+        let prefix = "batch-core-FULLBATTERY-";
+        let newest = std::fs::read_dir(&dir)
+            .expect("evidence dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| {
+                // Same digit-shape rule the sweep picker uses, so a labelled file never competes with a sweep.
+                n.starts_with(prefix)
+                    && n.ends_with(".txt")
+                    && n[prefix.len()..n.len() - 4]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'-')
+            })
+            .max()
+            .expect("a committed full-battery report for the too-big-spill claim");
+        let text = std::fs::read_to_string(dir.join(&newest)).expect("readable report");
+
+        // It must be the full library battery, not a filtered run: no `--` filter separator on the runner line.
+        assert!(
+            text.contains("runner: cargo test -p fibmalloc-core --lib"),
+            "{newest}: not recorded as a full --lib run, so it does not measure the whole battery"
+        );
+        assert!(
+            !text.contains(" -- arena_test::"),
+            "{newest}: a filtered run cannot support a whole-battery claim"
+        );
+
+        assert!(
+            text.contains("425 passed; 1 failed"),
+            "{newest}: expected the battery to pass except for one test, since the masking is the point: {}",
+            text
+                .lines()
+                .find(|l| l.contains("test result:"))
+                .unwrap_or("<no result line>")
+        );
+        let failed: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("test ") && l.contains("FAILED") && !l.starts_with("test result:"))
+            .map(|l| l.split_whitespace().nth(1).unwrap_or("?"))
+            .collect();
+        assert_eq!(
+            failed,
+            vec!["arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot"],
+            "{newest}: the only test that sees the deleted spill must be the witness; anything else means the \
+             masking story in the READMEs is wrong"
+        );
+        assert!(
+            text.contains("restored_by: git checkout -- fibmalloc-core/src/arena.rs"),
+            "{newest}: a mutating run must record that it put the source back"
+        );
+    }
+
     /// The profile a recorded runner line implies, for the cross-check above.
     fn ev_runner_profile(runner: &str) -> String {
         if runner.contains("--release") {

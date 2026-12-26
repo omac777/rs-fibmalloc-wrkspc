@@ -1,0 +1,16 @@
+round: batch-core (full-battery masking check, not a filter sweep)
+purpose: measure the claim, made in both READMEs, that deleting push's own [arena-push-8] spill_hot() passes
+         the WHOLE arena unit battery - i.e. that the survivor is a blind spot and not an equivalence. The
+         batch-core sweep judges 9 filtered tests; this judges the full --lib battery under the same single edit,
+         so the sentence "passed the entire unit battery" is checkable rather than inferred.
+edit: fibmalloc-core/src/arena.rs  [arena-push-8]   'self.state.spill_hot();'  ->  ';'
+runner: cargo test -p fibmalloc-core --lib
+profile: test(dev)
+date: 2026-12-26T00:56Z
+--- result ---
+test arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot ... FAILED
+thread 'arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot' (1603359) panicked at fibmalloc-core/src/arena_test.rs:10051:9:
+test result: FAILED. 425 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+--- after restore ---
+git status --short: CLEAN
+restored_by: git checkout -- fibmalloc-core/src/arena.rs
