@@ -52,12 +52,12 @@ use std::path::{Path, PathBuf};
 const RELEASE_FILE: &str = "fibmalloc/tests/galloc_release_sam.rs";
 const SCENARIO_FILE: &str = "fibmalloc/tests/global_allocator_sam.rs";
 
-/// Row 11's reports tie themselves to the source they judged through [`evidence::tree_identity`] - submodule HEAD,
-/// workspace HEAD, and a content id per edited file. That lives in the shared module rather than here because
-/// row 12 and the rows 1-6 re-sweeps need the same header, and three tiers used to disagree about stamp length
-/// when each spelled its own. Zero of the 26 previously committed reports record a revision at all, which is the
-/// hazard that made rows 1-6 scratch evidence silently stale: a report swept at `ae52469` read identically to one
-/// swept at `e8dc7d1`.
+// Row 11's reports tie themselves to the source they judged through [`evidence::tree_identity`] - submodule HEAD,
+// workspace HEAD, and a content id per edited file. That lives in the shared module rather than here because row 12
+// and the rows 1-6 re-sweeps need the same header, and three tiers used to disagree about stamp length when each
+// spelled its own. Zero of the 26 previously committed reports record a revision at all, which is the hazard that
+// made rows 1-6 scratch evidence silently stale: a report swept at `ae52469` read identically to one swept at
+// `e8dc7d1`.
 
 /// The cell names in a battery file: the function each `#[test]` attribute is attached to.
 ///

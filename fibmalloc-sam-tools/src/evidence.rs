@@ -298,7 +298,7 @@ pub fn rev(dir: &Path) -> String {
 pub fn source_hash(root: &Path, path: &str) -> String {
     use std::io::Write;
     let text = std::fs::read(root.join(path)).unwrap_or_default();
-    let mut child = std::process::Command::new("git")
+    let child = std::process::Command::new("git")
         .args(["-C", root.to_string_lossy().as_ref(), "hash-object", "--stdin"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
