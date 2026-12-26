@@ -154,6 +154,40 @@ Two ripgrep behaviours cost wrong readings rather than errors:
   has burned this project before: it rewrites the printed match text, so the output is
   confidently wrong rather than empty.
 
+  Hit it again on 26 Dec about an hour after writing that warning, and this time it
+  nearly cost something. Triaging five Rust skill repos, I ran
+  `rg -ril 'GlobalAlloc|allocator API'` to test coverage. `-r il` rewrote every match,
+  so the output showed `std::alloc::deil`, `` `il` `` and `` `ilator` `` instead of
+  `GlobalAlloc`. I read that as the repos containing corrupted identifiers and was
+  about to write off all five on quality grounds. Re-running with `--no-heading -l`
+  showed the corruption was mine, not theirs, and that the real answer was that none of
+  them mention `GlobalAlloc` at all. The dangerous property is that the mangled output
+  looked *more* diagnostic than clean output: a plausible-sounding defect, self-authored.
+  The rule in `AGENTS.md` was in my context and I still did it, which says the fix is
+  to stop typing `-r` alongside a search rather than to know the rule.
+
+  Two more things came out of that episode. First, the correct flags are `--no-heading`
+  and `-l`; the `-l` in `-ril` was doing what I wanted and the `-r` silently did
+  something else, so a single mistyped cluster was half right, which is why it read as
+  plausible. Second, I asserted the corruption to the user as a property of the
+  repositories before testing it, and the test (a clean `rg -n 'std::alloc'`) showed the
+  file says `std::alloc::dealloc` correctly. A claim about someone else's artefacts needs
+  the same re-grep discipline as a claim about a mutation table, and I skipped it because
+  the mangled text already looked like an answer.
+
+  The same table of reasons carried a second unverified claim: that one repo's Chinese
+  docs contained repeated-character mojibake (`结构体体体体`). Checked after the fact, no file
+  in that repo has a repeated-CJK run at all, and its `_ZH.md` files contain real Chinese
+  (376-594 CJK chars). So two of my five stated reasons were invented, and only after
+  telling the user. What is actually true of that repo: 259 Markdown files, one of which
+  (`references/best-practices/best-practices.md`) is not valid UTF-8 because box-drawing
+  sequences are truncated mid-byte, and a `rust-testing` skill of 53 lines - thin, not
+  corrupt. The conclusion to skip it survived on checked grounds (one repo is a
+  byte-identical copy of an installed skill, one ships no LICENSE, none of the five
+  mention `GlobalAlloc`, mutation testing, equivalent mutants, or test oracles), which is
+  exactly the situation where a wrong reason and a right answer are hardest to tell apart
+  - and where nobody checks the reasons.
+
 Both are silent-wrong-answer failures, the most expensive kind. `AGENTS.md` also records
 that an empty `ast-grep` result means the pattern is wrong, not that the code is absent,
 and that a zero-match anchor silently invalidates an entire mutation sweep. Same shape.
@@ -208,3 +242,23 @@ If only one thing is changed, change item 3: it is a fixed tax on every build an
 interaction, and its recovery path (`bg wait --latest`) actively returns the wrong
 answer. Item 1 is the highest-risk one, because it is how an evidence-disciplined repo
 ships an undisciplined sentence.
+
+## The pattern behind item 1, seen twice in one session
+
+Two independent incidents, same shape, both caught by re-running something instead of by
+thinking harder:
+
+1. The dashboards asserted that deleting push's `spill_hot()` "passed the whole 425-test
+   unit battery". True-sounding, consistent across three files, and never measured - the
+   sweep runs nine filtered tests. It happened to hold, but it was inference wearing the
+   clothes of an observation.
+2. I asserted that a repo's docs contained corrupted Rust identifiers. I had caused the
+   corruption myself with a mistyped flag, and reported my own tool output as a property
+   of somebody else's artefacts. This one was simply false.
+
+The common failure is treating a plausible intermediate result as a finished finding. The
+cheap guard that would have caught both is the same one: before any claim leaves the
+session, re-derive it from the artifact with a command whose flags I have not mistyped,
+and be suspicious of a diagnosis that arrives on the first try. Number 2 is also a
+reminder that confident evidence about *other people's* code deserves the strictest check,
+because the cost of being wrong there is their reputation, not just my docs.

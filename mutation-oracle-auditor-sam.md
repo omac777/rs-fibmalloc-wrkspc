@@ -1,0 +1,154 @@
+---
+name: mutation-oracle-auditor
+description: >
+  Close a row of a test-evidence dashboard honestly using mutation testing: distinguish a
+  false green from a real equivalence, write witness tests that kill specific surviving
+  mutants, prove every equivalence claim with a source premise a test re-reads, and keep
+  timestamped evidence that a checker can read back. Use when a mutation sweep leaves
+  survivors, when a row is about to be marked complete, when an `[equiv]` label is
+  proposed, when a "passed the whole battery" claim is written down, or when a rerun would
+  overwrite the run it is verifying.
+license: MIT
+metadata:
+  author: davidmarceau (derived from a maintainer session, rs-fibmalloc row 13 / UC-14)
+  version: "0.1.0"
+  supersedes: a generic version of this description; the load-bearing rules are 3, 4, 5, 7 and 8
+---
+
+# Mutation & Oracle Auditing
+
+The failure this exists to prevent is not "untested code", it is **a claim of correctness
+that no artifact supports**. A mutation harness makes that claim checkable in one direction
+(tests versus code). The rules below make it checkable in the other direction too
+(documents versus evidence).
+
+Work the rows in order. Do not mark a row closed before step 7 passes.
+
+## 1. Scope and baseline
+
+- Sweep the code the promise actually lives in, not the layer the docs were written at. If
+  the promise is a core mechanism with a thin facade, the core battery is the judge and the
+  facade battery is a second, weaker reach (see rule 4).
+- Confirm the clean suite passes first and record the count. A baseline that did not run
+  makes every later verdict meaningless.
+- Prefer a hand-authored mutation table over tool-generated operators: knowing *why* each
+  edit is interesting is what lets you argue about a survivor in step 5.
+- Sweep the code that changed, and the logic whose failure is expensive, before sweeping for
+  its own sake. A mutation score over unchanged code is a poor use of a slow loop.
+
+## 1b. The oracle is the specification, not the implementation
+
+A witness that only restates what the code currently does converts a bug into a guarantee.
+Derive the assertion from the promise (the spec row, the upstream C++ test it came from, the
+documented contract), then check the code against it. If the code disagrees with the promise
+and the new witness passes by matching the code, you have pinned the bug.
+
+## 2. Classify every survivor. Never accept "survived" as a finding.
+
+Each survivor is exactly one of:
+
+| Class | Test | Obligation |
+|---|---|---|
+| **false green** | a battery that should see it does not, and no premise explains why | write a witness (step 3) |
+| **masked blind spot** | correct behaviour, hidden by a *redundant second code path* | write a witness that forces the unmasked route (rule 3c) |
+| **measured equivalence** | behaviour cannot differ, for a stated source or profile reason | premise + premise test (rule 5) |
+| **undetectable in this harness** | killing it would hang, corrupt, or needs an unreachable state | say so in the table with the measured reason (rule 6) |
+
+The second row is the one most often mislabelled as the third. Redundancy means the code is
+doubly defended, so deleting one defence is invisible while the behaviour stays correct:
+that is a gap in the *tests*, not an equivalence. Ask "is the answer unchanged, or merely
+unobserved?"
+
+## 3. Witness tests
+
+A witness passes on the original and fails on exactly the target mutant.
+
+- **a. Minimal and specific.** One assertion that pins the boundary, the payload, or the
+  return value the edit changes. `assert!(x < y)` vs `x <= y` is a witness; a broad
+  "everything still works" test is not.
+- **b. Named for the claim.** The name states the behaviour, so a reader can check the
+  dashboard sentence against the test list without opening the body.
+- **c. Route-forcing.** For a masked case, the witness must *choose the route the redundant
+  path does not cover*. Work out which branch returns without passing through the masking
+  helper, and drive the request through it. A witness that takes the covered route proves
+  nothing and will look green.
+- **d. Verify both directions.** Clean battery passes; mutant fails. Record which named test
+  failed. A witness that fails for an unrelated reason is a false kill.
+- **e. Do not invent a test to fill a gap.** If the construct the docs referenced does not
+  exist, that is evidence the docs are wrong, not a mandate to add a plausible test.
+
+## 4. Judge the same table at more than one reach
+
+Run one edit set against several batteries (unit / level-0 scenario / level-1 matrix /
+facade / ABI child) and expect the verdicts to differ.
+
+- A kill only at the matrix is normal and is the reason the matrix exists: after a first
+  successful operation, loops that were bounded stay bounded, so re-entry is invisible to a
+  single-shot read.
+- An equivalence at one reach and a kill at another is also normal. Label per reach, not
+  globally, and record the asymmetry in the table.
+- A global label hides a false green in whichever battery is weakest.
+
+## 5. An equivalence claim is a claim about the source, so it needs a premise test
+
+This is the rule that catches a wrong `[equiv]`.
+
+- State the reason as a **fact that can be read out of the tree**: a constant's value, a
+  guard ordering, a condition that is tautological, a size that no caller passes, a
+  two-argument call whose second argument is the same value at all sites.
+- Assert that fact in a test that fails if the source changes (`*_equiv_premises_stay_true`).
+  A profile flip silently turns a genuine equivalence into a coverage gap, and the label is
+  what makes nobody look.
+- Name in the docs exactly which edits are equivalences and why. Do not summarise N distinct
+  premises as one sentence, and never paraphrase a table you have not re-read.
+
+## 6. Unreachable or dangerous edits get recorded, not laundered
+
+Some edits cannot be swept safely: a deletion that removes the only loop terminator hangs a
+sweep with no child timeout; an anchor that occurs twice in a file cannot be scoped without
+editing the wrong function. Record each in the round table with its **measured** reason.
+Never convert an omission into an `[equiv]` to keep the tally tidy.
+
+## 7. Evidence: re-runnable, non-overwriting, machine-read back
+
+- Write each sweep report to a **timestamped** name (`<row>-<round>-YYYYMMDD-HHMMSS.txt`)
+  and never to a bare `<round>.txt`. Selecting "newest by digits" keeps legacy and labelled
+  files readable while a rerun preserves the iteration it is checking. A rerun that destroys
+  the prior run makes a corrected label indistinguishable from a lie.
+- Keep superseded reports. Rename them with a `-PRE-` label rather than deleting them, so a
+  reversal is visible in the trail.
+- Every report states the runner command with **all** filters, the build profile, and that
+  the source was restored. A test asserts the recorded runner carries every declared filter
+  (`*_evidence_names_the_battery_it_ran`).
+- A checker parses the committed reports and fails if a verdict contradicts a table label or
+  a count drifts (`*_union_closes_the_row_sam`). The dashboard numbers must be derivable
+  from artifacts, not from prose.
+- Dev-profile and release-profile verdicts are different evidence. State the profile.
+
+## 8. Anti-vacuity
+
+- A clean summary is not proof something ran. `bad=0, skipped=0, masked=0, restored=yes` must
+  all hold, and zero executed tests is a **failure**, not a pass.
+- Where a test runner stops at the first failing target, a harness that sums `test result:`
+  lines will attribute kills to a target that never started. Name the target explicitly
+  (`--test <target>`, filter after `--`) and read the kill names against tests that exist in
+  that file.
+- Distinguish runtime kills from compile/const-eval kills and assert the distinction
+  (`*_no_compile_claims_sam`), so a `[compile]` label cannot be a placeholder.
+
+## 9. Close the row
+
+- Check every number in the docs against the evidence files with a command, not from memory.
+- Check that a claim repeated in several files was actually measured at the stated scale.
+  Repetition is not evidence: three files saying "passed the whole battery" is one inference
+  copied twice. If no recorded run measured it, run it.
+- If a claim concerns someone else's artifact, re-derive it with flags you have verified
+  before asserting it. A confident first-pass diagnosis of a defect is the most likely place
+  your own tooling is at fault.
+
+## 10. Exit criteria
+
+Report: edits swept, killed (per reach), measured equivalences with their premises, witnesses
+added with what each pins, remaining blind spots with reasons, and the exact reports a reader
+can open to check any of it. A row is closed when the checker passes and every dashboard
+number is derivable from a committed file.
