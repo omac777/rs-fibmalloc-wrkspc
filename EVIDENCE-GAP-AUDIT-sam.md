@@ -326,3 +326,67 @@ restore would have raced on a file neither of us owns for that row, and either I
 mutation or it would have committed my mutation into `fibmalloc/src/lib.rs`. A hand probe is a sweep of length
 one: it needs the same lease, for the same reason, even when it feels too quick to bother with. The rule is not
 "take the lock for long jobs", it is "take the lock before editing the shared tree at all".
+
+## Row 11: the crust battery does not see the crust (measured 2026-12-26 03:02 UTC)
+
+The claim a reader needs is not that row 11's scenario battery is thin. It is that
+the battery and the crust are decoupled: the tests can pass while the delegation
+layer does nothing.
+
+Probe, on `fibmalloc/src/lib.rs`:
+
+```
+-        unsafe { self.arena().free(ptr.cast()); }
++        unsafe { let _ = (ptr,); }
+```
+
+i.e. `GlobalAlloc::dealloc` becomes a no-op, so no block is ever returned to the
+arena and the process leaks on every free. Then:
+
+```
+cargo test -p fibmalloc --test global_allocator_sam
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+```
+
+Restored and re-verified: `git diff --quiet fibmalloc/src/lib.rs` clean, 9/9 again.
+
+Procedure note, stated as a mistake rather than smoothed over: I made this edit
+without taking `target/mutate-sweep-sam.lock`, which is the rule I wrote an hour
+earlier. It held the tree for about two seconds and I found it clean, but a hand
+probe is a sweep of length one and has no exemption.
+
+What it means for the row. `global_allocator_sam` evidently establishes the
+observable contract of the allocator (non-null returns, values survive a round
+trip), which a correctly delegating crust satisfies without being observed to
+delegate. A leak is invisible to a test that only allocates and reads back, so no
+amount of alloc/free round-trip cases will ever kill this mutant. The missing
+ingredient is an **arena-state delta across a trait call**: either an accounting
+read of the arena before and after `dealloc`, or a route where exhaustion is the
+proof, allocating past capacity from a small pool so the good tree recycles the
+block and the mutated tree cannot.
+
+So row 11's `B` is not "½, one equivalence registered" the way rows 7-9 are. The
+battery exists and is green; the crust it is supposed to be judging is not wired
+into what it observes. The acceptance bar for the row 11 sweep is therefore set by
+this probe rather than by a kill count: if a no-op `dealloc` still passes the row
+11 tier after the round table lands, the row is not closed regardless of what the
+report says.
+
+## Row 12: the same hole, measured independently
+
+Jaguar's second libc sweep (2026-12-26 02:48 UTC) reported
+`8 KILLED / 11 SURVIVED (10 GAP, 1 equivalence)`, and the union gate passes. The
+interesting part is that the count of gaps went *up* from 9 to 10 rather than the
+table being adjusted to fit the run, because the extra survivor was a real blind
+spot found on the way: `realloc(p, 0)` rewrites errno on a request that succeeds,
+and disabling `realloc`'s zero-size arm routes through `realloc_from_ptr`, which
+has its own zero-size branch. The battery's assertions all still hold, and one
+externally visible ABI behaviour changes. `libc_surface_sam` p03 covers this, which
+is why it is registered as covered by a level-0 premise rather than as unmeasured.
+
+This is the same shape as row 11's dealloc hole: the fallthrough preserves every
+assertion the battery makes while changing what the ABI promises. It is not
+evidence of a weak table; it is two independent measurements of one kind of blind
+spot, namely a delegation that re-routes without changing observable state. Worth
+keeping in mind for rows 1-6, where 95 edits were swept once and no report survives
+to be re-read for this pattern.
