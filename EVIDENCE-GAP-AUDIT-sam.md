@@ -85,6 +85,34 @@ align tier was authored the same day in workspace `de8b880` with no `write_evide
 (`git log --all -S'write_evidence' -- fibmalloc-sam-tools/tests/mutate_align_sam.rs` is empty). The evidence
 was never written, not lost.
 
+## Battery census (the part that affects rows 11 and 12)
+
+Two batteries are executed by sweep runners recorded in committed evidence, and named in neither
+`README.md` nor `API-SPEC-sam.md`. Test counts are from `cargo test -p fibmalloc --test <name> -- --list`,
+not from grepping for `fn`, which also counts helper functions and helpers called by the preloaded child:
+
+| Battery | Tests | Passes today | Declared as a judge by | Named in committed evidence | Named in docs |
+|---|---|---|---|---|---|
+| `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, `usage-route.txt` runner line | no |
+| `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, `usage-route.txt` and `usage-abi.txt` | no |
+
+The middle column matters for row 6 specifically: `align-abi` and `align-route` declare
+`interposed_symbols_serve_a_real_process` as their only filter, so row 6's whole crust claim rests on that
+battery, and there is no `align-*.txt` to confirm it ever ran. For rows 7 and 13 the same kind of claim is
+backed by a committed runner line. That is the persistence gap showing up as a concrete missing check, rather
+than as an abstraction.
+
+That is why rows 11 and 12 read `S = ✗`. `global_allocator_sam.rs:13` declares
+`#[global_allocator] static ALLOC: fibmalloc::Allocator`, so every allocation in that process including
+libtest's own goes through the arena, which is the level-0 promise for row 11 stated as a test. It has been
+in the tree since 2026-12-23 (`51a5548` "facade: install the allocator for real, in a test binary", extended
+by `def9454` and `3335484`). Crediting it is a bookkeeping change, not new work.
+
+Two of my own numbers here were wrong on the first pass and are corrected: I wrote 14 and 30 tests, taken
+from a `fn`-count script, into a commit message that is already pushed. The real counts are 9 and 5. The
+`fn` grep also counts the child-body helpers in `abi_interpose_sam.rs`, which is exactly why a census has to
+ask the test harness what exists.
+
 ## Remedy
 
 Add `write_evidence`, `evidence_path`, timestamped names, and a `*_union_closes_the_row_sam` reader to the
