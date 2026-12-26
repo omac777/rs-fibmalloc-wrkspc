@@ -1958,39 +1958,73 @@ mod tests {
             .expect("a committed full-battery report for the too-big-spill claim");
         let text = std::fs::read_to_string(dir.join(&newest)).expect("readable report");
 
-        // It must be the full library battery, not a filtered run: no `--` filter separator on the runner line.
-        assert!(
-            text.contains("runner: cargo test -p fibmalloc-core --lib"),
-            "{newest}: not recorded as a full --lib run, so it does not measure the whole battery"
-        );
-        assert!(
-            !text.contains(" -- arena_test::"),
-            "{newest}: a filtered run cannot support a whole-battery claim"
+        // The same identity check the row gate applies to every sweep report, with the filters the control
+        // actually used: none. Without this the masking claim's record is a file nothing hashes, so its witness
+        // could be edited or removed and the claim would still read as measured. Row 13's committed
+        // `FULLBATTERY` report predates this and carries no identity, so it is rejected on its face and
+        // `batch_core_masking_control_sam` has to be re-run to replace it.
+        fibmalloc_sam_tools::evidence::require_report_identity_with(
+            &batch::BATCH_CORE,
+            &runner_for("batch-core"),
+            &[],
+            &text,
+            &dir.join(&newest),
+            &repo_root(),
         );
 
+        // Everything below reads fields the shared writer emits, rather than greping cargo output that someone
+        // transcribed by hand. The old checks (`425 passed; 1 failed`, a `restored_by: git checkout ...` line,
+        // and `test ... FAILED` rows) were pinned to a pasted terminal transcript: they were already wrong for
+        // any report a sweep produces, and a transcribed count goes stale the day the battery grows a test.
+
+        // It must be the full library battery, not a filtered run. `filters: 0` and no `--` separator are what
+        // the writer records for a run that passed no libtest filters.
         assert!(
-            text.contains("425 passed; 1 failed"),
-            "{newest}: expected the battery to pass except for one test, since the masking is the point: {}",
-            text.lines()
-                .find(|l| l.contains("test result:"))
-                .unwrap_or("<no result line>")
+            text.contains("runner: cargo test -p fibmalloc-core --lib\n"),
+            "{newest}: not recorded as an unfiltered --lib run, so it does not measure the whole battery: {:?}",
+            text.lines().find(|l| l.starts_with("runner:"))
         );
-        let failed: Vec<&str> = text
-            .lines()
-            .filter(|l| {
-                l.starts_with("test ") && l.contains("FAILED") && !l.starts_with("test result:")
-            })
-            .map(|l| l.split_whitespace().nth(1).unwrap_or("?"))
-            .collect();
+        assert!(
+            text.contains("\nfilters: 0\n"),
+            "{newest}: a filtered run cannot support a whole-battery claim: {:?}",
+            text.lines().find(|l| l.starts_with("filters:"))
+        );
+        assert!(
+            text.contains("restored=yes"),
+            "{newest}: a mutating run must record that it put the source back: {:?}",
+            text.lines().find(|l| l.starts_with("killed="))
+        );
         assert_eq!(
-            failed,
-            vec!["arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot"],
-            "{newest}: the only test that sees the deleted spill must be the witness; anything else means the \
-             masking story in the READMEs is wrong"
+            text.lines().filter(|l| l.starts_with("verdict\t")).count(),
+            1,
+            "{newest}: the control measures one edit, so it must carry one verdict row"
+        );
+
+        // The claim is that the witness is the ONLY test that sees the edit. The engine records the failing
+        // test names in the row's detail, which is a measurement, not a transcript.
+        let row = text
+            .lines()
+            .find(|l| l.starts_with("KILLED-") || l.starts_with("SURVIVED"))
+            .unwrap_or_else(|| panic!("{newest}: no verdict line for the edit"));
+        assert!(
+            row.starts_with("KILLED-RUNTIME"),
+            "{newest}: the whole battery must fail this edit through the witness; a survivor means the witness \
+             does not do its job, and the sentence in the READMEs would be wrong: {row}"
+        );
+        let n_failed: usize = row
+            .split(" test(s) failed")
+            .next()
+            .and_then(|head| head.rsplit(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        assert_eq!(
+            n_failed, 1,
+            "{newest}: exactly one test may see the edit; a second means the blind spot has partly closed and \
+             the READMEs must change: {row}"
         );
         assert!(
-            text.contains("restored_by: git checkout -- fibmalloc-core/src/arena.rs"),
-            "{newest}: a mutating run must record that it put the source back"
+            row.contains("push_spills_a_too_big_hot_block_before_serving_a_cached_slot"),
+            "{newest}: the one failing test must be the witness the claim names: {row}"
         );
     }
 
@@ -2154,7 +2188,7 @@ mod tests {
 
     /// The verbatim report plus the header a later verdict needs: the round, the exact command (so a reader can
     /// re-run it), the profile, and one machine-readable verdict line per edit.
-    fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) -> String {
+    fn evidence_text(r: &mutate::Round, runner: &Runner, report: &Report) -> String {
         let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
         let mut s = format!(
             "round: {}\nrunner: {} {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
@@ -2223,5 +2257,125 @@ mod tests {
     #[test]
     fn batch_facade_full_sweep_sam() {
         sweep_round(&batch::BATCH_FACADE, &runner_for("batch-facade"), "batch-facade");
+    }
+
+    /// The full-battery control behind row 13's masking claim, produced rather than transcribed.
+    ///
+    /// The claim in both READMEs is narrower than "the battery misses it": deleting push's own `spill_hot()` left
+    /// the other 425 arena tests passing and failed only the witness written for it, which is what makes it a
+    /// blind spot rather than an equivalence. That is a statement about the whole battery, not about the round's
+    /// nine filters, so it needs a run with no filters at all: one mutant, every unit test, exactly one failing
+    /// test, and its name must be the witness.
+    ///
+    /// Until now the only record of it, `batch-core-FULLBATTERY-*.txt`, was hand-written in a docs commit. No
+    /// test produced it, it carried no `tree:`/`source:` identity, and the gate that reads it greped its own text
+    /// for `425 passed; 1 failed` plus a `git status --short: CLEAN` line. That count was transcribed on
+    /// 2026-12-26, so it was already stale on the day the battery grew a test, and the transcript lines proved
+    /// nothing about the tree. This writes the header every other report carries, so the claim is tied to the
+    /// bytes it judged. Opt-in like the sweeps: one rebuild for the mutant plus a baseline pass.
+    #[test]
+    fn batch_core_masking_control_sam() {
+        if !full_sweeps_enabled() {
+            eprintln!(
+                "skipped: set FIBMALLOC_MUTATE_FULL=1 to run the full-battery masking control (one mutant, whole \
+                 --lib battery, one rebuild)."
+            );
+            return;
+        }
+        if !round_selected("batch-core") {
+            eprintln!("skipped: FIBMALLOC_MUTATE_ROUND does not select batch-core");
+            return;
+        }
+        let root = repo_root();
+        // The one edit the claim is about, looked up by name so a renamed or deleted mutant fails here rather
+        // than silently measuring something else.
+        let name = "spill on the too-big request dropped";
+        // The witness the claim says is the only test that sees the edit. Named here so the control measures the
+        // sentence in the READMEs rather than whatever happens to fail.
+        let witness = "push_spills_a_too_big_hot_block_before_serving_a_cached_slot";
+        let picked: Vec<&Mutant> = batch::BATCH_CORE
+            .mutants
+            .iter()
+            .filter(|m| m.name == name)
+            .collect();
+        assert_eq!(
+            picked.len(),
+            1,
+            "the masking claim names exactly one edit, found {}",
+            picked.len()
+        );
+        let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), "batch-core-FULL")
+            .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
+
+        let mut opts = options_from_env();
+        // Whole battery: no libtest filters. `sweep` passes `round.filters` to the runner, so the view has to
+        // carry a round with none. The selection is one edit, narrowed on the view rather than through
+        // `SweepOptions::names`, because `report.total` counts the view's mutants - filtering after the fact
+        // would leave the report claiming fourteen edits were measured.
+        opts.targets.clear();
+        opts.names.clear();
+        opts.limit = 0;
+        let mut round = batch::BATCH_CORE.clone();
+        round.filters = &[];
+        let keys: Vec<&str> = Vec::new();
+        let mut view: RoundView<'_> = round.select_targets(&keys);
+        view.mutants.retain(|m| m.name == name);
+        assert_eq!(
+            view.mutants.len(),
+            1,
+            "the view must carry exactly the edit the claim is about"
+        );
+
+        let mut runner = runner_for("batch-core");
+        let report: Report = sweep(&view, &root, &opts, &mut runner);
+        eprint!("{}", report.text());
+
+        // The claim has to be about this run, not about a run that measured something else.
+        assert_eq!(report.total, 1, "one edit selected");
+        assert!(report.restored, "the tree must be handed back");
+        assert_eq!(report.invalid, 0, "the edit applied cleanly");
+        let row = report.rows.first().expect("one row for one mutant");
+        // With the witness in the battery the edit is a kill. What the control measures is that it is a kill by
+        // that one test and no other: any second failing test would mean the blind spot has partly closed, and a
+        // survival would mean the witness does not do its job.
+        assert_eq!(
+            row.status,
+            Status::KilledRuntime,
+            "the whole battery must fail this edit, and only through the witness: {}",
+            row.detail
+        );
+        let n_failed: usize = row
+            .detail
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        assert_eq!(
+            n_failed, 1,
+            "exactly one test may see the edit, the witness; got: {}",
+            row.detail
+        );
+        assert!(
+            row.detail.contains(witness),
+            "the failing test must be the witness the claim names: {}",
+            row.detail
+        );
+
+        let mut text = evidence_text(&round, &runner, &report);
+        // The claim this record exists to support, spelled out next to the bytes that measured it.
+        text.push_str(&format!(
+            concat!(
+                "purpose: full-battery control for the claim that deleting push's own [arena-push-8] ",
+                "spill_hot() passes every other arena unit test, i.e. the edit is a blind spot closed only by ",
+                "the witness written for it, not an equivalence.\n",
+                "edit: {} {}\n",
+                "witness: {}\n"
+            ),
+            round.files.first().map(|f| f.path).unwrap_or("?"),
+            name,
+            witness
+        ));
+        let dir = fibmalloc_sam_tools::evidence::evidence_dir();
+        fibmalloc_sam_tools::evidence::write_labelled(&dir, "batch-core", "FULLBATTERY", &text);
     }
 }

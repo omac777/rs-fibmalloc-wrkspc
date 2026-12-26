@@ -649,6 +649,11 @@ pub fn battery_files(
 /// from "the filters resolved to nothing". The former is legitimate for a crate whose unit tests sit beside its
 /// code; the latter means the report's identity has no link to any assertion at all, which is the hole that made
 /// rows 1-6 unclosable.
+///
+/// An empty `filters` is not "resolved to nothing", it is "nothing was filtered": a sweep run without libtest
+/// filters exercises every test in scope, so every file in scope is a witness. That is how a full-battery claim -
+/// "this edit survives the whole unit battery, not just the nine tests the round filters for" - gets an identity
+/// it cannot quietly drop.
 pub fn witness_files(
     root: &Path,
     runner: &crate::mutate::Runner,
@@ -688,7 +693,7 @@ pub fn witness_files(
         let Ok(text) = std::fs::read_to_string(root.join(c)) else {
             continue;
         };
-        if defines_filter(&text, filters) {
+        if filters.is_empty() || defines_filter(&text, filters) {
             hits.push(c.clone());
         }
     }
@@ -828,6 +833,31 @@ pub fn round_identity(
     tree_identity(root, &refs)
 }
 
+/// [`round_identity`] for a run that used a different filter list than the round declares.
+///
+/// A full-battery control passes no libtest filters, so its oracle is every file in scope rather than the ones
+/// the round's filters happen to name. The identity has to describe the run that happened, not the round it came
+/// from, or the report claims a witness set its command never ran.
+pub fn round_identity_with(
+    root: &Path,
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    filters: &[&str],
+    extra: &[&str],
+) -> String {
+    let mutated: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    let mut files = battery_files(root, runner, &mutated, filters);
+    for e in extra {
+        if !files.iter().any(|p| p == e) {
+            files.push((*e).to_string());
+        }
+    }
+    files.sort();
+    files.dedup();
+    let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    tree_identity(root, &refs)
+}
+
 /// Assert that a report on disk is this round's measurement of this tree.
 ///
 /// Three things, in the order that gives the clearest failure:
@@ -848,20 +878,37 @@ pub fn require_report_identity(
     path: &Path,
     root: &Path,
 ) {
+    require_report_identity_with(r, runner, r.filters, text, path, root)
+}
+
+/// [`require_report_identity`] for a run whose filter list differs from the round's declaration.
+///
+/// The full-battery control that supports row 13's masking claim passes no libtest filters at all, so its
+/// witness set is every file in scope, not the nine the round names. Checking that report against the round's
+/// own filters would demand an identity the run never had.
+pub fn require_report_identity_with(
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    filters: &[&str],
+    text: &str,
+    path: &Path,
+    root: &Path,
+) {
     let (have_rev, recorded) = parse_identity(text);
     assert!(
         have_rev,
         "{}: the report records no submodule revision, so it cannot be tied to a tree",
         path.display()
     );
-    let witnesses = witness_files(root, runner, r.filters);
+    let witnesses = witness_files(root, runner, filters);
     assert!(
         !witnesses.is_empty(),
-        "{}: nothing this round's filters name as a test exists in the tree, so the verdicts are tied to no \
+        "{}: nothing the run's filters name as a test exists in the tree, so the verdicts are tied to no \
          assertion and deleting the battery that judged them would go unnoticed",
         path.display()
     );
-    for f in identity_files(root, r, runner, &[]) {
+    let mutated: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    for f in battery_files(root, runner, &mutated, filters) {
         let want = source_hash(root, &f);
         assert!(
             recorded.get(f.as_str()).map(String::as_str) == Some(want.as_str()),
@@ -1262,6 +1309,20 @@ mod evidence_test {
             both.iter().any(|p| p == "fibmalloc/tests/facade_surface_sam.rs")
                 && both.iter().any(|p| p == "fibmalloc/src/lib.rs"),
             "the union is what a report records: {both:?}"
+        );
+
+        // An empty filter list means the run filtered nothing, so the whole battery in scope is the oracle.
+        // This is what lets a full-battery control ("the edit survives all 425 unit tests, not just the nine
+        // the round names") carry an identity. Previously the same case returned an empty list, so the report
+        // would hash only the mutated source and the claim's own witness could be deleted unnoticed.
+        let unfiltered = witness_files(&root, &lib_runner("fibmalloc-core", true), &[]);
+        assert!(
+            unfiltered.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            "an unfiltered `--lib` run exercises every unit test, so their file is a witness: {unfiltered:?}"
+        );
+        assert!(
+            unfiltered.iter().any(|p| p == "fibmalloc-core/src/arena.rs"),
+            "and the inline module of the crate under test: {unfiltered:?}"
         );
 
         // Two `--test`s run two harnesses. `galloc-crust` names both, and its filters genuinely split

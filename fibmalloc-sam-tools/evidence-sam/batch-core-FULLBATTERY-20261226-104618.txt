@@ -1,0 +1,38 @@
+round: batch-core
+runner: cargo test -p fibmalloc-core --lib
+profile: test(dev)
+filters: 0
+total: 1
+masked: 0
+tree: submodule f4ae99f7718b07150f20e414abacdb476a348a01
+tree: workspace 7b927f521da61a03d0f606d3c2054ce3242f219e
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc-core/src/arena_test.rs git 4fe38fe44ce96b9bdae36ebf7303c5df7b0f7241
+source: fibmalloc-core/src/config.rs git 9104ea69d54655a5c4eb5a2c7fe73c59a621791d
+source: fibmalloc-core/src/gate.rs git 6d84e98465d84da5eaefad37e1d7e40372815ce8
+source: fibmalloc-core/src/lib.rs git 9b13506a645e521492722ea86b9f60bfecf924ae
+source: fibmalloc-core/src/mpsc.rs git 1af8103f9d59582359073e9a2cb358141bb09e86
+source: fibmalloc-core/src/region.rs git 16014f1480274582903cadc5f062486094a1cb0c
+source: fibmalloc-core/src/region_test.rs git fe2c2422c9aad9d9757edb6102e220bc283774fa
+source: fibmalloc-core/src/runs.rs git e9ddd51741fae8100acc959775e0562ac276e1db
+source: fibmalloc-core/src/runs_test.rs git 33f6d864e7bcf61f6961479f7e577ef99fe6318c
+source: fibmalloc-core/src/sync.rs git ebbf36cfc80ac9d3c9bca9993b9172c82fa3db77
+source: fibmalloc-core/src/test_lock.rs git aa9edb8076c366fad9f5ad2bb2b54d0faec75790
+source: fibmalloc-core/src/topology.rs git e76f847d43bcf7a31484f8c3d9237e7a27899873
+source: fibmalloc-core/src/topology_test.rs git 85bf8070c04a2f9341a4fdeef8775d613799a136
+source: fibmalloc-core/src/tree.rs git b604bb2c00921bbf780b0988637536ebf0bcaa84
+source: fibmalloc-core/src/tree_test.rs git 7394be3ba0605836543a40e1e7059a31d0bd0917
+source: fibmalloc-core/src/va.rs git c790b5bd0a1e0117cc7e488c00cba14ac1954632
+source: fibmalloc-core/src/va_test.rs git 733095a5b0594801ec1979e14930827ed544dddb
+verdict	spill on the too-big request dropped	KILLED-RUNTIME	push
+
+KILLED-RUNTIME  spill on the too-big request dropped (line 6826) 1 test(s) failed: arena::arena_test::push_spills_a_too_big_hot_block_before_serving_a_cached_slot
+
+killed=1 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 426 ok)
+purpose: full-battery control for the claim that deleting push's own [arena-push-8] spill_hot() passes every other arena unit test, i.e. the edit is a blind spot closed only by the witness written for it, not an equivalence.
+edit: fibmalloc-core/src/arena.rs spill on the too-big request dropped
+witness: push_spills_a_too_big_hot_block_before_serving_a_cached_slot
