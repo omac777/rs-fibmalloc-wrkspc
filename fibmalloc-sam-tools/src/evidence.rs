@@ -2263,52 +2263,34 @@ mod evidence_test {
         // prose citation written before the rename. This happened to row 12 twice in one day: the READMEs still
         // named `libc-abi-20261226-065815.txt` after it had become `SUPERSEDED`, so the documents pointed at files
         // that no longer exist. A citation is part of the evidence, so a dangling one is a failure, not a typo.
-        // Synthetic names inside `src/evidence.rs`'s own scratch tests are excluded by scanning docs only.
+        // Synthetic names inside this file's own scratch tests are excluded by scanning documents only.
         let ws = evidence_dir()
             .parent()
             .expect("crate dir")
             .parent()
             .expect("workspace root")
             .to_path_buf();
-        let docs = [
-            "README.md",
-            "EVIDENCE-GAP-AUDIT-sam.md",
-            "API-SPEC-sam.md",
-            "JCODE-PAIN-POINTS-sam.md",
-            "rs-fibmalloc/README.md",
-            "rs-fibmalloc/fibmalloc/README.md",
-        ];
-        // `<round>-<YYYYMMDD-HHMMSS>`, with an optional `-{LABEL}` segment between them. Scanned over bytes so a
-        // multi-byte character in the prose cannot land in the middle of a slice.
-        fn is_name_byte(b: u8) -> bool {
-            b.is_ascii_alphanumeric() || b == b'-'
-        }
-        fn stamps(line: &str) -> Vec<(usize, usize)> {
-            let b = line.as_bytes();
-            let mut hits = Vec::new();
-            let mut i = 1usize;
-            while i + 15 <= b.len() {
-                // SAFETY-free: the window is ASCII digits and '-' by construction of is_sweep_stamp, so the
-                // str::from_utf8 check below is what rules out slicing through a character.
-                if let Ok(win) = std::str::from_utf8(&b[i..i + 15]) {
-                    if b[i - 1] == b'-' && is_sweep_stamp(win) {
-                        // Must not be followed by another name byte, or the "stamp" is the middle of a longer run.
-                        if i + 15 == b.len() || !is_name_byte(b[i + 15]) {
-                            hits.push((i, i + 15));
-                        }
-                    }
-                }
-                i += 1;
-            }
-            hits
-        }
+        // Enumerated, not listed. A hand-written list is a claim about which documents exist, and the day a row's
+        // evidence moves into a new one the scan silently stops covering it - the same drift this module keeps
+        // finding in the tiers, where a fixed file list fell behind the rounds it was meant to describe. Depth is
+        // bounded so vendored and build trees stay out without racing a deny-list.
+        let mut docs: Vec<std::path::PathBuf> = Vec::new();
+        collect_md(&ws, &ws, 3, &mut docs);
+        docs.sort();
+        docs.dedup();
+        // A document that cannot be read is a hole in coverage, so it is a failure rather than a `continue`. A
+        // scan that skips its inputs is exactly how a green test ends up measuring nothing.
+        let mut unreadable: Vec<String> = Vec::new();
+        let mut scanned = 0usize;
         let mut dangling: Vec<String> = Vec::new();
         let mut cited = 0usize;
-        for d in docs {
+        for d in &docs {
             let path = ws.join(d);
             let Ok(text) = std::fs::read_to_string(&path) else {
+                unreadable.push(d.display().to_string());
                 continue;
             };
+            scanned += 1;
             for (ln, line) in text.lines().enumerate() {
                 let b = line.as_bytes();
                 for (stamp_at, end) in stamps(line) {
@@ -2320,19 +2302,88 @@ mod evidence_test {
                     let name = &line[start..end];
                     cited += 1;
                     if !evidence_dir().join(format!("{name}.txt")).is_file() {
-                        dangling.push(format!("{d}:{} -> {name}", ln + 1));
+                        dangling.push(format!("{}:{} -> {name}", d.display(), ln + 1));
                     }
                 }
             }
         }
         assert!(
+            unreadable.is_empty(),
+            "these documents were enumerated but could not be read, so the citation scan silently skipped them: \
+             {unreadable:?}"
+        );
+        assert!(
+            scanned >= 6,
+            "expected to read several project documents, read {scanned}; a scan over almost nothing is a \
+             vacuous pass"
+        );
+        assert!(
             cited >= 20,
-            "expected to find citations across the docs, found {cited}; a scan that matches nothing is a \n             vacuous pass"
+            "expected to find citations across the documents, found {cited}; a scan that matches nothing passes \
+             without checking anything"
         );
         assert!(
             dangling.is_empty(),
             "these docs cite an evidence file that is not on disk: {dangling:?}"
         );
+    }
+
+    /// `<round>-<YYYYMMDD-HHMMSS>`, with an optional `-{LABEL}` segment between them. Scanned over bytes so a
+    /// multi-byte character in the prose cannot land in the middle of a slice.
+    fn is_name_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'-'
+    }
+
+    /// Every sweep stamp in `line`, as byte ranges.
+    fn stamps(line: &str) -> Vec<(usize, usize)> {
+        let b = line.as_bytes();
+        let mut hits = Vec::new();
+        let mut i = 1usize;
+        while i + 15 <= b.len() {
+            // The window is ASCII digits and '-' by construction of `is_sweep_stamp`, so the UTF-8 check is what
+            // rules out starting a match in the middle of a character.
+            if let Ok(win) = std::str::from_utf8(&b[i..i + 15]) {
+                if b[i - 1] == b'-' && is_sweep_stamp(win) {
+                    // It must not be followed by another name byte, or the "stamp" is the tail of a longer token.
+                    if i + 15 == b.len() || !is_name_byte(b[i + 15]) {
+                        hits.push((i, i + 15));
+                    }
+                }
+            }
+            i += 1;
+        }
+        hits
+    }
+
+    /// Markdown files at most `depth` levels below `dir`, reported relative to `root` so the caller can open
+    /// them. Relativising against the recursion's own directory was the bug: nested paths came back bare and
+    /// resolved to nothing, so the scan "passed" while reading no document below the first level.
+    fn collect_md(root: &Path, dir: &Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "target" | "node_modules" | "evidence-sam" | "docs"
+                )
+            {
+                continue;
+            }
+            let path = e.path();
+            if path.is_dir() {
+                collect_md(root, &path, depth - 1, out);
+            } else if name.ends_with(".md") {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_path_buf());
+                }
+            }
+        }
     }
 
     /// The tree the tiers judge. Duplicated rather than imported from the engine because `evidence` must not
