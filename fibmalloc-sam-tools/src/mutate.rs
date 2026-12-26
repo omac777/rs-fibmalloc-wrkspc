@@ -2446,6 +2446,32 @@ fn push_invalid(report: &mut Report, name: &'static str, target: &'static str, d
     });
 }
 
+/// Whether an unjudgable run looks like the toolchain dying rather than the edit being wrong.
+///
+/// The signature is measured, not assumed: no `test result:` summary printed *and* no `error[E...]` code
+/// anywhere. A real compile failure from a mutation always carries a code (that is what `KILLED-COMPILE` and
+/// `KILLED-CONST` rows are built from), so the absence of both means the build was interrupted - the resize
+/// round's flake produced a bare `error` line and nothing else, and the same edit compiled clean standalone.
+/// Deliberately narrower than "something went wrong": a mutant that aborts at runtime is a legitimate kill in
+/// this repo, and a crash is classified before this is ever consulted.
+pub fn is_build_flake(out: &str) -> bool {
+    !test_result_re().is_match(out) && error_code_re().captures(out).is_none()
+}
+
+/// The last few non-empty lines, for preserving what a toolchain said when a run cannot be judged.
+fn output_tail(out: &str) -> String {
+    out.lines()
+        .rev()
+        .filter(|l| !l.trim().is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|l| l.trim().to_string())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 /// Run a round for real: for each mutant, write the file, run the selected filters, classify, restore.
 ///
 /// Restoration is owned by `Session`, so a panic inside the backend still leaves the tree clean, and the
@@ -2628,7 +2654,7 @@ pub fn sweep<B: Backend>(
             continue;
         }
         ran += 1;
-        let out = match backend.run(root, &filters) {
+        let mut out = match backend.run(root, &filters) {
             Ok(o) => o,
             Err(e) => {
                 let _ = session.restore(t.file);
@@ -2637,6 +2663,27 @@ pub fn sweep<B: Backend>(
             }
         };
         let (mut status, mut detail) = classify_output(&out, round.classify, m.labels);
+        // One bounded retry, and only for the signature a build flake produces: the run reported no test result
+        // *and* carried no `error[E...]` code, which is how a toolchain that died mid-compile looks (measured on
+        // the resize round, where the same edit compiled clean standalone and three quiet re-runs then gave
+        // bad=0). Without this, a flake is written into a committed report as a permanent invalid mutant with no
+        // way for a later reader to tell it apart from an edit that genuinely does not build - and the raw output
+        // is discarded, so there is nothing left to adjudicate against. A mutant that aborts at runtime is
+        // deliberately NOT retried: that is a legitimate kill in this repo, not a flake.
+        if status == Status::Invalid && is_build_flake(&out) {
+            eprintln!("retry: {} reported {detail:?} with no test result and no error code, running once more", m.name);
+            if let Ok(o2) = backend.run(root, &filters) {
+                let (s2, d2) = classify_output(&o2, round.classify, m.labels);
+                if s2 != Status::Invalid {
+                    status = s2;
+                    detail = format!("{d2} (after one retry: the first pass reported {detail})");
+                    out = o2;
+                } else {
+                    // Still unjudgable: keep the verdict but preserve what the toolchain actually said.
+                    detail = format!("{detail}; raw tail: {}", output_tail(&out));
+                }
+            }
+        }
         // Remove failures the tree already had, then rewrite the row so it states what was actually measured.
         let (masked, fresh, _masked_names) = mask_against_baseline(&baseline, status, &out);
         if masked != status {

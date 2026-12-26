@@ -3066,3 +3066,42 @@ fn sweep_lease_is_released_and_reclaimed_sam() {
     assert!(path.exists(), "refusing the lease must leave the file for a human");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `is_build_flake` gates a retry that changes a recorded verdict, so both directions have to be pinned: a real
+/// compile failure must NOT be retried (that would turn a genuine `KILLED-COMPILE` into a flake claim), and a run
+/// whose build died must be. The false case is the one that matters most, because a wrongly-skipped retry leaves
+/// the flake in the report exactly as it is today.
+#[test]
+fn build_flake_signature_is_narrow_sam() {
+    // The resize round's actual flake: cargo died with a bare `error` and printed no summary, no code.
+    let flake = "   Compiling fibmalloc v0.1.0\nerror: could not parse input\n";
+    assert!(
+        mutate::is_build_flake(flake),
+        "an interrupted build carries no test result and no error code, so it must be retryable"
+    );
+
+    // A mutation that genuinely does not build: `error[E0308]` is present, so this is a verdict, not a flake.
+    let real_compile = "error[E0308]: mismatched types\n  --> fibmalloc/src/arena.rs:120:9\n";
+    assert!(
+        !mutate::is_build_flake(real_compile),
+        "a compile failure with an error code is a real measurement; retrying it would launder a kill"
+    );
+
+    // A completed run, whatever it concluded, is never a flake.
+    let ran = "test arena::zeroed_ok ... ok\n\ntest result: ok. 42 passed; 0 failed\n";
+    assert!(
+        !mutate::is_build_flake(ran),
+        "a run that printed a summary finished, so there is nothing to retry"
+    );
+
+    // An aborting mutant prints neither, but it is classified as a crash before the flake path is consulted -
+    // assert the classifier still resolves it, so the new retry cannot swallow a legitimate kill.
+    let crash = "test arena_test::push_zeroed_null ... \nthread 'main' (123) panicked at arena.rs:9:5:\n\
+                 signal: 6 (SIGABRT)\n";
+    let (status, _) = mutate::classify_output(crash, mutate::Classify::Runtime, mutate::Labels::default());
+    assert_eq!(
+        status,
+        mutate::Status::KilledRuntime,
+        "a runtime abort is a kill, not a flake - the retry must not be reachable for it"
+    );
+}
