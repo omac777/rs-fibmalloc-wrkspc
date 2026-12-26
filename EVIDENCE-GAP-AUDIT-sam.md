@@ -209,11 +209,18 @@ five tiers, then run the 15 rounds once with `FIBMALLOC_MUTATE_FULL=1` and commi
 selection machinery is now shared in `fibmalloc-sam-tools/src/evidence.rs`, so a tier only has to call
 `evidence::write_unique(r.name, &text)` and read back through `evidence::resolve_report`.
 
-The cost is small and it is measured, not assumed: row 13's four rounds (52 sweeps, 14 + 14 + 14 + 10) wrote
-their reports 23, 25 and 8 seconds apart, so roughly two seconds per sweep with incremental debug rebuilds.
-137 sweeps is therefore on the order of five minutes of wall time. That figure has a caveat: those three gaps
-were measured against a warm `target/` at the end of a long session, and each family edits a different file,
-so a cold first rebuild per family is extra and unmeasured. Treat five minutes as a floor, not a budget.
+The cost is small but it is not the figure this section first carried. An earlier draft read row 13's
+four round reports, saw them stamped 23, 25 and 8 seconds apart, and divided 52 sweeps into that 56
+seconds to get "roughly two seconds per sweep" and a five-minute total. That is wrong twice over.
+The gaps between round reports contain whatever the lane did between rounds, so they bound a round
+from above and say nothing per sweep. And the arithmetic is impossible on its face: I measured a warm
+`cargo test -p fibmalloc-core --lib` after touching the mutated file at **3.95s**, and 1.22s when
+nothing needed recompiling, so 52 sweeps could not have taken 56 seconds and the quote contradicted
+its own evidence. 137 sweeps at roughly 4s of rebuild plus the judged battery is nearer **ten minutes**
+of wall time, and that is a measured floor, not a budget: each family edits a different file, so a
+cold first rebuild per family is extra. I am leaving the correction in place rather than quietly
+rewriting the line, because the failure mode is the one this whole file is about: an estimate written
+down in the voice of a measurement, and a derived number that no one checked against a direct one.
 
 Until it is done, the honest mark for rows 1-6 is `M ✓ E ✓ S ✓ B ½` at 88, with a note that breadth rests on
 table checks and a rerun rather than on a committed report, and the score column adjusted to match.
