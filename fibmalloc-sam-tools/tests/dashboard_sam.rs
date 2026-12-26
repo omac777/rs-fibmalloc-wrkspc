@@ -676,3 +676,268 @@ fn dashboard_gate_reads_both_tables_not_just_one_sam() {
         "both dashboards must parse to 14 rows; one of them changed shape and the gates went quiet"
     );
 }
+
+/// The canonical reports on disk, as stems without `.txt`, derived from the directory.
+///
+/// A canonical name is exactly `<round>-<YYYYMMDD>-<HHMMSS>.txt`, which is what
+/// [`evidence::matches_report_name`] accepts, and a labelled record can never satisfy it because a
+/// label puts letters where digits are required. So this is the set of sweeps a closure claim may
+/// rest on, and it excludes every `SUPERSEDED`, `NOIDENTITY` and `DIRTYSOURCE` record without
+/// naming those labels here.
+///
+/// Whole stems, not round names, because a closure claim has to cite the file it rests on. Matching
+/// on the round alone was wrong in a way only a negative run found: `alloc-` is a substring of
+/// `fibmalloc-core`, so row 10 looked closed on the strength of a path inside its own cell.
+fn canonical_reports() -> Vec<String> {
+    let dir = fibmalloc_sam_tools::evidence::evidence_dir();
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        panic!(
+            "cannot read the evidence directory {}; a closure claim has nothing to check against",
+            dir.display()
+        );
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(stem) = name.strip_suffix(".txt") else { continue };
+        // The stamp is the last 15 characters, preceded by the separator.
+        if stem.len() < 17 {
+            continue;
+        }
+        let split = stem.len() - 16;
+        if stem.as_bytes()[split] != b'-' {
+            continue;
+        }
+        let (round, stamp) = stem.split_at(split);
+        if fibmalloc_sam_tools::evidence::is_sweep_stamp(&stamp[1..]) && !round.is_empty() {
+            out.push(stem.to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The round a canonical report stem belongs to: everything before `-<YYYYMMDD>-<HHMMSS>`.
+fn round_of(stem: &str) -> &str {
+    &stem[..stem.len() - 16]
+}
+
+/// One row's trailing cells, by index, from the library table.
+///
+/// `parse_rows` keeps the marks and the surfaces cell, which is enough for the arithmetic checks.
+/// The closure and decision gates need the closing-action cell too, so this returns the raw cells
+/// rather than widening `Row` for two tests.
+fn row_cells(path: &Path, n: usize) -> Vec<String> {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    for line in text.lines() {
+        let t = line.trim();
+        if !t.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<&str> = t.trim_matches('|').split('|').map(str::trim).collect();
+        if cells.first().map(|c| c.parse::<usize>() == Ok(n)).unwrap_or(false) {
+            return cells.iter().map(|c| c.to_string()).collect();
+        }
+    }
+    panic!("row {n} not found in {}", path.display());
+}
+
+/// The prose that says which rows are closed must agree with the table and with the evidence.
+///
+/// This exists because the library README said "Rows 1-9 and row 13 are closed. The work now is
+/// rows 10-12 and 14" long after rows 11 and 12 had canonical sweeps and registered gaps. The
+/// sentence was written when it was true and never revisited, which is the same failure the row 10
+/// and row 14 cells had: nobody was checking the prose, so the prose drifted from the tree. The
+/// closed set here is not hand-written twice - it is derived from the marks and from the reports on
+/// disk - so a row that gains evidence forces the sentence to change.
+#[test]
+fn closed_rows_match_the_table_and_the_evidence_sam() {
+    use std::collections::BTreeSet;
+
+    let lib = dashboards().into_iter().find(|p| p.ends_with("rs-fibmalloc/README.md")).expect("library dashboard in the list");
+    let rows = parse_rows(&lib);
+    assert_eq!(rows.len(), 14, "the library table must have 14 rows for this gate to mean anything");
+    let reports = canonical_reports();
+    assert!(
+        reports.len() >= 30,
+        "only {} canonical reports on disk; the gate would be comparing a closure claim against an \
+         almost-empty evidence set and passing for the wrong reason",
+        reports.len()
+    );
+    // Three rounds are load-bearing for this gate's shape: rows 11 and 12 are the closed-but-not-100
+    // cases, so if their sweeps vanished the gate would prove nothing about the citation arm.
+    for need in ["galloc-crust", "galloc-inherent", "libc-abi"] {
+        assert!(
+            reports.iter().any(|s| round_of(s) == need),
+            "{need} has no canonical report on disk, so the arm that scores rows 11 and 12 closed \
+             on cited evidence would be deriving that from nothing"
+        );
+    }
+
+    // Derived closure: a row is closed if its marks are complete, or if its own trailing cells cite
+    // a committed sweep by its exact file name. The second arm is what puts rows 11 and 12 in the set
+    // at 88, and it cannot be satisfied by naming a round with no report behind it.
+    let mut derived: BTreeSet<usize> = BTreeSet::new();
+    let mut cited_by: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
+    for r in &rows {
+        let cells = row_cells(&lib, r.n);
+        let tail = cells[7..].join(" ");
+        let hits: Vec<String> = reports
+            .iter()
+            .filter(|stem| tail.contains(stem.as_str()))
+            .cloned()
+            .collect();
+        if !hits.is_empty() {
+            cited_by.insert(r.n, hits.clone());
+        }
+        if r.pct == 100 || !hits.is_empty() {
+            derived.insert(r.n);
+        }
+    }
+
+    // The sentence under test: "Rows 1-9, 11, 12 and 13 are closed on committed sweeps."
+    let text = std::fs::read_to_string(&lib).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("Rows ") && l.contains("are closed"))
+        .expect("the library README must state which rows are closed, in a sentence starting 'Rows '");
+    let head = line.split(" are closed").next().unwrap();
+    let mut stated: BTreeSet<usize> = BTreeSet::new();
+    for tok in head
+        .trim_start_matches("Rows")
+        .split([',', ' ', 'a', 'n', 'd'])
+        .filter(|t| !t.is_empty())
+    {
+        if let Some((a, b)) = tok.split_once('-') {
+            let (Ok(a), Ok(b)) = (a.parse::<usize>(), b.parse::<usize>()) else { continue };
+            for n in a..=b {
+                stated.insert(n);
+            }
+        } else if let Ok(n) = tok.parse::<usize>() {
+            stated.insert(n);
+        }
+    }
+    assert!(
+        !stated.is_empty(),
+        "parsed no row numbers out of {line:?}; the gate is vacuous, so fix the parser before \
+         trusting the comparison"
+    );
+
+    assert_eq!(
+        stated, derived,
+        "the README sentence and the derived closed set disagree: the sentence names {stated:?} but \
+         the table and the reports give {derived:?}. Rows cited to a sweep: {cited_by:?}. A row \
+         belongs in the sentence only if its marks are complete or a canonical report named in its \
+         own cells still resolves on disk."
+    );
+
+    // The open rows must stay open for a reason the table can show, not by omission.
+    for r in rows.iter().filter(|r| !derived.contains(&r.n)) {
+        assert!(
+            r.pct < 100,
+            "row {} is not in the closed set but scores {}, so the table contradicts itself",
+            r.n,
+            r.pct
+        );
+    }
+    // And the two rows this file exists to police must be the open ones.
+    let open: Vec<usize> = (1..=14).filter(|n| !derived.contains(n)).collect();
+    assert_eq!(
+        open, vec![10, 14],
+        "rows 10 and 14 were the open rows; anything else moving means either the evidence landed \
+         (good, update the sentence) or a canonical report went missing (bad, find out which)"
+    );
+}
+
+/// A row may not lean on a decision the spec has already settled, and a settled decision may not
+/// stay unsettled in the prose.
+///
+/// Rows 10 and 14 are open on D3 and D4. That is only honest while the spec still records those as
+/// open. Without this check a ruling would land in one place and the dashboard would keep citing the
+/// decision forever, which is how an open row survives a decision that closed it.
+#[test]
+fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
+    use std::collections::BTreeSet;
+
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let ws = manifest.parent().expect("workspace dir").to_path_buf();
+    let spec_path = ws.join("API-SPEC-sam.md");
+    let spec = std::fs::read_to_string(&spec_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", spec_path.display()));
+
+    // The review table's marks for the four decisions.
+    let mut open: BTreeSet<String> = Default::default();
+    let mut settled: BTreeSet<String> = Default::default();
+    for line in spec.lines() {
+        let Some(rest) = line.strip_prefix("|§3.2 Decision D") else { continue };
+        let id = format!("D{}", rest.chars().next().expect("a digit after D"));
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        match cells.get(1).copied() {
+            Some("☑") => {
+                settled.insert(id.clone());
+            }
+            Some("☐") => {
+                open.insert(id.clone());
+            }
+            other => panic!("{id}: the decision table's status cell is {other:?}, not ☐ or ☑"),
+        }
+    }
+    assert_eq!(
+        open.len() + settled.len(),
+        4,
+        "expected four decision rows in the spec table, found {} open and {} settled",
+        open.len(),
+        settled.len()
+    );
+
+    // The prose says a decision is resolved only where it is written RESOLVED.
+    let mut resolved_prose: BTreeSet<String> = Default::default();
+    for line in spec.lines() {
+        let Some(rest) = line.strip_prefix("- **D") else { continue };
+        let id = format!("D{}", rest.chars().next().expect("a digit after D"));
+        if line.contains("RESOLVED") {
+            resolved_prose.insert(id);
+        }
+    }
+    assert_eq!(
+        resolved_prose, settled,
+        "the §3.2 prose marks {resolved_prose:?} as RESOLVED while the review table marks \
+         {settled:?}: a ruling has to be recorded in both places or a reader finds them disagreeing"
+    );
+
+    // Every decision the dashboards cite as the reason a row is open.
+    let lib = dashboards().into_iter().find(|p| p.ends_with("rs-fibmalloc/README.md")).expect("library dashboard");
+    let mut cited: BTreeSet<String> = Default::default();
+    for r in parse_rows(&lib) {
+        for cell in row_cells(&lib, r.n).iter().skip(7) {
+            for b in cell.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if b.len() == 2 && b.starts_with('D') && b[1..].bytes().all(|d| d.is_ascii_digit()) {
+                    if let Ok(n) = b[1..].parse::<usize>() {
+                        if (1..=4).contains(&n) {
+                            cited.insert(format!("D{n}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        !cited.is_empty(),
+        "no dashboard cell cites any decision, which means rows 10 and 14 stopped naming what \
+         blocks them - either they were scored without a ruling or the cells went vague"
+    );
+    let stale: Vec<&String> = cited.iter().filter(|d| settled.contains(*d)).collect();
+    assert!(
+        stale.is_empty(),
+        "the dashboards cite {stale:?} as what keeps a row open, but the spec records those as \
+         settled: the rows must be re-scored or the cells re-worded, not left pointing at a \
+         decision that no longer gates anything"
+    );
+    let unowned: Vec<&String> = open.iter().filter(|d| !cited.contains(*d)).collect();
+    assert!(
+        unowned.is_empty(),
+        "the spec leaves {unowned:?} open but no dashboard row names it as a blocker, so an \
+         unanswered human decision exists in one document only"
+    );
+}
