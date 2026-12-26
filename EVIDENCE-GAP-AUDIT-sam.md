@@ -210,3 +210,119 @@ table checks and a rerun rather than on a committed report, and the score column
 
 Sweeps take an exclusive lock over the shared source tree, so this must run serially and not while the
 row 11 or row 12 lanes are sweeping.
+
+## Row 12's first live sweep, measured 02:38Z, and the gate hole it exposed
+
+`libc-abi-20261226-023844.txt` is the first committed-able evidence for the row: 19 edits, one round, judged only
+by the preloaded child (`cargo: test -p fibmalloc --test abi_interpose_sam --
+interposed_symbols_serve_a_real_process`), `masked: 0`, tree restored byte-exact (verified: `git -C rs-fibmalloc
+status --porcelain fibmalloc-abi/src/lib.rs` empty afterwards). Result is 8 `KILLED-RUNTIME`, 11 `SURVIVED`, of
+which 10 are tagged `GAP` and 1 is the labelled equivalence (`free null guard removed`, tagged `expected`).
+
+The prediction was 9 killed / 1 equivalence / 9 gaps, so the sweep disagrees in two linked ways:
+
+- `realloc zero size kept the block alive` was annotated "Expected KILLED at §13" and survived. The comment
+  asserts §13 checks `realloc(z, 0)` returns null and leaves the block dead; the child does not falsify the edit,
+  so either that assertion does not walk the arm or it does not observe what the edit changes.
+- the union gate passed anyway. `libc_union_closes_against_the_committed_report_sam` checks the equivalence
+  survived, every mutant has a verdict line, `masked = 0`, the recorded command matches, and the sweep restored.
+  It does not check that every survivor is explained, so a survivor predicted killed and absent from
+  `LIBC_GAP_NOTES` is invisible to it. 9 registered against 10 measured, 12/12 green.
+
+This is the laundering path the row exists to close, arriving as a prediction error rather than as a relabel, and
+it is worth recording that the tier is otherwise unusually honest: its doc comment explicitly refuses to credit
+`libc_surface_sam` as a sweep oracle, and that refusal is true and verified. `rg fibmalloc-abi fibmalloc/Cargo.toml`
+returns only a path-comment at `:15`, so the matrix binary links no ABI code and no edit to the shim can move a
+cell of it. `p03` also asserts both directions, that `Layout::from_size_align` rejects 0 and every non-power-of-two
+alignment *and* accepts every power of two to 4096, which is what makes the one `EQUIV` a measured claim instead of
+a one-sided check.
+
+Not a family-wide defect: I read the four committed gates and rows 7-9 and 13 all carry the missing clause. The
+batch gate rejects both directions per edit (`labels.equiv && v != "SURVIVED"`, and `v == "SURVIVED" &&
+!labels.equiv`), and usage/teardown/prewarm carry the union form (`killed_in.is_empty() && !labels.equiv`). Row 12
+hand-rolled its gate for a single oracle and lost the accounting rule, which is why the skill now says to copy the
+existing shape rather than write a fresh one. ~~Row 12 stays open until the gate rejects an unaccounted survivor,
+the §13 claim is corrected against the child source, and the row is re-swept.~~ **[03:00Z, dromedary: those three
+conditions are the ones the next section records as met, and I verified each independently rather than taking the
+report - the gate clause, the §13 retraction, and the re-sweep to
+`libc-abi-20261226-024806.txt`. Row 12's evidence state is now sound; what remains for the row is the dashboard
+and spec integration, not measurement.]**
+
+## Row 12 closure, measured 02:48Z: three conditions met, one of them by retracting my own annotation
+
+All three conditions above are satisfied and each is verified, not asserted.
+
+**The §13 claim was false as written, and the cause was a second layer of redundancy.** I had annotated
+`realloc zero size kept the block alive` as "Expected KILLED at §13". §13 does walk the arm - it asserts `zr.is_null()`
+and `usable(z) == 0` - but neither falsifies the edit, because the arm is not the only thing that implements that
+behaviour. `crust::realloc_from_ptr` (`rs-fibmalloc/fibmalloc/src/lib.rs:485`, zero-size branch at `:489`) has its
+own `new.size() == 0` arm that frees the block and returns null, so with the shim arm removed the zero request
+still yields null and the original pointer still reads as dead. Deleting the arm does change one observable, just
+not one §13 reads: the arm exists to leave `errno` alone on a zero-sized `realloc` that succeeded (it comments
+"this is not an allocation failure"), and without it the call falls through to the `out.is_null()` path which
+calls `set_errno(ENOMEM)` at `fibmalloc-abi/src/lib.rs:217` (`ENOMEM` is the file's own `const`, `:76`; the
+symbol is not `LIBC_ENOMEM`, an earlier draft of this paragraph got that wrong). So `errno` becomes 12 on a path
+that did not fail.
+
+That makes the mutant's honest name `realloc zero size rewrites errno for a request that succeeded`, and its honest
+class a **coverage gap, not an equivalence and not a predicted kill**. Renaming it to something the child does check
+would have manufactured a kill; relabelling it `[equiv]` would have laundered a real behavioural difference. Both
+were declined. Row 12 is therefore **8 killed / 1 equivalence / 10 gaps**, not the 9/1/9 I predicted, and the
+measured partition is what the table now states.
+
+**The gate hole is closed and proved to bite.** `libc_union_closes_against_the_committed_report_sam` now requires
+every `SURVIVED` line to be either the labelled equivalence or a `LIBC_GAP_NOTES` entry, requires every killed row to
+*not* be a registered gap (so a future kill of a gapped edit fails the tier and forces the register to be corrected,
+same rule as `masked`), and requires the survivor count to reconcile with the register. I verified the new clause
+rejects the old table rather than trusting it to: temporarily restoring the pre-correction annotation makes the tier
+fail with `SURVIVED but is neither the labelled equivalence nor a registered gap`, then I put the corrected table
+back. The batch gate already rejected both directions per edit - `batch_union_closes_the_row_sam` at
+`fibmalloc-sam-tools/tests/mutate_batch_sam.rs:1808`, whose loop at `:1839-1848` is `if m.labels.equiv { if v !=
+"SURVIVED" { unconfirmed.push(...) } } else if v == "SURVIVED" { gaps.push(...) }`. (An earlier draft of this
+paragraph cited `mutate_batch.rs:224`, a file that does not exist.) Row 12's single-oracle gate did not check the
+register at all, and now it does.
+
+**Re-swept: `libc-abi-20261226-024806.txt`**, same profile, same command line, `masked: 0`, `bad = 0`, `restored=yes`,
+tree byte-exact, `killed = 8`. The first file is kept on purpose: it is the evidence of the prediction error, and
+renaming or deleting it would hide how the row was corrected.
+
+**A second false cross-reference, found in my own file while checking the equivalence premise.** `p01` in
+`libc_surface_sam.rs` claimed to back "the two `[equiv]` labels", naming `free null arm removed` and `usable-size
+null arm removed`. Neither name exists in any row table, and row 7's closest neighbour (`ABI entry null guard answers
+a page`, at `mutate_rounds_usage.rs` on target `cusable`) is a plain edit that the sweep kills, not an equivalence.
+The premise cell was citing phantom dependents, which is the `libc_child_sam.rs` mistake again one file over.
+Row 12 has one equivalence and it rests on one call, `Allocator::dealloc(std::ptr::null_mut())`, whose three
+assertions are that it does not fault, does not write through the caller's memory, and leaves a live block intact.
+The comment now names `free null guard removed` and that call, states the foreign-pointer half as the refusal proof
+that lets §3/§5 kill rather than as an equivalence premise, and records the retraction in place. Verified the
+survival mechanism is the one the label claims: the child's own body never calls `free(NULL)` (no such call in
+`abi_interpose_sam.rs`), which is precisely why the edit survives there and why the register - not the matrix - is
+what keeps that honest.
+
+## Row 11's crust hole, measured 02:59Z, and a lease violation I committed
+
+UC-15 (`cea3ec0`) asserts row 11's B is ½ because nothing targets the delegation crust. That was my inference,
+so I measured it instead of leaving a prediction in a spec. I replaced the trait `dealloc` body
+(`fibmalloc/src/lib.rs:715`, `unsafe { Allocator::dealloc(ptr) }`) with `unsafe { let _ = (ptr,); }`, making the
+process allocator's free a total no-op that leaks every block in the process, and ran the row 11 battery:
+
+```text
+test result: ok. 9 passed; 0 failed; finished in 0.21s
+```
+
+Restored and confirmed byte-exact (`git diff --quiet fibmalloc/src/lib.rs` clean), 9/9 green again.
+
+The interesting part is not that a crust edit survives, it is how little the battery observes. `libtest` allocates
+and frees thousands of blocks inside this very binary, so the binary was running on our arena while our `free` did
+nothing, and all nine tests still passed - including `release_spare_keeps_what_is_live`,
+`queries_on_std_owned_memory_are_consistent`, and both multithreaded cells. Bytes round-tripping is not evidence
+that the allocator is doing anything. The gap is the absence of any arena-state delta taken across a trait call,
+which is why the witness to write is a counter read before and after, not another pointer assertion.
+
+**My process error, recorded because it is the kind that quietly corrupts another lane's commit.** I ran that
+probe holding no lease. `target/mutate-sweep-sam.lock` was free, jaguar was editing the tools crate rather than
+sweeping, and the window was ~10 seconds, so nothing collided - but had jaguar been mid-sweep, my restore and its
+restore would have raced on a file neither of us owns for that row, and either I would have reverted its live
+mutation or it would have committed my mutation into `fibmalloc/src/lib.rs`. A hand probe is a sweep of length
+one: it needs the same lease, for the same reason, even when it feels too quick to bother with. The rule is not
+"take the lock for long jobs", it is "take the lock before editing the shared tree at all".
