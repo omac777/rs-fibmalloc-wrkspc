@@ -1,0 +1,28 @@
+round: zeroed-core-matrix
+runner: cargo test -p fibmalloc-core --test uc10_zeroed_test -- every_rung_clears_its_committed_extent zeroed_grant_width_matches object_array_totals_clear mass_zeroed_grants_stay_zero zeroing_a_grant_leaves_live_neighbour degenerate_zeroed_requests_answer no_grant_is_a_null_pointer_with_a_nonzero
+profile: test(dev)
+filters: 7
+total: 5
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 5bfb60cc486195ce22939d7384dda7e35290abeb
+source: fibmalloc-core/src/arena.rs git 7d6106bee6f36e355140ae5ed168a30fa14cfa9b
+source: fibmalloc-core/src/arena_test.rs git 4fe38fe44ce96b9bdae36ebf7303c5df7b0f7241
+source: fibmalloc-core/tests/uc10_zeroed_test.rs git d5e3ca2785f78d8bc29b14710237071e9bf66353
+verdict	grant not cleared	KILLED-RUNTIME	push_zeroed
+verdict	clear the request not the grant	KILLED-RUNTIME	push_zeroed
+verdict	clear half the grant	KILLED-RUNTIME	push_zeroed
+verdict	grant source returns empty	KILLED-RUNTIME	push_zeroed
+verdict	null guard dropped	KILLED-RUNTIME	push_zeroed
+
+KILLED-RUNTIME  grant not cleared (line 7545) 3 test(s) failed: every_rung_clears_its_committed_extent_after_reuse, object_array_totals_clear_their_grant_whole, zeroing_a_grant_leaves_live_neighbour_grants_intact
+KILLED-RUNTIME  clear the request not the grant (line 7545) 2 test(s) failed: every_rung_clears_its_committed_extent_after_reuse, object_array_totals_clear_their_grant_whole
+KILLED-RUNTIME  clear half the grant (line 7545) 3 test(s) failed: every_rung_clears_its_committed_extent_after_reuse, object_array_totals_clear_their_grant_whole, zeroing_a_grant_leaves_live_neighbour_grants_intact
+KILLED-RUNTIME  grant source returns empty (line 7518) 6 test(s) failed: degenerate_zeroed_requests_answer_the_empty_chunk, every_rung_clears_its_committed_extent_after_reuse, mass_zeroed_grants_stay_zero_distinct_and_writable, object_array_totals_clear_their_grant_whole, zeroed_grant_width_matches_the_plain_grant_width, zeroing_a_grant_leaves_live_neighbour_grants_intact
+KILLED-RUNTIME  null guard dropped (line 7528) test process aborted (null/UB dereference or panic)
+
+killed=5 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=5
+profile: test(dev)
+baseline: SURVIVED (tests ran, 7 ok)

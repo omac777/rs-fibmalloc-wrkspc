@@ -747,6 +747,9 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
         runner.lib,
         fibmalloc_sam_tools::evidence::test_target_of(&runner.extra),
         &r.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        // The round's own filters are the query, so the oracle set is the set of files that define a test the
+        // sweep asked libtest to run. The gate re-derives them from the recorded command, which is the same list.
+        r.filters,
     );
     let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
     id_files.extend(batteries.iter().map(String::as_str));
@@ -1088,8 +1091,8 @@ fn zeroed_evidence_closes_row_5_sam() {
     };
 
     // Rounds that run through `cargo`, each with the runner that swept it.
-    // Runners come from `runner_for`, the same function the sweep entry points call, so the command the gate
-    // expects is by construction the command the sweep recorded.
+    // The rounds, taken in the order the tier's own declarations list them. Runners come from `runner_for`, the
+    // single place a zeroed round's command is described, which is what the sweep entry points use too.
     let cargo_rounds: &[&mutate::Round] = &[
         &zeroed::ZEROED,
         &zeroed::ZEROED_CORE_MATRIX,
@@ -1148,23 +1151,7 @@ fn zeroed_evidence_closes_row_5_sam() {
             .into_iter()
             .filter(|n| kills.iter().enumerate().any(|(j, ks)| j != i && ks.iter().any(|k| k == *n)))
             .collect();
-        let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
-        let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
-        id_files.sort_unstable();
-        id_files.dedup();
-        let checked = fibmalloc_sam_tools::evidence::gate(
-            r.name,
-            r.mutants.len(),
-            &fibmalloc_sam_tools::evidence::table_of(r.mutants),
-            &allow,
-            &root,
-            &id_files,
-            &runner.pkg,
-            runner.lib,
-            &runner.extra,
-            &format!("{} {}", runner.program, runner.args(&filters).join(" ")),
-            &[],
-        );
+        let checked = fibmalloc_sam_tools::evidence::gate(r, &runner, &allow, &root, &[]);
         absorb(&checked);
     }
 

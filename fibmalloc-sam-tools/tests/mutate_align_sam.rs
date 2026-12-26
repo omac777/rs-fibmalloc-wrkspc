@@ -512,11 +512,7 @@ fn align_route_filter_reaches_only_the_child_witness_sam() {
 #[test]
 fn align_facade_full_sweep_sam() {
     let r = &align::ALIGN_FACADE;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: true,
-        ..Default::default()
-    };
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, align::ALIGN_FACADE.name);
 }
 
@@ -527,12 +523,7 @@ fn align_facade_full_sweep_sam() {
 #[test]
 fn align_scenario_full_sweep_sam() {
     let r = &align::ALIGN_SCENARIO;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc11_aligned_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, align::ALIGN_SCENARIO.name);
 }
 
@@ -540,12 +531,7 @@ fn align_scenario_full_sweep_sam() {
 #[test]
 fn align_matrix_full_sweep_sam() {
     let r = &align::ALIGN_MATRIX;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc11_aligned_matrix_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, align::ALIGN_MATRIX.name);
 }
 
@@ -558,12 +544,7 @@ fn align_matrix_full_sweep_sam() {
 #[test]
 fn align_route_full_sweep_sam() {
     let r = &align::ALIGN_ROUTE;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("abi_interpose_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, align::ALIGN_ROUTE.name);
 }
 
@@ -574,13 +555,29 @@ fn align_route_full_sweep_sam() {
 #[test]
 fn align_abi_full_sweep_sam() {
     let r = &align::ALIGN_ABI;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("abi_interpose_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, align::ALIGN_ABI.name);
+}
+
+/// The runner each align round is swept with, in one place.
+///
+/// The gate in [`align_evidence_closes_row_6_sam`] reconstructs the command its report must have recorded, and a
+/// second copy of these shapes is how row 5's gate came to expect `--lib` where the sweep had written
+/// `--test uc10_zeroed_test`: two descriptions of one run, drift, and a green that was really a bug in the check.
+/// `align-facade` and `align-scenario` differ only in `lib`, so the table has to be exact.
+fn runner_for(name: &str) -> mutate::Runner {
+    match name {
+        "align-facade" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: true, ..Default::default() },
+        "align-scenario" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("uc11_aligned_sam"),
+        "align-matrix" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("uc11_aligned_matrix_sam"),
+        "align-route" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("abi_interpose_sam"),
+        "align-abi" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        .with_target("abi_interpose_sam"),
+        _ => mutate::Runner::default(),
+    }
 }
 
 /// Shared sweep body: lease, preconditions, one round, byte-exact restore asserted whatever it measured. The
@@ -706,6 +703,9 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
         runner.lib,
         fibmalloc_sam_tools::evidence::test_target_of(&runner.extra),
         &r.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        // The round's own filters are the query, so the oracle set is the set of files that define a test the
+        // sweep asked libtest to run. The gate re-derives them from the recorded command, which is the same list.
+        r.filters,
     );
     let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
     id_files.extend(batteries.iter().map(String::as_str));
@@ -998,24 +998,15 @@ fn align_evidence_closes_row_6_sam() {
             .then(|| fibmalloc_sam_tools::evidence::parse_report(&std::fs::read_to_string(&p).expect("readable")))
     };
 
-    let facade = mutate::Runner { pkg: "fibmalloc".to_string(), lib: true, ..Default::default() };
-    let scenario = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
-        .with_target("uc11_aligned_sam");
-    let matrix = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
-        .with_target("uc11_aligned_matrix_sam");
-    let route = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
-        .with_target("abi_interpose_sam");
-    let abi = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
-        .with_target("abi_interpose_sam");
-
-    let rounds: &[(&mutate::Round, mutate::Runner, &[&str])] = &[
-        (&align::ALIGN_FACADE, facade, &[]),
-        (&align::ALIGN_SCENARIO, scenario, &[]),
-        (&align::ALIGN_MATRIX, matrix, &[]),
-        (&align::ALIGN_ROUTE, route, &[]),
+    // Rounds plus the identity files the runner cannot name by itself. The runner comes from `runner_for`, the
+    // same function the sweep entry points above call, so a report is checked against the command that wrote it.
+    let rounds: &[(&mutate::Round, &[&str])] = &[
+        (&align::ALIGN_FACADE, &[]),
+        (&align::ALIGN_SCENARIO, &[]),
+        (&align::ALIGN_MATRIX, &[]),
+        (&align::ALIGN_ROUTE, &[]),
         (
             &align::ALIGN_ABI,
-            abi,
             &["fibmalloc/tests/abi_interpose_sam.rs", "fibmalloc/tests/libc_surface_sam.rs"],
         ),
     ];
@@ -1023,7 +1014,7 @@ fn align_evidence_closes_row_6_sam() {
     // Kills per tier, from the files.
     let kills: Vec<Vec<String>> = rounds
         .iter()
-        .map(|(r, _, _)| {
+        .map(|(r, _)| {
             committed(r.name)
                 .unwrap_or_default()
                 .verdicts
@@ -1036,7 +1027,8 @@ fn align_evidence_closes_row_6_sam() {
 
     let mut union_seen: Vec<String> = Vec::new();
     let mut union_killed: Vec<String> = Vec::new();
-    for (i, (r, runner, extra)) in rounds.iter().enumerate() {
+    for (i, (r, extra)) in rounds.iter().enumerate() {
+        let runner = runner_for(r.name);
         let ev = match committed(r.name) {
             Some(ev) => ev,
             None => {
@@ -1062,21 +1054,7 @@ fn align_evidence_closes_row_6_sam() {
         } else {
             Vec::new()
         };
-        let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
-        let id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
-        let checked = fibmalloc_sam_tools::evidence::gate(
-            r.name,
-            r.mutants.len(),
-            &fibmalloc_sam_tools::evidence::table_of(r.mutants),
-            &allow,
-            &root,
-            &id_files,
-            &runner.pkg,
-            runner.lib,
-            &runner.extra,
-            &format!("{} {}", runner.program, runner.args(&filters).join(" ")),
-            extra,
-        );
+        let checked = fibmalloc_sam_tools::evidence::gate(r, &runner, &allow, &root, extra);
         for (n, s, _) in &checked.verdicts {
             if !union_seen.iter().any(|x| x == n) {
                 union_seen.push(n.clone());

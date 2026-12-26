@@ -258,7 +258,7 @@ fn classify_reads_wrapper_output_not_only_cargo_sam() {
 /// mutation column could not be re-derived from any committed file.
 #[test]
 fn resize_full_sweep_sam() {
-    let mut runner = mutate::Runner::default();
+    let mut runner = runner_for(resize::RESIZE.name);
     let Some(report) = sweep_round(&resize::RESIZE, &mut runner, resize::RESIZE.name) else {
         // Nothing was measured, so there is nothing to assert about the tally. Returning here rather than falling
         // through with a default report keeps a skipped run from reading as a failed measurement.
@@ -268,6 +268,17 @@ fn resize_full_sweep_sam() {
     // without the sweep noticing shows up here rather than in the dashboard. `sweep_round` already checked
     // `report.total == r.mutants.len()`, and `resize_expectations_are_recorded_and_stated_sam` pins TOTAL to that.
     assert_eq!(report.total, resize::TOTAL);
+}
+
+/// The runner this round is swept with, in one place.
+///
+/// A gate that retypes the shape it expects, instead of asking the sweep what it used, is how row 5's gate ended
+/// up expecting `--lib` where the sweep had recorded `--test uc10_zeroed_test`: two descriptions of one run,
+/// drift, and a green that was really a bug in the check. Both the sweep and the gate call this, so a round can
+/// only be run one way. The core rounds take the default runner (the package under mutation, `--lib`); the
+/// parameter is here so a tier that grows a second shape states it once.
+fn runner_for(_name: &str) -> mutate::Runner {
+    mutate::Runner::default()
 }
 
 /// Shared sweep body: label/name agreement, lease, preconditions, one round, evidence on disk, and byte-exact
@@ -386,6 +397,9 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
         runner.lib,
         fibmalloc_sam_tools::evidence::test_target_of(&runner.extra),
         &r.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+        // The round's own filters are the query, so the oracle set is the set of files that define a test the
+        // sweep asked libtest to run. The gate re-derives them from the recorded command, which is the same list.
+        r.filters,
     );
     let mut id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
     id_files.extend(batteries.iter().map(String::as_str));
@@ -666,21 +680,8 @@ fn read_call_args(chars: &[char], mut j: usize) -> (Vec<String>, usize) {
 /// rotate to the other side.
 #[test]
 fn resize_evidence_closes_rows_3_and_4_sam() {
-    let runner = mutate::Runner::default();
-    let filters: Vec<String> = resize::RESIZE.filters.iter().map(|s| (*s).to_string()).collect();
-    let ev = fibmalloc_sam_tools::evidence::gate(
-        resize::RESIZE.name,
-        resize::TOTAL,
-        &fibmalloc_sam_tools::evidence::table_of(resize::RESIZE.mutants),
-        &[],
-        &repo_root(),
-        &resize::RESIZE.files.iter().map(|f| f.path).collect::<Vec<_>>(),
-        &runner.pkg,
-        runner.lib,
-        &runner.extra,
-        &format!("{} {}", runner.program, runner.args(&filters).join(" ")),
-        &[],
-    );
+    let runner = runner_for(resize::RESIZE.name);
+    let ev = fibmalloc_sam_tools::evidence::gate(&resize::RESIZE, &runner, &[], &repo_root(), &[]);
     if ev.round.is_empty() {
         return;
     }

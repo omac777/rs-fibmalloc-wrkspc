@@ -1,0 +1,39 @@
+round: align-matrix
+runner: cargo test -p fibmalloc --test uc11_aligned_matrix_sam -- uc11_every_cell_of_the_grid uc11_shift_respects_the_next_live_block uc11_zeroed_aligned_grants uc11_resize_honours_both uc11_impossible_requests_refuse uc11_aligned_churn_recycles
+profile: test(dev)
+filters: 6
+total: 10
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 5bfb60cc486195ce22939d7384dda7e35290abeb
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+source: fibmalloc/tests/uc11_aligned_matrix_sam.rs git 159ca75d51e9019269c81d2b12ee1ebde67502e2
+verdict	floor not raised to a tag word	KILLED-RUNTIME	tag
+verdict	grant misaligned by one	KILLED-RUNTIME	tag
+verdict	header written to the payload address	KILLED-RUNTIME	tag
+verdict	header stored one word too low	KILLED-RUNTIME	tag
+verdict	grant does not reserve a tag	SURVIVED	grant_bytes
+verdict	grant does not reserve the alignment	KILLED-RUNTIME	grant_bytes
+verdict	grant overflows instead of refusing	KILLED-COMPILE	grant_bytes
+verdict	null grant answered as a block	KILLED-RUNTIME	alloc_in
+verdict	zero-size grant asks the arena	KILLED-RUNTIME	alloc_in
+verdict	dangling answer not the alignment	KILLED-RUNTIME	dangling
+
+KILLED-RUNTIME  floor not raised to a tag word (line 141) 5 test(s) failed: uc11_aligned_churn_recycles_without_growing_the_footprint, uc11_every_cell_of_the_grid_is_aligned_holds_its_payload_and_decodes, uc11_impossible_requests_refuse_rather_than_shrink, uc11_resize_honours_both_realign_and_keep_in_place, uc11_shift_respects_the_next_live_block
+KILLED-RUNTIME  grant misaligned by one (line 141) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  header written to the payload address (line 148) 5 test(s) failed: uc11_aligned_churn_recycles_without_growing_the_footprint, uc11_every_cell_of_the_grid_is_aligned_holds_its_payload_and_decodes, uc11_impossible_requests_refuse_rather_than_shrink, uc11_resize_honours_both_realign_and_keep_in_place, uc11_shift_respects_the_next_live_block
+KILLED-RUNTIME  header stored one word too low (line 148) 5 test(s) failed: uc11_aligned_churn_recycles_without_growing_the_footprint, uc11_every_cell_of_the_grid_is_aligned_holds_its_payload_and_decodes, uc11_impossible_requests_refuse_rather_than_shrink, uc11_resize_honours_both_realign_and_keep_in_place, uc11_shift_respects_the_next_live_block
+SURVIVED        grant does not reserve a tag (line 135) tests ran, 6 ok GAP
+KILLED-RUNTIME  grant does not reserve the alignment (line 135) test process aborted (null/UB dereference or panic)
+KILLED-COMPILE  grant overflows instead of refusing (line 135) error[E0308] (type system refuses the edit)
+KILLED-RUNTIME  null grant answered as a block (line 289) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  zero-size grant asks the arena (line 283) 1 test(s) failed: uc11_impossible_requests_refuse_rather_than_shrink
+KILLED-RUNTIME  dangling answer not the alignment (line 273) 1 test(s) failed: uc11_impossible_requests_refuse_rather_than_shrink
+
+killed=9 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=8 KILLED-COMPILE=1 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 6 ok)
+needs attention:
+  GAP grant does not reserve a tag

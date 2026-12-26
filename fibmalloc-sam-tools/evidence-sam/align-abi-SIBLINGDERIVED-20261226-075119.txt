@@ -1,0 +1,39 @@
+round: align-abi
+runner: cargo test -p fibmalloc --test abi_interpose_sam -- interposed_symbols_serve_a_real_process
+profile: test(dev)
+filters: 1
+total: 11
+masked: 0
+tree: submodule 0aea28a093aa118ed12d5bcb7d0f82e288328de0
+tree: workspace 5bfb60cc486195ce22939d7384dda7e35290abeb
+source: fibmalloc-abi/src/lib.rs git a130f979e84b9717f95d21021700a90625e47c73
+source: fibmalloc/tests/abi_interpose_sam.rs git 8e39852f99d71f402b1c06a931bf80926a0c1a86
+verdict	alignment floor clamp removed	KILLED-RUNTIME	allocate_aligned
+verdict	size clamp removed	KILLED-RUNTIME	allocate_aligned
+verdict	failed grant reports no errno	KILLED-RUNTIME	allocate_aligned
+verdict	C11 size rule dropped	KILLED-RUNTIME	aligned_alloc
+verdict	power-of-two rule dropped	SURVIVED	aligned_alloc
+verdict	sub-word alignment accepted	KILLED-RUNTIME	posix_memalign
+verdict	posix EINVAL reported as exhaustion	KILLED-RUNTIME	posix_memalign
+verdict	posix out parameter left holding the caller's value	KILLED-RUNTIME	posix_memalign
+verdict	posix code reported for a failed grant	KILLED-RUNTIME	posix_memalign
+verdict	pvalloc rounds down instead of up	KILLED-RUNTIME	pvalloc
+verdict	pvalloc overflow served as a page	KILLED-RUNTIME	pvalloc
+
+KILLED-RUNTIME  alignment floor clamp removed (line 129) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  size clamp removed (line 129) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  failed grant reports no errno (line 135) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  C11 size rule dropped (line 262) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+SURVIVED        power-of-two rule dropped (line 262) tests ran, 1 ok expected
+KILLED-RUNTIME  sub-word alignment accepted (line 333) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  posix EINVAL reported as exhaustion (line 335) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  posix out parameter left holding the caller's value (line 335) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  posix code reported for a failed grant (line 341) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  pvalloc rounds down instead of up (line 301) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+KILLED-RUNTIME  pvalloc overflow served as a page (line 304) 2 test(s) failed: interposed_symbols_serve_a_real_process, abi_child_body_refuses_what_it_cannot_prove
+
+killed=10 survived=1 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=10 SURVIVED=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
