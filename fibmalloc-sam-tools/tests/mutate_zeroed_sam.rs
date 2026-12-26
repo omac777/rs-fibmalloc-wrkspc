@@ -712,6 +712,15 @@ fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Re
         report.total,
         report.masked
     );
+    // Which bytes this sweep judged. Without these lines a report is a claim about some tree: the round tables
+    // carry anchor strings and line numbers, so a report written before an edit to the mutated file reads as
+    // though it measured the file that exists now. Computed after `sweep` returns, so the tree is restored and
+    // the hashes are the clean bytes the verdicts were taken against.
+    let id_files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    s.push_str(&fibmalloc_sam_tools::evidence::tree_identity(
+        &repo_root(),
+        &id_files,
+    ));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\n",
