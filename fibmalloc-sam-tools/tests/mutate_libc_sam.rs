@@ -745,16 +745,32 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
 
 /// The union cell: read the newest committed report back and check it closes the row. It resolves the filename
 /// through `evidence_path` (the same strict-shape picker the sweep writes against), so it can never go green on a
-/// stale bare `libc-abi.txt` while the sweep writes a timestamped one. Runs only when a report exists; the row
-/// lane commits the report alongside this file, so a missing one after a sweep is a failure to have swept.
+/// stale bare `libc-abi.txt` while the sweep writes a timestamped one.
+///
+/// An absent report fails this cell rather than skipping it, unless `FIBMALLOC_MUTATE_FULL` is set. The reason is
+/// specific to row 12's named failure mode: a skip and a pass both read `ok`, so a closure gate that returns when
+/// its evidence file is missing goes green on every fresh clone and every CI run by measuring nothing - which is
+/// the exact laundering this row exists to prevent, and it is invisible locally because the report sits in the
+/// working tree uncommitted. Under `FIBMALLOC_MUTATE_FULL` the sweep is about to write the file, so the absent
+/// case is expected and the cell prints its skip line instead of failing.
 #[test]
 fn libc_union_closes_against_the_committed_report_sam() {
     let p = evidence_path(libc::LIBC_ABI.name);
     if !p.is_file() {
+        let sweeping = std::env::var("FIBMALLOC_MUTATE_FULL").is_ok();
+        assert!(
+            sweeping,
+            "no committed report at {}: the closure gate has nothing to read, so it cannot \
+             confirm the row closes. Commit the report the sweep wrote under \
+             fibmalloc-sam-tools/evidence-sam/ alongside this file. A silent skip here is a green that measures \
+             nothing on a fresh clone, which is the failure mode row 12 exists to close. Run the sweep with \
+             FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_libc_sam -- --exact \
+             libc_abi_full_sweep_sam, which writes evidence-sam/<round>-<UTC timestamp>.txt.",
+            p.display()
+        );
         eprintln!(
-            "skipped: no committed report at {}; run \
-             FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_libc_sam -- \
-             --exact libc_abi_full_sweep_sam, which writes evidence-sam/<round>-<UTC timestamp>.txt",
+            "skipped: no committed report at {} yet, but FIBMALLOC_MUTATE_FULL is set so the sweep writes \
+             one into this run",
             p.display()
         );
         return;
