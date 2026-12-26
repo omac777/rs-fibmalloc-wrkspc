@@ -1272,6 +1272,80 @@ impl GuardState {
     }
 }
 
+/// One sweep's exclusive lease, removed on `Drop` whether the sweep passed, failed, or panicked.
+///
+/// The lease is a file, not a locked descriptor: writing the pid and closing the handle leaves it on disk, so a
+/// sweep that aborts on an assertion strand it and every later sweep then refuses to start with "another
+/// mutation sweep holds the lease". That happened for real - a row that failed one check blocked the whole family
+/// until the file was deleted by hand. A guard makes the release unconditional, and takes over a lease whose
+/// owner is provably dead rather than treating any existing file as an active claim.
+pub struct SweepLease {
+    path: PathBuf,
+}
+
+impl SweepLease {
+    /// Claim the lease, or take over one whose recorded pid is no longer running.
+    ///
+    /// The pid inside the file is the only evidence of who owns it, so a lease we cannot parse is kept as held:
+    /// guessing here would let two sweeps mutate one tree at once, which is the failure the lease exists to
+    /// prevent and is much worse than a sweep that has to be started again.
+    pub fn acquire(path: &Path, label: &str) -> Result<Self, String> {
+        fs::create_dir_all(path.parent().expect("lease has a parent dir")).map_err(|e| e.to_string())?;
+        let write = |me: &Path| -> Result<(), std::io::Error> {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(me)?;
+            f.write_all(format!("pid {} {label} sweep\n", std::process::id()).as_bytes())
+        };
+        match write(path) {
+            Ok(()) => return Ok(Self { path: path.to_path_buf() }),
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("cannot claim the {label} sweep lease: {e}"))
+            }
+            Err(_) => {}
+        }
+        let owner = fs::read_to_string(path)
+            .ok()
+            .and_then(|t| t.split_whitespace().nth(1).and_then(|p| p.parse::<u32>().ok()));
+        match owner {
+            Some(pid) if pid != 0 && !process_alive(pid) => {
+                eprintln!("lease {label}: pid {pid} is dead, taking over the sweep lock");
+                let _ = fs::remove_file(path);
+                write(path).map_err(|e| format!("cannot reclaim a dead sweep's lease: {e}"))?;
+                Ok(Self { path: path.to_path_buf() })
+            }
+            Some(pid) => Err(format!("pid {pid} holds the {label} sweep lease")),
+            None => Err(format!(
+                "{path:?} exists with no parsable owner pid; refusing to take it, because a second sweep \
+                 against one tree is worse than a sweep that must be restarted"
+            )),
+        }
+    }
+
+    /// The path, for tests that assert on the release.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SweepLease {
+    fn drop(&mut self) {
+        // Only remove our own lease: a sweep that timed out and was reaped may have had its file replaced.
+        if let Ok(t) = fs::read_to_string(&self.path)
+            && t.contains(&format!("pid {} ", std::process::id()))
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Whether a pid exists. `/proc` is the check on this Linux-only target; a missing entry is treated as dead.
+fn process_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
 /// One file held for mutation, with its original bytes and a `Drop` that puts them back.
 pub struct FileGuard {
     path: PathBuf,

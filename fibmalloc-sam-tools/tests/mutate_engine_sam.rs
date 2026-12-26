@@ -3016,3 +3016,53 @@ fn default_runner_is_plain_cargo_sam() {
     // And the dev profile stays the default, since sweep verdicts are recorded per profile.
     assert_eq!(r.profile(), "test(dev)", "default profile must stay dev");
 }
+
+/// The sweep lease must be released whatever the sweep does. It is a file, not a locked descriptor, so the
+/// original shape (write the pid, `drop(handle)`) left it on disk whenever a sweep failed an assertion, and
+/// every later sweep then refused to start. That cost two blocked sweeps while row 12 was being closed.
+#[test]
+fn sweep_lease_is_released_and_reclaimed_sam() {
+    let dir = std::env::temp_dir().join(format!(
+        "fibmalloc-lease-sam-{}-{}",
+        std::process::id(),
+        fibmalloc_sam_tools::evidence::utc_stamp()
+    ));
+    let path = dir.join("mutate-sweep-sam.lock");
+
+    // Acquired, then released by `Drop` on a normal scope exit.
+    {
+        let lease = mutate::SweepLease::acquire(&path, "engine")
+            .expect("claim the lease in a fresh directory");
+        assert!(lease.path().exists(), "an acquired lease must exist on disk");
+    }
+    assert!(!path.exists(), "the lease must be gone once the guard drops");
+
+    // A panicked sweep releases it too - the case that actually broke the workflow.
+    let panicked = std::panic::catch_unwind(|| {
+        let _l = mutate::SweepLease::acquire(&path, "engine").expect("claim again");
+        panic!("a sweep assertion failing mid-run");
+    });
+    assert!(panicked.is_err(), "the fixture must actually unwind");
+    assert!(
+        !path.exists(),
+        "a sweep that panicked left its lease behind, which blocks every later sweep"
+    );
+
+    // A lease whose owner is dead is taken over rather than treated as a live claim...
+    std::fs::write(&path, "pid 4294967295 stale sweep\n").expect("plant a dead owner");
+    {
+        let _l = mutate::SweepLease::acquire(&path, "engine")
+            .expect("a lease held by a pid that is not running must be reclaimable");
+    }
+    assert!(!path.exists(), "the reclaimed lease must also be released");
+
+    // ...and one we cannot parse is kept as held: guessing here would let two sweeps mutate one tree.
+    std::fs::write(&path, "no pid here\n").expect("plant garbage");
+    let refused = mutate::SweepLease::acquire(&path, "engine");
+    assert!(
+        refused.is_err(),
+        "an unparseable lease must not be treated as abandoned"
+    );
+    assert!(path.exists(), "refusing the lease must leave the file for a human");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -39,7 +39,6 @@ use mutate::{
     repo_root, round_selected, sweep,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -667,16 +666,13 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
         })
         .collect();
 
-    // The same lease file every other whole-tree sweep uses, so they serialise against each other.
-    let lease = root.join("target/mutate-sweep-sam.lock");
-    std::fs::create_dir_all(lease.parent().expect("target exists")).expect("target dir");
-    let mut handle = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lease)
+    // The same lease file every other whole-tree sweep uses, so they serialise against each other. Held by a
+    // guard rather than written-and-dropped: the old shape left the file on disk when a sweep failed an assertion,
+    // which then blocked every later sweep with "another mutation sweep holds the lease" until it was deleted by
+    // hand. That happened twice while closing this row.
+    // Bound to a name, not `_`: `let _ = guard;` drops on the next statement and releases the lease early.
+    let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), label)
         .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
-    let _ = handle.write_all(format!("pid {} {label} sweep\n", std::process::id()).as_bytes());
-    drop(handle);
 
     let opts = options_from_env();
     let keys: Vec<&str> = opts.targets.iter().map(|s| s.as_str()).collect();
@@ -714,7 +710,6 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
     let evidence = evidence_text(r, &runner, &report, &measurement);
     // Written before the checks, so a sweep that measured something awkward still leaves its report behind.
     write_evidence(r.name, &evidence);
-    let _ = std::fs::remove_file(&lease);
 
     for (path, before) in &originals {
         let after = std::fs::read(path).expect("round file readable");
