@@ -1,0 +1,52 @@
+round: galloc-inherent
+profile: test(dev)
+cargo: test -p fibmalloc --no-fail-fast --test galloc_release_sam -- a_trait_free_ends_the_blocks_liveness cross_free_entry_points_agree_on_one_arena a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced a_refused_trait_growth_leaves_a_block_that_can_still_be_freed a_zero_sized_trait_growth_releases_the_original a_recycled_grant_comes_back_cleared_through_the_trait one_arena_answers_for_the_whole_process many_threads_release_through_the_trait_and_liveness_agrees foreign_and_ignored_pointers_do_not_disturb_what_is_live the_fallible_wrappers_answer_and_report_a_refused_layout allocator_is_a_zero_sized_type trait_and_inherent_entry_points_agree_on_layout
+targets: galloc_release_sam
+total: 15
+masked: 0
+tree: submodule e8dc7d1d1319378b7ddbca3471712e86d8b289cd
+tree: workspace a1bb88b1a64c98d42328380bcc9ead366d8a3f1e
+source: fibmalloc/src/lib.rs git 354ad4bcdfe45da1dc6fbc5d8298665dee3b1861
+verdict	galloc-fa-alloc-forgets-arena	KILLED-RUNTIME	fa_alloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-fa-alloc-zeroed-route	SURVIVED	fa_alloc	tests ran, 12 ok
+verdict	galloc-fa-zeroed-plain-route	KILLED-RUNTIME	fa_alloc_zeroed	1 test(s) failed: a_recycled_grant_comes_back_cleared_through_the_trait
+verdict	galloc-fa-dealloc-noop	KILLED-RUNTIME	fa_dealloc	11 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, allocator_is_a_zero_sized_type, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, the_fallible_wrappers_answer_and_report_a_refused_layout, trait_and_inherent_entry_points_agree_on_layout
+verdict	galloc-fa-dealloc-allocs	SURVIVED	fa_dealloc	tests ran, 12 ok
+verdict	galloc-fa-realloc-keeps-original	KILLED-RUNTIME	fa_realloc	3 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_zero_sized_trait_growth_releases_the_original, the_fallible_wrappers_answer_and_report_a_refused_layout
+verdict	galloc-fa-realloc-forgets-arena	KILLED-RUNTIME	fa_realloc	test process aborted (null/UB dereference or panic)
+verdict	galloc-fa-realloc-ptr-answers-old	SURVIVED	fa_realloc_ptr	tests ran, 12 ok
+verdict	galloc-fa-realloc-ptr-answers-null	SURVIVED	fa_realloc_ptr	tests ran, 12 ok
+verdict	galloc-fa-try-alloc-answers-ok	KILLED-RUNTIME	fa_try_alloc	1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+verdict	galloc-fa-try-alloc-loses-layout	KILLED-RUNTIME	fa_try_alloc	1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+verdict	galloc-fa-try-zeroed-forgets-clearing	SURVIVED	fa_try_alloc_zeroed	tests ran, 12 ok
+verdict	galloc-fa-try-realloc-reports-old-layout	KILLED-RUNTIME	fa_try_realloc	1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+verdict	galloc-fa-try-realloc-ignores-new-size	KILLED-RUNTIME	fa_try_realloc	1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+verdict	galloc-fa-owns-answers-for-any-pointer	KILLED-RUNTIME	fa_owns	12 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, a_zero_sized_trait_growth_releases_the_original, allocator_is_a_zero_sized_type, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, the_fallible_wrappers_answer_and_report_a_refused_layout, trait_and_inherent_entry_points_agree_on_layout
+
+KILLED-RUNTIME  galloc-fa-alloc-forgets-arena (line 598) test process aborted (null/UB dereference or panic)
+SURVIVED        galloc-fa-alloc-zeroed-route (line 598) tests ran, 12 ok GAP
+KILLED-RUNTIME  galloc-fa-zeroed-plain-route (line 607) 1 test(s) failed: a_recycled_grant_comes_back_cleared_through_the_trait
+KILLED-RUNTIME  galloc-fa-dealloc-noop (line 623) 11 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, allocator_is_a_zero_sized_type, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, the_fallible_wrappers_answer_and_report_a_refused_layout, trait_and_inherent_entry_points_agree_on_layout
+SURVIVED        galloc-fa-dealloc-allocs (line 623) tests ran, 12 ok GAP
+KILLED-RUNTIME  galloc-fa-realloc-keeps-original (line 651) 3 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_zero_sized_trait_growth_releases_the_original, the_fallible_wrappers_answer_and_report_a_refused_layout
+KILLED-RUNTIME  galloc-fa-realloc-forgets-arena (line 651) test process aborted (null/UB dereference or panic)
+SURVIVED        galloc-fa-realloc-ptr-answers-old (line 636) tests ran, 12 ok GAP
+SURVIVED        galloc-fa-realloc-ptr-answers-null (line 636) tests ran, 12 ok GAP
+KILLED-RUNTIME  galloc-fa-try-alloc-answers-ok (line 656) 1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+KILLED-RUNTIME  galloc-fa-try-alloc-loses-layout (line 656) 1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+SURVIVED        galloc-fa-try-zeroed-forgets-clearing (line 661) tests ran, 12 ok GAP
+KILLED-RUNTIME  galloc-fa-try-realloc-reports-old-layout (line 674) 1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+KILLED-RUNTIME  galloc-fa-try-realloc-ignores-new-size (line 674) 1 test(s) failed: the_fallible_wrappers_answer_and_report_a_refused_layout
+KILLED-RUNTIME  galloc-fa-owns-answers-for-any-pointer (line 686) 12 test(s) failed: a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced, a_recycled_grant_comes_back_cleared_through_the_trait, a_refused_trait_growth_leaves_a_block_that_can_still_be_freed, a_trait_free_ends_the_blocks_liveness, a_zero_sized_trait_growth_releases_the_original, allocator_is_a_zero_sized_type, cross_free_entry_points_agree_on_one_arena, foreign_and_ignored_pointers_do_not_disturb_what_is_live, many_threads_release_through_the_trait_and_liveness_agrees, one_arena_answers_for_the_whole_process, the_fallible_wrappers_answer_and_report_a_refused_layout, trait_and_inherent_entry_points_agree_on_layout
+
+killed=10 survived=5 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=10 SURVIVED=5
+profile: test(dev)
+baseline: SURVIVED (tests ran, 12 ok)
+needs attention:
+  GAP galloc-fa-alloc-zeroed-route
+  GAP galloc-fa-dealloc-allocs
+  GAP galloc-fa-realloc-ptr-answers-old
+  GAP galloc-fa-realloc-ptr-answers-null
+  GAP galloc-fa-try-zeroed-forgets-clearing

@@ -292,12 +292,15 @@ pub const GALLOC_CRUST_MUTANTS: &[Mutant] = &[
         "        if GLOBAL_ARENA.built.load(Ordering::Relaxed) {",
     ),
     // `Heap`'s field is private but `impl GlobalAlloc for Allocator` is in the same module, so this edit
-    // compiles. `Heap::new` maps nothing, so building one inside the crust cannot re-enter the allocator.
+    // compiles, and `Heap::new` maps nothing so building one inside the crust cannot re-enter the allocator.
+    // The edit has to replace the trailing `f(arena)` as well as the binding: the first sweep's version left
+    // that line dangling and the engine correctly recorded BAD-MUT `error[E0423]: cannot find value `arena``,
+    // which was my bug and not a transient build failure.
     Mutant::new(
         "galloc-wa-heap",
         "with_arena",
-        "        let arena = unsafe { (*GLOBAL_ARENA.arena.get()).assume_init_mut() };",
-        "        let mut heap = crate::Heap::new();\n        return f(&mut heap.arena);",
+        "        let arena = unsafe { (*GLOBAL_ARENA.arena.get()).assume_init_mut() };\n        f(arena)",
+        "        let mut heap = crate::Heap::new();\n        f(&mut heap.arena)",
     ),
     Mutant::new(
         "galloc-wa-skips-guard",
@@ -426,6 +429,8 @@ pub static GALLOC_CRUST: Round = Round {
     filters: &[
         // the release witnesses, including the one that exists for `galloc-trait-dealloc-noop`
         "a_trait_free_ends_the_blocks_liveness",
+        "growing_through_the_trait_carries_the_alignment_too",
+        "the_process_arena_keeps_its_counters_across_a_read",
         "cross_free_entry_points_agree_on_one_arena",
         "a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced",
         "a_refused_trait_growth_leaves_a_block_that_can_still_be_freed",

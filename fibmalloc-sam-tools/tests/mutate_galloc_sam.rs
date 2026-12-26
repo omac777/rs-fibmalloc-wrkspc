@@ -52,6 +52,94 @@ use std::path::{Path, PathBuf};
 const RELEASE_FILE: &str = "fibmalloc/tests/galloc_release_sam.rs";
 const SCENARIO_FILE: &str = "fibmalloc/tests/global_allocator_sam.rs";
 
+/// The lines that tie a report to the exact source it measured.
+///
+/// Zero of the 26 committed reports record a revision, so an evidence file cannot be checked against the tree it
+/// judged: a report swept at `ae52469` reads identically to one swept at `e8dc7d1`, which is the hazard that made
+/// rows 1-6 scratch evidence silently stale. Row 11's reports carry the submodule HEAD, the workspace HEAD, and
+/// the sha of every source file the round edits, so the union gate can refuse a report whose facade sha is not
+/// the one the table's line references were measured against.
+fn tree_identity(root: &Path, files: &[&str]) -> String {
+    let rev = |dir: &Path| -> String {
+        std::process::Command::new("git")
+            .args(["-C", &dir.to_string_lossy().to_string(), "rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    };
+    let workspace = root.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
+    let mut s = format!("tree: submodule {}\n", rev(root));
+    s.push_str(&format!("tree: workspace {}\n", rev(&workspace)));
+    for f in files {
+        let text = std::fs::read(root.join(f)).unwrap_or_default();
+        // sha256 via a tiny implementation is overkill for a battery; the engine already stores the pre-edit
+        // bytes and `git hash-object` gives a stable content id without a new dependency.
+        let blob = std::process::Command::new("git")
+            .args(["-C", &root.to_string_lossy().to_string(), "hash-object", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        let hash = match blob {
+            Ok(mut child) => {
+                use std::io::Write;
+                let _ = child.stdin.as_mut().map(|i| i.write_all(&text));
+                child
+                    .wait_with_output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_else(|| "unknown".to_string())
+            }
+            Err(_) => "unknown".to_string(),
+        };
+        s.push_str(&format!("source: {f} git {}\n", hash));
+    }
+    s
+}
+
+/// The `source:` lines of a report, as path -> recorded hash, plus whether a submodule rev was recorded.
+fn parse_identity(text: &str) -> (bool, BTreeMap<String, String>) {
+    let mut have_rev = false;
+    let mut sources = BTreeMap::new();
+    for l in text.lines() {
+        if let Some(rest) = l.strip_prefix("tree: submodule ") {
+            if !rest.trim().is_empty() && rest.trim() != "unknown" {
+                have_rev = true;
+            }
+        } else if let Some(rest) = l.strip_prefix("source: ") {
+            // `source: <path> git <hash>`: the path has no spaces in this repo, so split off the last two fields.
+            let mut f = rest.split_whitespace();
+            let path = f.next().unwrap_or_default().to_string();
+            let _ = f.next();
+            if let Some(h) = f.next() {
+                sources.insert(path, h.to_string());
+            }
+        }
+    }
+    (have_rev, sources)
+}
+
+/// The content id of a file as it stands right now, in the same notation the report records.
+fn current_source_hash(root: &Path, path: &str) -> String {
+    use std::io::Write;
+    let text = std::fs::read(root.join(path)).unwrap_or_default();
+    let mut child = std::process::Command::new("git")
+        .args(["-C", &root.to_string_lossy().to_string(), "hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("git hash-object");
+    let _ = child.stdin.as_mut().map(|i| i.write_all(&text));
+    child
+        .wait_with_output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 /// The cell names in a battery file: the function each `#[test]` attribute is attached to.
 ///
 /// Anchored on the attribute rather than on any `fn` line, because both battery files hold plain helpers
@@ -653,6 +741,8 @@ fn evidence_text(r: &'static mutate::Round, runner: &Runner, report: &Report) ->
         report.total,
         report.masked
     );
+    let files: Vec<&str> = r.files.iter().map(|f| f.path).collect();
+    s.push_str(&tree_identity(&repo_root(), &files));
     for row in &report.rows {
         s.push_str(&format!(
             "verdict\t{}\t{}\t{}\t{}\n",
@@ -909,15 +999,21 @@ fn galloc_control_inherited_sam() {
     let dir = evidence::evidence_dir();
     let p = evidence::labelled_path(&dir, r.name, "INHERITED", &stamp);
     let body = format!(
-        "round: {}\nlabel: INHERITED\nprofile: {}\ncargo: {}\nedit: {}\nverdict\t{}\t{}\t{}\nrestored: {}\n\n{}\n",
+        // Field order matches the engine's own reports (`verdict\t<name>\t<status>\t<target>`), not a local
+        // convenience order. The draft wrote status/target/detail, which the read gate below parses as
+        // name/status/target, so the gate would have failed to find the mutant name and the control evidence
+        // would have been unverifiable by the cell that is supposed to re-read it.
+        "round: {}\nlabel: INHERITED\nprofile: {}\ncargo: {}\nedit: {}\n{}verdict\t{}\t{}\t{}\t{}\n{}\n\n{}\n",
         r.name,
         runner.profile(),
         runner.args(&filters).join(" "),
         m.name,
+        tree_identity(&root, &[galloc::FACADE.path]),
+        m.name,
         status.label(),
         m.target,
         detail,
-        restored,
+        format_args!("restored: {restored}"),
         out
     );
     std::fs::write(&p, body).expect("control evidence written");
@@ -978,6 +1074,29 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
         checked += 1;
         let text = std::fs::read_to_string(&p).expect("readable report");
         let ev = parse_evidence(&text);
+        // Identity first: a verdict recorded against different source bytes than the tree now holds is not
+        // evidence about this tree, whatever else in the report matches. This is the check that would have
+        // caught the stale rows 1-6 scratch reports, and it gates on the edited file's content rather than the
+        // rev, because an unrelated commit elsewhere in the submodule does not invalidate this round.
+        let (have_rev, recorded) = parse_identity(&text);
+        assert!(
+            have_rev,
+            "{}: the report records no submodule revision, so it cannot be tied to a tree",
+            p.display()
+        );
+        for f in r.files {
+            let want = current_source_hash(&repo_root(), f.path);
+            match recorded.get(f.path) {
+                Some(h) if h == &want => {}
+                other => panic!(
+                    "{}: recorded source hash for {:?} is {:?} but the tree now holds {want}, so this report \
+                     predates an edit to the file the round mutates and cannot close B",
+                    p.display(),
+                    f.path,
+                    other
+                ),
+            }
+        }
         assert_eq!(ev.round, r.name, "{}: wrong round", p.display());
         assert_eq!(
             ev.cargo,
@@ -992,6 +1111,14 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
             .map(|(n, s, _, _)| (n.as_str(), s.as_str()))
             .collect();
         let gap_names: BTreeSet<&str> = GALLOC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
+        // Two rules, and they are not the same rule. A survivor must be *accounted for*; a registered gap must
+        // not have come back killed. The earlier draft here panicked on every SURVIVED row and *also* panicked
+        // on any registered gap that was killed, which no run can satisfy: registering a gap makes the first
+        // panic fire, and not registering it makes the survivor unaccounted. That is why row 11's gate read red
+        // on a sweep that had measured exactly what the prose says it measured. Row 12's gate
+        // (`libc_union_closes_against_the_committed_report_sam`) is the reference: survived and registered is a
+        // described gap, survived and unregistered is a hole, killed and registered means the register is stale.
+        let mut survivors = 0usize;
         for m in r.mutants {
             let Some(status) = reported.get(m.name) else {
                 panic!(
@@ -1001,20 +1128,43 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
                 );
             };
             if *status == "SURVIVED" {
-                panic!(
+                assert!(
+                    gap_names.contains(m.name),
                     "{}: {:?} SURVIVED and is not registered in GALLOC_GAP_NOTES with a measured reason; an \
-                     unaccounted survivor is a coverage hole the row's prose does not describe",
+                     unaccounted survivor is a coverage hole the row's prose does not describe. Register it, do \
+                     not leave it invisible so the tier passes.",
+                    p.display(),
+                    m.name
+                );
+                survivors += 1;
+            } else {
+                assert!(
+                    !gap_names.contains(m.name),
+                    "{}: registered gap {:?} was killed ({status}) - the battery now reaches the path the \
+                     register says it misses, so shrink GALLOC_GAP_NOTES and the row prose together",
                     p.display(),
                     m.name
                 );
             }
+        }
+        // And the register must not claim a gap the table does not contain.
+        let every: BTreeSet<&str> = r.mutants.iter().map(|m| m.name).collect();
+        for g in &gap_names {
             assert!(
-                !gap_names.contains(m.name),
-                "{}: registered gap {:?} was killed ({status}) - shrink GALLOC_GAP_NOTES and the row prose",
+                every.contains(g),
+                "{}: GALLOC_GAP_NOTES names {g:?}, which is not an edit in the {} table",
                 p.display(),
-                m.name
+                r.name
             );
         }
+        // Counts as well as membership, as row 12 does: a survivor the loop above would miss is caught here.
+        let reported_survivors = ev.rows.iter().filter(|(_, s, _, _)| s == "SURVIVED").count();
+        assert_eq!(
+            survivors, reported_survivors,
+            "{}: {reported_survivors} SURVIVED verdict lines but {survivors} are edits in this table, so a \
+             survivor is recorded for a mutant the round does not carry",
+            p.display()
+        );
         if r.name == "galloc-crust" {
             let s = reported
                 .get("galloc-trait-dealloc-noop")
