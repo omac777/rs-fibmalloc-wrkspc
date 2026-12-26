@@ -1068,7 +1068,9 @@ fn zeroed_evidence_closes_row_5_sam() {
     let committed = |name: &str| -> Option<fibmalloc_sam_tools::evidence::Committed> {
         let p = fibmalloc_sam_tools::evidence::resolve_report(&dir, name);
         p.is_file().then(|| {
-            fibmalloc_sam_tools::evidence::parse_report(&std::fs::read_to_string(&p).expect("readable report"))
+            fibmalloc_sam_tools::evidence::parse_report(
+                &std::fs::read_to_string(&p).expect("readable report"),
+            )
         })
     };
 
@@ -1105,7 +1107,9 @@ fn zeroed_evidence_closes_row_5_sam() {
             if !union_seen.iter().any(|x| x == n) {
                 union_seen.push(n.clone());
             }
-            if fibmalloc_sam_tools::evidence::Committed::is_kill(s) && !union_killed.iter().any(|x| x == n) {
+            if fibmalloc_sam_tools::evidence::Committed::is_kill(s)
+                && !union_killed.iter().any(|x| x == n)
+            {
                 union_killed.push(n.clone());
             }
         }
@@ -1131,7 +1135,12 @@ fn zeroed_evidence_closes_row_5_sam() {
         let allow: Vec<&str> = ev
             .survivor_names()
             .into_iter()
-            .filter(|n| kills.iter().enumerate().any(|(j, ks)| j != i && ks.iter().any(|k| k == *n)))
+            .filter(|n| {
+                kills
+                    .iter()
+                    .enumerate()
+                    .any(|(j, ks)| j != i && ks.iter().any(|k| k == *n))
+            })
             .collect();
         let checked = fibmalloc_sam_tools::evidence::gate(r, &runner, &allow, &root, &[]);
         absorb(&checked);
@@ -1151,7 +1160,11 @@ fn zeroed_evidence_closes_row_5_sam() {
                 &fibmalloc_sam_tools::evidence::table_of(zeroed::ZEROED_MIRI.mutants),
                 &[],
                 &root,
-                &zeroed::ZEROED_MIRI.files.iter().map(|f| f.path).collect::<Vec<_>>(),
+                &zeroed::ZEROED_MIRI
+                    .files
+                    .iter()
+                    .map(|f| f.path)
+                    .collect::<Vec<_>>(),
             );
             assert!(
                 problems.is_empty(),
@@ -1197,7 +1210,10 @@ fn zeroed_evidence_closes_row_5_sam() {
         sweeps, 25,
         "row 5 is described as 25 sweeps over its batteries; the round tables now declare {sweeps}"
     );
-    let uncovered: Vec<&String> = union_seen.iter().filter(|n| !union_killed.contains(n)).collect();
+    let uncovered: Vec<&String> = union_seen
+        .iter()
+        .filter(|n| !union_killed.contains(n))
+        .collect();
     assert!(
         uncovered.is_empty(),
         "row 5 cannot close: {uncovered:?} survive every battery that swept them"

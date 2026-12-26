@@ -1290,7 +1290,8 @@ impl SweepLease {
     /// guessing here would let two sweeps mutate one tree at once, which is the failure the lease exists to
     /// prevent and is much worse than a sweep that has to be started again.
     pub fn acquire(path: &Path, label: &str) -> Result<Self, String> {
-        fs::create_dir_all(path.parent().expect("lease has a parent dir")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(path.parent().expect("lease has a parent dir"))
+            .map_err(|e| e.to_string())?;
         let write = |me: &Path| -> Result<(), std::io::Error> {
             use std::io::Write;
             let mut f = fs::OpenOptions::new()
@@ -1300,21 +1301,29 @@ impl SweepLease {
             f.write_all(format!("pid {} {label} sweep\n", std::process::id()).as_bytes())
         };
         match write(path) {
-            Ok(()) => return Ok(Self { path: path.to_path_buf() }),
+            Ok(()) => {
+                return Ok(Self {
+                    path: path.to_path_buf(),
+                });
+            }
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(format!("cannot claim the {label} sweep lease: {e}"))
+                return Err(format!("cannot claim the {label} sweep lease: {e}"));
             }
             Err(_) => {}
         }
-        let owner = fs::read_to_string(path)
-            .ok()
-            .and_then(|t| t.split_whitespace().nth(1).and_then(|p| p.parse::<u32>().ok()));
+        let owner = fs::read_to_string(path).ok().and_then(|t| {
+            t.split_whitespace()
+                .nth(1)
+                .and_then(|p| p.parse::<u32>().ok())
+        });
         match owner {
             Some(pid) if pid != 0 && !process_alive(pid) => {
                 eprintln!("lease {label}: pid {pid} is dead, taking over the sweep lock");
                 let _ = fs::remove_file(path);
                 write(path).map_err(|e| format!("cannot reclaim a dead sweep's lease: {e}"))?;
-                Ok(Self { path: path.to_path_buf() })
+                Ok(Self {
+                    path: path.to_path_buf(),
+                })
             }
             Some(pid) => Err(format!("pid {pid} holds the {label} sweep lease")),
             None => Err(format!(
@@ -2671,7 +2680,10 @@ pub fn sweep<B: Backend>(
         // is discarded, so there is nothing left to adjudicate against. A mutant that aborts at runtime is
         // deliberately NOT retried: that is a legitimate kill in this repo, not a flake.
         if status == Status::Invalid && is_build_flake(&out) {
-            eprintln!("retry: {} reported {detail:?} with no test result and no error code, running once more", m.name);
+            eprintln!(
+                "retry: {} reported {detail:?} with no test result and no error code, running once more",
+                m.name
+            );
             if let Ok(o2) = backend.run(root, &filters) {
                 let (s2, d2) = classify_output(&o2, round.classify, m.labels);
                 if s2 != Status::Invalid {
@@ -3021,5 +3033,4 @@ mod sweep_lease_test {
             "expected at least ten tiers to take the shared sweep lease, found {users}"
         );
     }
-
 }

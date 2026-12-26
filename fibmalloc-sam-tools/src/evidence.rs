@@ -269,18 +269,67 @@ pub fn labelled_path(dir: &Path, round: &str, label: &str, stamp: &str) -> PathB
 /// digest: the engine already stores pre-edit bytes, and this gives a stable id with no new dependency. A missing
 /// git or unreadable file records `unknown` rather than failing the sweep, because losing the measurement is
 /// worse than a header that admits it could not be completed.
+///
+/// A dirty tree is flagged `(dirty)`. Without that, a report swept with uncommitted edits claims its `HEAD`
+/// contains bytes that commit does not have, and `git show <tree>:<file>` contradicts the report's own
+/// `source:` lines. Row 12's first re-sweep did exactly that.
 pub fn tree_identity(root: &Path, files: &[&str]) -> String {
     let mut s = String::new();
-    s.push_str(&format!("tree: submodule {}\n", rev(root)));
+    let claim = rev(root);
+    let suffix = if tree_dirty(root) { " (dirty)" } else { "" };
+    s.push_str(&format!("tree: submodule {claim}{suffix}\n"));
     let workspace = root
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.to_path_buf());
-    s.push_str(&format!("tree: workspace {}\n", rev(&workspace)));
+    let ws_suffix = if tree_dirty(&workspace) {
+        " (dirty)"
+    } else {
+        ""
+    };
+    s.push_str(&format!("tree: workspace {}{ws_suffix}\n", rev(&workspace)));
     for f in files {
         s.push_str(&format!("source: {f} git {}\n", source_hash(root, f)));
     }
     s
+}
+
+/// True when `dir` has tracked content that differs from `HEAD`.
+fn tree_dirty(dir: &Path) -> bool {
+    std::process::Command::new("git")
+        .args([
+            "-C",
+            dir.to_string_lossy().as_ref(),
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        // If git cannot answer, claim dirty: a report's clean-tree assertion has to be earned.
+        .unwrap_or(true)
+}
+
+/// The submodule revision a report claims, and whether it admitted a dirty tree.
+///
+/// A bare revision is a claim that the recorded bytes are the bytes *in that commit*, which
+/// is only true when the tree was clean while it was measured.
+pub fn claimed_tree(text: &str) -> Option<(String, bool)> {
+    for l in text.lines() {
+        if let Some(rest) = l.strip_prefix("tree: submodule ") {
+            let rest = rest.trim();
+            if rest.is_empty() || rest == "unknown" {
+                return None;
+            }
+            if let Some(sha) = rest.strip_suffix(" (dirty)") {
+                return Some((sha.to_string(), true));
+            }
+            return Some((rest.to_string(), false));
+        }
+    }
+    None
 }
 
 /// `HEAD` of `dir`, or `unknown`.
@@ -299,7 +348,12 @@ pub fn source_hash(root: &Path, path: &str) -> String {
     use std::io::Write;
     let text = std::fs::read(root.join(path)).unwrap_or_default();
     let child = std::process::Command::new("git")
-        .args(["-C", root.to_string_lossy().as_ref(), "hash-object", "--stdin"])
+        .args([
+            "-C",
+            root.to_string_lossy().as_ref(),
+            "hash-object",
+            "--stdin",
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn();
@@ -486,10 +540,7 @@ pub fn closure_problems(
 ) -> Vec<String> {
     let mut p = Vec::new();
     if ev.round != round {
-        p.push(format!(
-            "report is for round {:?}, not {round:?}",
-            ev.round
-        ));
+        p.push(format!("report is for round {:?}, not {round:?}", ev.round));
     }
     if !ev.has_identity {
         p.push("report records no submodule revision, so it cannot be tied to a tree".to_string());
@@ -516,10 +567,15 @@ pub fn closure_problems(
     match ev.masked {
         Some(0) => {}
         Some(n) => p.push(format!("{n} failures masked against the baseline")),
-        None => p.push("no `masked:` line, so pre-existing failures cannot be ruled out".to_string()),
+        None => {
+            p.push("no `masked:` line, so pre-existing failures cannot be ruled out".to_string())
+        }
     }
     if !ev.restored {
-        p.push("`restored=yes` is not recorded, so the sweep may have left the tree mutated".to_string());
+        p.push(
+            "`restored=yes` is not recorded, so the sweep may have left the tree mutated"
+                .to_string(),
+        );
     }
     if ev.total != Some(table.len()) {
         p.push(format!(
@@ -593,7 +649,10 @@ pub fn closure_problems(
     if ev.killed + ev.survived + ev.invalid != table.len() {
         p.push(format!(
             "tally {}+{}+{} does not cover the {} edits",
-            ev.killed, ev.survived, ev.invalid, table.len()
+            ev.killed,
+            ev.survived,
+            ev.invalid,
+            table.len()
         ));
     }
     p
@@ -654,11 +713,7 @@ pub fn battery_files(
 /// filters exercises every test in scope, so every file in scope is a witness. That is how a full-battery claim -
 /// "this edit survives the whole unit battery, not just the nine tests the round filters for" - gets an identity
 /// it cannot quietly drop.
-pub fn witness_files(
-    root: &Path,
-    runner: &crate::mutate::Runner,
-    filters: &[&str],
-) -> Vec<String> {
+pub fn witness_files(root: &Path, runner: &crate::mutate::Runner, filters: &[&str]) -> Vec<String> {
     let pkg = runner.pkg.as_str();
     let targets = test_targets_of(&runner.extra);
     let mut candidates: Vec<String> = Vec::new();
@@ -757,7 +812,10 @@ fn defines_filter(text: &str, filters: &[&str]) -> bool {
 /// and the gate are guaranteed to read, so they are taken back out of the command string rather than restated.
 pub fn filters_of(command: &str) -> Vec<String> {
     match command.find(" -- ") {
-        Some(i) => command[i + 4..].split_whitespace().map(str::to_string).collect(),
+        Some(i) => command[i + 4..]
+            .split_whitespace()
+            .map(str::to_string)
+            .collect(),
         None => Vec::new(),
     }
 }
@@ -894,6 +952,23 @@ pub fn require_report_identity_with(
     path: &Path,
     root: &Path,
 ) {
+    require_report_identity_extra(r, runner, filters, text, path, root, &[])
+}
+
+/// As [`require_report_identity_with`], plus witness files the filters cannot name.
+///
+/// A round judged by an oracle outside its own filter still depends on that oracle's bytes, and an edit there
+/// changes the verdicts the same way an edit to a filtered test does. The writer hashes such files, so the gate
+/// has to check them too; the filters alone would not have found them.
+pub fn require_report_identity_extra(
+    r: &crate::mutate::Round,
+    runner: &crate::mutate::Runner,
+    filters: &[&str],
+    text: &str,
+    path: &Path,
+    root: &Path,
+    extra: &[&str],
+) {
     let (have_rev, recorded) = parse_identity(text);
     assert!(
         have_rev,
@@ -908,7 +983,11 @@ pub fn require_report_identity_with(
         path.display()
     );
     let mutated: Vec<&str> = r.files.iter().map(|f| f.path).collect();
-    for f in battery_files(root, runner, &mutated, filters) {
+    let mut witnesses = battery_files(root, runner, &mutated, filters);
+    witnesses.extend(extra.iter().map(|f| (*f).to_string()));
+    witnesses.sort();
+    witnesses.dedup();
+    for f in witnesses {
         let want = source_hash(root, &f);
         assert!(
             recorded.get(f.as_str()).map(String::as_str) == Some(want.as_str()),
@@ -917,6 +996,52 @@ pub fn require_report_identity_with(
             path.display(),
             f,
             recorded.get(f.as_str())
+        );
+    }
+    require_committed_tree(text, path, root);
+}
+
+/// Require that a report's own tree claim reconstructs the bytes it hashed.
+///
+/// A report that admits a dirty tree measured real bytes but names a commit that does not contain them, so a
+/// reader cannot rebuild the measurement: the sweep has to run on a committed tree. A report that claims a
+/// clean tree is checked against that commit, because an unverifiable clean claim is exactly the misattribution
+/// the header exists to prevent. Filters are excluded by the caller's derivation, not here.
+pub fn require_committed_tree(text: &str, path: &Path, root: &Path) {
+    let Some((sha, dirty)) = claimed_tree(text) else {
+        return;
+    };
+    assert!(
+        !dirty,
+        "{}: swept against a dirty tree at {sha}, so the sources it hashed are not the bytes that commit \
+         holds and the measurement cannot be reproduced from the identity it records; commit the tree and \
+         re-sweep",
+        path.display()
+    );
+    for l in text.lines().filter(|l| l.starts_with("source: ")) {
+        let mut f = l.trim_start_matches("source: ").split_whitespace();
+        let file = f.next().unwrap_or_default();
+        let hash = f.next_back().unwrap_or_default();
+        if hash == "unknown" {
+            continue;
+        }
+        let in_tree = std::process::Command::new("git")
+            .args([
+                "-C",
+                root.to_string_lossy().as_ref(),
+                "rev-parse",
+                &format!("{sha}:{file}"),
+            ])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        assert!(
+            in_tree == hash,
+            "{}: claims a clean tree at {sha} but {sha}:{file} is {in_tree}, not the recorded {hash}, so the \
+             report's identity is misattributed and the sweep must be re-run on a committed tree",
+            path.display()
         );
     }
 }
@@ -980,10 +1105,13 @@ pub fn gate(
     let expected_command = format!(
         "{} {}",
         runner.program,
-        runner.args(&filters.iter().map(|s| s.to_string()).collect::<Vec<_>>()).join(" ")
+        runner
+            .args(&filters.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .join(" ")
     );
     assert_eq!(
-        ev.command, expected_command,
+        ev.command,
+        expected_command,
         "{}: recorded command is not this round's sweep command",
         path.display()
     );
@@ -1035,7 +1163,8 @@ pub fn write_labelled(dir: &Path, round: &str, label: &str, text: &str) -> PathB
         {
             Ok(mut f) => {
                 use std::io::Write;
-                f.write_all(text.as_bytes()).expect("labelled evidence written");
+                f.write_all(text.as_bytes())
+                    .expect("labelled evidence written");
                 f.flush().expect("labelled evidence flushed");
                 return path;
             }
@@ -1086,10 +1215,16 @@ mod evidence_test {
     fn parse_report_reads_every_committed_key_sam() {
         let ev = parse_report(&fixture_report("probe", "deadbeef"));
         assert_eq!(ev.round, "probe");
-        assert_eq!(ev.command, "cargo test -p fibmalloc-core --lib -- some_filter");
+        assert_eq!(
+            ev.command,
+            "cargo test -p fibmalloc-core --lib -- some_filter"
+        );
         assert_eq!(ev.total, Some(3));
         assert_eq!(ev.masked, Some(0));
-        assert_eq!((ev.killed, ev.survived, ev.invalid, ev.skipped), (1, 2, 0, 0));
+        assert_eq!(
+            (ev.killed, ev.survived, ev.invalid, ev.skipped),
+            (1, 2, 0, 0)
+        );
         assert!(ev.restored, "restored=yes must be read as satisfied");
         assert_eq!(ev.equivalences, 1);
         assert_eq!(ev.verdicts.len(), 3);
@@ -1098,7 +1233,9 @@ mod evidence_test {
         assert!(ev.unexpected_kills.is_empty());
         assert!(ev.has_identity);
         assert_eq!(
-            ev.sources.get("fibmalloc-core/src/arena.rs").map(String::as_str),
+            ev.sources
+                .get("fibmalloc-core/src/arena.rs")
+                .map(String::as_str),
             Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         );
     }
@@ -1109,23 +1246,33 @@ mod evidence_test {
     #[test]
     fn parse_report_does_not_read_the_bucket_line_as_the_tally_sam() {
         let ev = parse_report(&fixture_report("probe", "deadbeef"));
-        assert_eq!(ev.killed, 1, "kill paths KILLED-RUNTIME=1 is not the tally line");
+        assert_eq!(
+            ev.killed, 1,
+            "kill paths KILLED-RUNTIME=1 is not the tally line"
+        );
         // And a report whose only tally is the summary must not pick up `filters: 1` as a count.
         let no_summary = "round: x\ntotal: 2\nverdict\ta\tSURVIVED\tt\nverdict\tb\tSURVIVED\tt\n";
         let ev2 = parse_report(no_summary);
         assert_eq!(ev2.total, Some(2));
         assert_eq!(ev2.killed, 0);
-        assert!(!ev2.restored, "an absent restored must read as not-satisfied, never as assumed");
+        assert!(
+            !ev2.restored,
+            "an absent restored must read as not-satisfied, never as assumed"
+        );
         assert!(!ev2.has_identity);
     }
 
     /// An empty `needs attention:` block would otherwise make every following top-level line a sub-item.
     #[test]
     fn parse_report_ends_the_attention_block_on_dedent_sam() {
-        let text = "round: x\nverdict\ta\tSURVIVED\tt\n\nneeds attention:\n  GAP a\nprofile: test(dev)\n";
+        let text =
+            "round: x\nverdict\ta\tSURVIVED\tt\n\nneeds attention:\n  GAP a\nprofile: test(dev)\n";
         let ev = parse_report(text);
         assert_eq!(ev.gaps, vec!["a"]);
-        assert_eq!(ev.equivalences, 0, "the line after the block must not be swallowed");
+        assert_eq!(
+            ev.equivalences, 0,
+            "the line after the block must not be swallowed"
+        );
     }
 
     #[test]
@@ -1133,25 +1280,66 @@ mod evidence_test {
         let root = std::env::temp_dir();
         let table = vec![("a", false), ("b", true), ("c", false)];
         // Identity is checked against the tree, so pass no files: this cell is about the verdict logic.
-        let ok = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &table, &["c"], &root, &[]);
-        assert_eq!(ok, Vec::<String>::new(), "a consistent report must close: {ok:?}");
+        let ok = closure_problems(
+            &parse_report(&fixture_report("probe", "d")),
+            "probe",
+            &table,
+            &["c"],
+            &root,
+            &[],
+        );
+        assert_eq!(
+            ok,
+            Vec::<String>::new(),
+            "a consistent report must close: {ok:?}"
+        );
 
         // Wrong round label.
-        let p = closure_problems(&parse_report(&fixture_report("other", "d")), "probe", &table, &["c"], &root, &[]);
+        let p = closure_problems(
+            &parse_report(&fixture_report("other", "d")),
+            "probe",
+            &table,
+            &["c"],
+            &root,
+            &[],
+        );
         assert!(p.iter().any(|s| s.contains("not \"probe\"")), "{p:?}");
 
         // An unexcused survivor is a hole, and naming it is the whole point of the gate.
-        let p = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &table, &[], &root, &[]);
+        let p = closure_problems(
+            &parse_report(&fixture_report("probe", "d")),
+            "probe",
+            &table,
+            &[],
+            &root,
+            &[],
+        );
         assert!(
-            p.iter().any(|s| s.contains("\"c\"") && s.contains("neither labelled equivalent")),
+            p.iter()
+                .any(|s| s.contains("\"c\"") && s.contains("neither labelled equivalent")),
             "an unlabelled survivor must be reported: {p:?}"
         );
 
         // A survivor the table never listed at all (a new edit added to the table after the sweep).
         let grown = vec![("a", false), ("b", true), ("c", false), ("d", false)];
-        let p = closure_problems(&parse_report(&fixture_report("probe", "d")), "probe", &grown, &["c"], &root, &[]);
-        assert!(p.iter().any(|s| s.contains("has no verdict row") && s.contains("\"d\"")), "{p:?}");
-        assert!(p.iter().any(|s| s.contains("does not match the round table")), "{p:?}");
+        let p = closure_problems(
+            &parse_report(&fixture_report("probe", "d")),
+            "probe",
+            &grown,
+            &["c"],
+            &root,
+            &[],
+        );
+        assert!(
+            p.iter()
+                .any(|s| s.contains("has no verdict row") && s.contains("\"d\"")),
+            "{p:?}"
+        );
+        assert!(
+            p.iter()
+                .any(|s| s.contains("does not match the round table")),
+            "{p:?}"
+        );
 
         // An equivalence the sweep killed: claimed equivalent, actually KILLED.
         let killed_equiv = "round: probe\ntotal: 1\nmasked: 0\nverdict\tb\tKILLED-RUNTIME\tt\n\n\
@@ -1164,14 +1352,21 @@ mod evidence_test {
             &root,
             &[],
         );
-        assert!(p.iter().any(|s| s.contains("claimed equivalent but the sweep killed it")), "{p:?}");
+        assert!(
+            p.iter()
+                .any(|s| s.contains("claimed equivalent but the sweep killed it")),
+            "{p:?}"
+        );
 
         // `restored` absent, and `masked` absent, both fail closed rather than default to passing.
         let thin = "round: probe\ntotal: 0\nverdict\t\n";
         let p = closure_problems(&parse_report(thin), "probe", &[], &[], &root, &[]);
         assert!(p.iter().any(|s| s.contains("restored")), "{p:?}");
         assert!(p.iter().any(|s| s.contains("masked")), "{p:?}");
-        assert!(p.iter().any(|s| s.contains("no submodule revision")), "{p:?}");
+        assert!(
+            p.iter().any(|s| s.contains("no submodule revision")),
+            "{p:?}"
+        );
     }
 
     /// The parser must read the real artifacts, not just this module's own fixture: a gate that agrees with a
@@ -1199,9 +1394,17 @@ mod evidence_test {
         assert!(ev.restored);
         assert!(ev.has_identity);
         assert_eq!(ev.equivalences, 1);
-        assert!(ev.gaps.is_empty(), "alloc left no unlabelled survivor: {:?}", ev.gaps);
+        assert!(
+            ev.gaps.is_empty(),
+            "alloc left no unlabelled survivor: {:?}",
+            ev.gaps
+        );
         // The header keys differ across families; `alloc` is a `runner:` writer.
-        assert!(ev.command.starts_with("cargo test -p fibmalloc-core"), "{}", ev.command);
+        assert!(
+            ev.command.starts_with("cargo test -p fibmalloc-core"),
+            "{}",
+            ev.command
+        );
     }
 
     /// `battery_files` is what makes a report's identity cover the oracle, so its inclusion rules have to be
@@ -1209,7 +1412,9 @@ mod evidence_test {
     #[test]
     fn battery_files_derives_the_oracle_from_the_run_sam() {
         // A real checkout, because existence filtering cannot be exercised against a path that does not exist.
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("rs-fibmalloc");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rs-fibmalloc");
         if !root.join("fibmalloc-core/src/arena.rs").is_file() {
             eprintln!("skipped: no submodule checkout at {}", root.display());
             return;
@@ -1218,7 +1423,12 @@ mod evidence_test {
 
         // The core rounds: a `--lib` run over `arena.rs` filtered on `push_zeroed_`, whose witness is defined in
         // the sibling module, which is what a libtest run of that package compiles in.
-        let core = battery_files(&root, &lib_runner("fibmalloc-core", true), &arena, &["push_zeroed_"]);
+        let core = battery_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &arena,
+            &["push_zeroed_"],
+        );
         assert!(
             core.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "the file holding the assertions must be hashed: {core:?}"
@@ -1235,7 +1445,9 @@ mod evidence_test {
             &["arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine"],
         );
         assert!(
-            qualified.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            qualified
+                .iter()
+                .any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "a `module::test` filter must resolve to the file defining the test: {qualified:?}"
         );
         // Fully qualified, as the engine reports a crashing test name, resolves the same way. A filter whose
@@ -1246,7 +1458,9 @@ mod evidence_test {
             &["arena::arena_test::push_reuses_the_hot_slot_then_spills_to_the_magazine"],
         );
         assert!(
-            fully.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            fully
+                .iter()
+                .any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "{fully:?}"
         );
         let nores = witness_files(
@@ -1254,11 +1468,19 @@ mod evidence_test {
             &lib_runner("fibmalloc-core", true),
             &["arena_test::no_such_test_defined_anywhere_sam"],
         );
-        assert!(nores.is_empty(), "an unmatched qualified filter invents no witness: {nores:?}");
+        assert!(
+            nores.is_empty(),
+            "an unmatched qualified filter invents no witness: {nores:?}"
+        );
 
         // A filter matches a definition, not a mention. `release_` names tests in several modules of the core
         // crate, so all of them are oracles; a file that merely discusses one in a comment is not.
-        let free = battery_files(&root, &lib_runner("fibmalloc-core", true), &arena, &["release_", "pop_"]);
+        let free = battery_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &arena,
+            &["release_", "pop_"],
+        );
         assert!(
             free.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "{free:?}"
@@ -1276,11 +1498,15 @@ mod evidence_test {
             &["every_rung", "mass_calloc"],
         );
         assert!(
-            one.iter().any(|p| p == "fibmalloc/tests/uc10_calloc_matrix_sam.rs"),
+            one.iter()
+                .any(|p| p == "fibmalloc/tests/uc10_calloc_matrix_sam.rs"),
             "{one:?}"
         );
         assert!(
-            one.iter().filter(|p| p.starts_with("fibmalloc/tests/")).count() == 1,
+            one.iter()
+                .filter(|p| p.starts_with("fibmalloc/tests/"))
+                .count()
+                == 1,
             "one named harness means one oracle file: {one:?}"
         );
 
@@ -1295,18 +1521,29 @@ mod evidence_test {
             unit_side.iter().any(|p| p.starts_with("fibmalloc/src/")),
             "`--lib --test x` still runs the unit tests, so their file must be hashed: {unit_side:?}"
         );
-        let harness_side =
-            witness_files(&root, &union_runner, &["is_ours_refuses_wild_pointers_without_reading_them"]);
+        let harness_side = witness_files(
+            &root,
+            &union_runner,
+            &["is_ours_refuses_wild_pointers_without_reading_them"],
+        );
         assert!(
-            harness_side.iter().any(|p| p == "fibmalloc/tests/facade_surface_sam.rs"),
+            harness_side
+                .iter()
+                .any(|p| p == "fibmalloc/tests/facade_surface_sam.rs"),
             "and the named harness judged the same edit: {harness_side:?}"
         );
-        let both = battery_files(&root, &union_runner, &["fibmalloc/src/lib.rs"], &[
-            "interior_pointers_are_not_blocks",
-            "is_ours_refuses_wild_pointers_without_reading_them",
-        ]);
+        let both = battery_files(
+            &root,
+            &union_runner,
+            &["fibmalloc/src/lib.rs"],
+            &[
+                "interior_pointers_are_not_blocks",
+                "is_ours_refuses_wild_pointers_without_reading_them",
+            ],
+        );
         assert!(
-            both.iter().any(|p| p == "fibmalloc/tests/facade_surface_sam.rs")
+            both.iter()
+                .any(|p| p == "fibmalloc/tests/facade_surface_sam.rs")
                 && both.iter().any(|p| p == "fibmalloc/src/lib.rs"),
             "the union is what a report records: {both:?}"
         );
@@ -1317,11 +1554,15 @@ mod evidence_test {
         // would hash only the mutated source and the claim's own witness could be deleted unnoticed.
         let unfiltered = witness_files(&root, &lib_runner("fibmalloc-core", true), &[]);
         assert!(
-            unfiltered.iter().any(|p| p == "fibmalloc-core/src/arena_test.rs"),
+            unfiltered
+                .iter()
+                .any(|p| p == "fibmalloc-core/src/arena_test.rs"),
             "an unfiltered `--lib` run exercises every unit test, so their file is a witness: {unfiltered:?}"
         );
         assert!(
-            unfiltered.iter().any(|p| p == "fibmalloc-core/src/arena.rs"),
+            unfiltered
+                .iter()
+                .any(|p| p == "fibmalloc-core/src/arena.rs"),
             "and the inline module of the crate under test: {unfiltered:?}"
         );
 
@@ -1341,11 +1582,13 @@ mod evidence_test {
             ],
         );
         assert!(
-            two.iter().any(|p| p == "fibmalloc/tests/galloc_release_sam.rs"),
+            two.iter()
+                .any(|p| p == "fibmalloc/tests/galloc_release_sam.rs"),
             "{two:?}"
         );
         assert!(
-            two.iter().any(|p| p == "fibmalloc/tests/global_allocator_sam.rs"),
+            two.iter()
+                .any(|p| p == "fibmalloc/tests/global_allocator_sam.rs"),
             "both named harnesses must be hashed, not just the first: {two:?}"
         );
 
@@ -1357,7 +1600,8 @@ mod evidence_test {
             &["mass_calloc"],
         );
         assert!(
-            all.iter().any(|p| p == "fibmalloc/tests/uc10_calloc_matrix_sam.rs"),
+            all.iter()
+                .any(|p| p == "fibmalloc/tests/uc10_calloc_matrix_sam.rs"),
             "the harnesses a plain `cargo test -p fibmalloc` runs must be hashed: {all:?}"
         );
 
@@ -1382,11 +1626,19 @@ mod evidence_test {
             &["fibmalloc-core/src/arena.rs"],
             &["no_such_test_at_all_sam"],
         );
-        assert_eq!(ghost, vec!["fibmalloc-core/src/arena.rs".to_string()], "{ghost:?}");
+        assert_eq!(
+            ghost,
+            vec!["fibmalloc-core/src/arena.rs".to_string()],
+            "{ghost:?}"
+        );
 
         // `witness_files` is the same query with the mutated files taken back out, which is what lets the gate
         // tell "the witness is this file" from "no file defines these filters".
-        let none = witness_files(&root, &lib_runner("fibmalloc-core", true), &["no_such_test_at_all_sam"]);
+        let none = witness_files(
+            &root,
+            &lib_runner("fibmalloc-core", true),
+            &["no_such_test_at_all_sam"],
+        );
         assert!(none.is_empty(), "{none:?}");
     }
 
@@ -1467,7 +1719,10 @@ mod evidence_test {
         let round = "galloc-core";
         let stamp = "20260101-000000";
         let plain = std::fs::read_to_string(report_path(&d, round, stamp)).is_err();
-        assert!(plain, "the constructor must not create the file as a side effect");
+        assert!(
+            plain,
+            "the constructor must not create the file as a side effect"
+        );
         let name = report_name(round, stamp);
         assert!(
             matches_report_name(&name, round),
@@ -1493,19 +1748,39 @@ mod evidence_test {
 
         // The boundary that separated two tiers from the rest. Both used to accept a stamp longer than
         // YYYYMMDD-HHMMSS, so each selected a file no other checker could see.
-        assert!(!matches_report_name("galloc-core-20260101-0000000.txt", round));
-        assert!(!matches_report_name("galloc-core-20260101-000000Z.txt", round));
-        assert!(!matches_report_name("galloc-core-20260101000000.txt", round));
+        assert!(!matches_report_name(
+            "galloc-core-20260101-0000000.txt",
+            round
+        ));
+        assert!(!matches_report_name(
+            "galloc-core-20260101-000000Z.txt",
+            round
+        ));
+        assert!(!matches_report_name(
+            "galloc-core-20260101000000.txt",
+            round
+        ));
         // And the labelled gate used to accept any run of digits and dashes with no length bound at all.
-        assert!(!matches_labelled_name("galloc-core-PRE-1234.txt", round, "PRE"));
-        assert!(!matches_labelled_name("galloc-core-PRE-20260101-00.txt", round, "PRE"));
+        assert!(!matches_labelled_name(
+            "galloc-core-PRE-1234.txt",
+            round,
+            "PRE"
+        ));
+        assert!(!matches_labelled_name(
+            "galloc-core-PRE-20260101-00.txt",
+            round,
+            "PRE"
+        ));
         // Prefix-exact on the round: a shorter round name must not claim a longer one's file.
         assert!(!matches_report_name(&name, "galloc"));
         assert!(!matches_labelled_name(&lab, "galloc", "PRE"));
         // The label is checked the same way `labelled_path` checks it, so a lower-case label (which would
         // collide with the stamp shape) cannot be requested by a gate.
         let err = std::panic::catch_unwind(|| matches_labelled_name(&lab, round, "pre"));
-        assert!(err.is_err(), "a lower-case label must be rejected, not silently unmatched");
+        assert!(
+            err.is_err(),
+            "a lower-case label must be rejected, not silently unmatched"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1758,10 +2033,16 @@ mod evidence_test {
         let body = write_unique_in(&d, "probe", &text);
         let read = std::fs::read_to_string(&body).unwrap();
         let (have_rev, sources) = parse_identity(&read);
-        assert!(have_rev, "a report written through the shared header lost its revision");
+        assert!(
+            have_rev,
+            "a report written through the shared header lost its revision"
+        );
         // A recorded content id must equal the file's current one, or the gate would reject its own reports.
         let want = source_hash(&root, files[0]);
-        assert_ne!(want, "unknown", "git hash-object could not be run in this environment");
+        assert_ne!(
+            want, "unknown",
+            "git hash-object could not be run in this environment"
+        );
         assert_eq!(
             sources.get(files[0]),
             Some(&want),
@@ -1779,6 +2060,29 @@ mod evidence_test {
         assert!(sources.is_empty());
         let (unknown, _) = parse_identity("tree: submodule unknown\n");
         assert!(!unknown, "'unknown' is a failed lookup, not a revision");
+    }
+
+    #[test]
+    fn a_bare_tree_claim_asserts_a_clean_tree_sam() {
+        // `(dirty)` is the difference between a report a reader can reproduce and one that
+        // misattributes its bytes to a commit that does not hold them, so the parser has to
+        // tell the two apart rather than trimming the admission away.
+        assert_eq!(
+            claimed_tree("tree: submodule abc\n"),
+            Some(("abc".to_string(), false))
+        );
+        assert_eq!(
+            claimed_tree("tree: submodule abc (dirty)\n"),
+            Some(("abc".to_string(), true))
+        );
+        // No revision, or a failed lookup, claims nothing to check against.
+        assert_eq!(claimed_tree("round: probe\n"), None);
+        assert_eq!(claimed_tree("tree: submodule unknown\n"), None);
+        // The workspace line is context, not the claim a gate resolves sources against.
+        assert_eq!(
+            claimed_tree("tree: workspace def (dirty)\ntree: submodule abc\n"),
+            Some(("abc".to_string(), false))
+        );
     }
 
     /// The tree the tiers judge. Duplicated rather than imported from the engine because `evidence` must not
@@ -2057,10 +2361,10 @@ mod evidence_test {
             );
             sweep_reports += 1;
         }
-        // And every committed report that is NOT its round's newest is provably unread. That is the actual
-        // row-closure hazard: libc-abi has two sweeps on disk, the first recording a prediction the second
-        // corrected, and what must never happen is a checker closing a row on the older artifact. The scratch
-        // tests cover two synthetic files; this covers the real ones.
+        // And every committed report that is NOT its round's newest is provably unread. What must never happen
+        // is a checker closing a row on an older artifact. Until 2026-12-26 `libc-abi` kept two unlabelled sweeps
+        // on disk and this loop was the only thing checking newest-wins against a real pair; the older one is now
+        // labelled, so the same hazard is asserted as an invariant further down instead.
         for entry in std::fs::read_dir(&dir).expect("evidence dir") {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();
             let Some((head, _)) = split(&name) else {
@@ -2081,9 +2385,9 @@ mod evidence_test {
             );
         }
         // Floors rather than exact totals, for the same reason as the stamping cell: these rise every time a
-        // lane re-sweeps, which is the intended behaviour. 21 rounds with a stamped report and 5 labelled
-        // superseded runs as of 2026-12-26. 21 unlabelled files group into 20 rounds, because libc-abi
-        // has two sweeps: the first recorded a prediction the second corrected.
+        // lane re-sweeps, which is the intended behaviour. 37 rounds with a stamped report and 72 labelled
+        // superseded runs as of 2026-12-26; the label count jumped when rows 7, 8, 9, 11 and 13 moved onto
+        // identity-checked reports and their predecessors were renamed out of the selection.
         assert!(
             sweep_reports >= 20,
             "expected at least 21 resolvable rounds, saw {sweep_reports}; unrecognised files: {seen:?}"
@@ -2092,11 +2396,35 @@ mod evidence_test {
             labelled_runs >= 5,
             "expected at least 5 labelled superseded runs, saw {labelled_runs}"
         );
-        // At least one shadowed older report must exist for the newest-wins rule to be tested against the
-        // real artifacts rather than only against scratch fixtures.
+        // Every round now holds at most one unlabelled report, which is the property the labels were introduced
+        // to create: a superseded sweep is renamed out of the selectable set rather than left behind for
+        // newest-wins to quietly outrank. That makes the shadowed-older loop above vacuous on today's tree, so
+        // the invariant is asserted directly. Newest-wins itself is still exercised against real artifacts the
+        // day someone re-sweeps without labelling, and against synthetic pairs in the scratch cells.
+        assert_eq!(
+            shadowed_older, 0,
+            "a round has two unlabelled sweeps: newest-wins would decide which closes the row, so the older one \n             needs a label that keeps it as a record and takes it out of the selection"
+        );
+        // And an unlabelled report is only allowed to exist if it can be verified against the tree it claims.
+        let mut no_identity: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("evidence dir") {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            let Some((head, _)) = split(&name) else {
+                continue;
+            };
+            if head.bytes().any(|b| b.is_ascii_uppercase()) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(dir.join(&name)) else {
+                continue;
+            };
+            if !text.contains("tree: submodule") {
+                no_identity.push(name);
+            }
+        }
         assert!(
-            shadowed_older >= 1,
-            "no round has more than one committed sweep, so newest-wins is untested against the artifacts \n             it was written for"
+            no_identity.is_empty(),
+            "these selectable reports record no tree, so a gate could close a row on evidence it cannot tie to \n             a revision: {no_identity:?}"
         );
     }
 }

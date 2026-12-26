@@ -667,7 +667,10 @@ fn resize_evidence_closes_rows_3_and_4_sam() {
     if ev.round.is_empty() {
         return;
     }
-    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (9, 3, 0, 3));
+    assert_eq!(
+        (ev.killed, ev.survived, ev.invalid, ev.equivalences),
+        (9, 3, 0, 3)
+    );
 
     // Per-arm: row 3's promises need the grow and copy arms killed, row 4's needs the shrink arm.
     let verdict = |name: &str| {
@@ -683,7 +686,11 @@ fn resize_evidence_closes_rows_3_and_4_sam() {
         "copy: bound is keep alone",
         "shrink: n < old",
     ] {
-        let which = if grow.starts_with("shrink") { "row 4" } else { "row 3" };
+        let which = if grow.starts_with("shrink") {
+            "row 4"
+        } else {
+            "row 3"
+        };
         assert!(
             fibmalloc_sam_tools::evidence::Committed::is_kill(&verdict(grow)),
             "{grow:?} must stay killed: it is the {which} witness"

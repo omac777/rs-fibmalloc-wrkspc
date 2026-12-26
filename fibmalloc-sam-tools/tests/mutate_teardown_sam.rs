@@ -1491,7 +1491,12 @@ fn teardown_union_closes_the_row_sam() {
         assert_eq!(
             ev.cargo,
             runner
-                .args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>())
+                .args(
+                    &r.filters
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<String>>()
+                )
                 .join(" "),
             "{name}: the recorded command is not this round's sweep command"
         );

@@ -324,8 +324,17 @@ fn galloc_rounds_partition_the_table_sam() {
         "scopes in both rounds: {:?}, so a mutant could be judged twice under different filters",
         ck.intersection(&ik).collect::<Vec<_>>()
     );
-    for k in ["ga_alloc", "ga_dealloc", "ga_realloc", "ga_zeroed", "with_arena"] {
-        assert!(ck.contains(k), "crust round is missing the trait/arena scope {k:?}");
+    for k in [
+        "ga_alloc",
+        "ga_dealloc",
+        "ga_realloc",
+        "ga_zeroed",
+        "with_arena",
+    ] {
+        assert!(
+            ck.contains(k),
+            "crust round is missing the trait/arena scope {k:?}"
+        );
     }
     for k in [
         "fa_alloc",
@@ -347,7 +356,11 @@ fn galloc_rounds_partition_the_table_sam() {
     // Mutants: disjoint by name, and each one's scope belongs to the round that carries it.
     let cn: BTreeSet<&str> = crust.mutants.iter().map(|m| m.name).collect();
     let inn: BTreeSet<&str> = inherent.mutants.iter().map(|m| m.name).collect();
-    assert_eq!(cn.len(), crust.mutants.len(), "duplicate mutant name in crust");
+    assert_eq!(
+        cn.len(),
+        crust.mutants.len(),
+        "duplicate mutant name in crust"
+    );
     assert_eq!(
         inn.len(),
         inherent.mutants.len(),
@@ -517,9 +530,9 @@ fn galloc_anchors_are_unique_within_scope_sam() {
         for t in r.targets {
             let text = std::fs::read_to_string(root.join(r.files[t.file].path))
                 .expect("round file readable");
-            let span = t
-                .span(&text)
-                .unwrap_or_else(|e| panic!("round {} scope {:?} does not resolve: {e}", r.name, t.key));
+            let span = t.span(&text).unwrap_or_else(|e| {
+                panic!("round {} scope {:?} does not resolve: {e}", r.name, t.key)
+            });
             let body: String = text
                 .lines()
                 .skip(span.start_line - 1)
@@ -559,7 +572,8 @@ fn galloc_mutants_apply_in_body_and_are_not_no_ops_sam() {
                 .expect("every mutant names a scope that exists");
             let text = std::fs::read_to_string(root.join(r.files[t.file].path))
                 .expect("the file the mutant's target names is readable");
-            let a = apply_mutant(&view, &text, m).unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
+            let a = apply_mutant(&view, &text, m)
+                .unwrap_or_else(|e| panic!("{:?} must apply: {e}", m.name));
             assert_ne!(a.text, text, "{:?} changed nothing", m.name);
             let span = t.span(&text).expect("the scope resolves");
             assert!(
@@ -654,8 +668,10 @@ fn galloc_cross_scope_anchor_shapes_are_disambiguated_sam() {
 #[test]
 fn galloc_release_evidence_is_a_separate_battery_sam() {
     let root = repo_root();
-    let scenario = std::fs::read_to_string(root.join(SCENARIO_FILE)).expect("scenario battery readable");
-    let release = std::fs::read_to_string(root.join(RELEASE_FILE)).expect("witness battery readable");
+    let scenario =
+        std::fs::read_to_string(root.join(SCENARIO_FILE)).expect("scenario battery readable");
+    let release =
+        std::fs::read_to_string(root.join(RELEASE_FILE)).expect("witness battery readable");
     // Neither file is empty, and the witness is the larger of the two, which is the direction of new work.
     assert!(
         release.matches("#[test]").count() > scenario.matches("#[test]").count(),
@@ -689,7 +705,11 @@ fn galloc_round_names_are_legal_for_evidence_sam() {
             "round {:?} is not lower-case, so its reports would collide with superseded labelled runs",
             r.name
         );
-        assert!(!r.name.ends_with('-'), "round {:?} ends in a separator", r.name);
+        assert!(
+            !r.name.ends_with('-'),
+            "round {:?} ends in a separator",
+            r.name
+        );
         assert!(
             !r.name.contains('/') && !r.name.contains(".txt"),
             "round {:?} is not a bare identifier",
@@ -715,10 +735,7 @@ fn write_evidence(rnd: &str, text: &str) {
         "report {p:?} landed outside the committed evidence directory"
     );
     assert!(
-        evidence::matches_report_name(
-            p.file_name().unwrap().to_str().expect("utf-8 name"),
-            rnd
-        ),
+        evidence::matches_report_name(p.file_name().unwrap().to_str().expect("utf-8 name"), rnd),
         "report name {} is not a legal sweep name for {rnd}",
         p.display()
     );
@@ -817,7 +834,11 @@ fn galloc_crust_full_sweep_sam() {
 /// The inherent entry points, judged by the release witness battery alone.
 #[test]
 fn galloc_inherent_full_sweep_sam() {
-    sweep_round(&galloc::GALLOC_INHERENT, &mut runner_inherent(), "galloc-inherent");
+    sweep_round(
+        &galloc::GALLOC_INHERENT,
+        &mut runner_inherent(),
+        "galloc-inherent",
+    );
 }
 
 /// Shared sweep body: label check, lease, snapshot, one round, evidence written before assertions, byte-exact
@@ -832,7 +853,10 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
         return;
     }
     if !round_selected(r.name) {
-        eprintln!("skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}", r.name);
+        eprintln!(
+            "skipped: FIBMALLOC_MUTATE_ROUND does not select {:?}",
+            r.name
+        );
         return;
     }
     assert_eq!(
@@ -847,7 +871,9 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
             let path = root.join(f.path);
             let before = std::fs::read(&path).expect("round file readable");
             assert!(
-                !before.windows(b"// mutated:".len()).any(|w| w == b"// mutated:"),
+                !before
+                    .windows(b"// mutated:".len())
+                    .any(|w| w == b"// mutated:"),
                 "{} already carries a mutation marker; another sweep owns this tree",
                 f.path
             );
@@ -890,7 +916,12 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
         "{label}: the report saw every mutant"
     );
     assert_eq!(report.masked, 0, "{label}: masked rows were not measured");
-    assert_eq!(report.invalid, 0, "{label}: invalid rows\n{}", report.text());
+    assert_eq!(
+        report.invalid,
+        0,
+        "{label}: invalid rows\n{}",
+        report.text()
+    );
     assert!(report.restored, "{label}: source not restored");
     // The row's acceptance bar, checked against this very run rather than against prose in the table header:
     // the no-op trait free must be caught by the crust round.
@@ -960,7 +991,9 @@ fn galloc_control_inherited_sam() {
     // `FileGuard::drop` restores, so the edit cannot outlive the cell.
     let mut guard = FileGuard::capture(&path).expect("facade captured");
     assert!(
-        !before.windows(b"// mutated:".len()).any(|w| w == b"// mutated:"),
+        !before
+            .windows(b"// mutated:".len())
+            .any(|w| w == b"// mutated:"),
         "the facade already carries a mutation marker; another sweep owns this tree"
     );
 
@@ -970,8 +1003,11 @@ fn galloc_control_inherited_sam() {
     // runtime abort is a legitimate kill; every later sweep then refused with "another
     // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
     // not `_`: `let _ = guard;` drops on the next statement and releases early.
-    let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), "galloc-acceptance")
-        .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
+    let _lease = mutate::SweepLease::acquire(
+        &root.join("target/mutate-sweep-sam.lock"),
+        "galloc-acceptance",
+    )
+    .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
     let view = r.select_targets(&[]);
     let m = view
         .mutants
@@ -996,7 +1032,8 @@ fn galloc_control_inherited_sam() {
     let out = runner
         .run(&root, &filters)
         .expect("the inherited battery runs");
-    let (status, detail) = classify_output(&out, mutate::Classify::Runtime, mutate::Labels::default());
+    let (status, detail) =
+        classify_output(&out, mutate::Classify::Runtime, mutate::Labels::default());
     guard.restore().expect("facade restored");
     let restored = std::fs::read(&path).expect("facade readable") == before;
 
@@ -1032,7 +1069,9 @@ fn galloc_control_inherited_sam() {
         r_name = r.name,
     );
     assert!(
-        evidence::newest_report(&dir, r.name).map(|n| n != p).unwrap_or(true),
+        evidence::newest_report(&dir, r.name)
+            .map(|n| n != p)
+            .unwrap_or(true),
         "the control file at {p:?} is selectable as the round's sweep evidence, so a control run could close B",
     );
 
@@ -1125,11 +1164,23 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
         assert_eq!(ev.round, r.name, "{}: wrong round", p.display());
         assert_eq!(
             ev.cargo,
-            runner.args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>()).join(" "),
+            runner
+                .args(
+                    &r.filters
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<String>>()
+                )
+                .join(" "),
             "{}: the recorded command is not this round's sweep command",
             p.display()
         );
-        assert_eq!(ev.masked, Some(0), "{}: masked rows were not measured", p.display());
+        assert_eq!(
+            ev.masked,
+            Some(0),
+            "{}: masked rows were not measured",
+            p.display()
+        );
         let reported: BTreeMap<&str, &str> = ev
             .rows
             .iter()
@@ -1189,9 +1240,14 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
             );
         }
         // Counts as well as membership, as row 12 does: a survivor the loop above would miss is caught here.
-        let reported_survivors = ev.rows.iter().filter(|(_, s, _, _)| s == "SURVIVED").count();
+        let reported_survivors = ev
+            .rows
+            .iter()
+            .filter(|(_, s, _, _)| s == "SURVIVED")
+            .count();
         assert_eq!(
-            survivors, reported_survivors,
+            survivors,
+            reported_survivors,
             "{}: {reported_survivors} SURVIVED verdict lines but {survivors} are edits in this table, so a \
              survivor is recorded for a mutant the round does not carry",
             p.display()

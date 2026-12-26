@@ -1291,10 +1291,16 @@ pub(crate) fn runner_for(name: &str) -> mutate::Runner {
         ..Default::default()
     };
     match name {
-        "prewarm-core" => mutate::Runner { lib: true, ..core() },
+        "prewarm-core" => mutate::Runner {
+            lib: true,
+            ..core()
+        },
         "prewarm-scenario" => core().with_target("uc_slice_test"),
         "prewarm-matrix" => core().with_target("uc13_prewarm_matrix_sam"),
-        "prewarm-budget" => mutate::Runner { lib: true, ..core() },
+        "prewarm-budget" => mutate::Runner {
+            lib: true,
+            ..core()
+        },
         "prewarm-facade" => mutate::Runner {
             pkg: "fibmalloc".to_string(),
             lib: true,
@@ -1649,7 +1655,12 @@ fn prewarm_union_closes_the_row_sam() {
         assert_eq!(
             ev.cargo,
             runner
-                .args(&r.filters.iter().map(|s| s.to_string()).collect::<Vec<String>>())
+                .args(
+                    &r.filters
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<String>>()
+                )
                 .join(" "),
             "{name}: the recorded command is not this round's sweep command"
         );
@@ -1662,7 +1673,11 @@ fn prewarm_union_closes_the_row_sam() {
 /// the memo's return value, which is the row's evidence for why the scenario and matrix batteries exist.
 #[test]
 fn prewarm_core_full_sweep_sam() {
-    sweep_round(&prewarm::PREWARM_CORE, &mut runner_for("prewarm-core"), "prewarm core");
+    sweep_round(
+        &prewarm::PREWARM_CORE,
+        &mut runner_for("prewarm-core"),
+        "prewarm core",
+    );
 }
 
 /// The level-0 sweep: the same twelve edits, judged by the UC-13 integration scenario. The target is named because

@@ -636,5 +636,8 @@ fn alloc_evidence_closes_row_1_sam() {
     // The row's own headline, restated so a re-sweep that changes the number fails here, not only in prose.
     // 13 of 14 killed; the survivor is `zero arm extent`, proved equivalent by the arm's precondition (`n == 0`,
     // so `Chunk { len: n }` and `Chunk::EMPTY` are the same value) rather than by a run that agreed.
-    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (13, 1, 0, 1));
+    assert_eq!(
+        (ev.killed, ev.survived, ev.invalid, ev.equivalences),
+        (13, 1, 0, 1)
+    );
 }

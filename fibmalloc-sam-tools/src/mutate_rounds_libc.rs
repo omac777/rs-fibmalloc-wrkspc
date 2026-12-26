@@ -23,10 +23,10 @@
 //! # Why a survivor here is the finding, not a failure
 //!
 //! The child is a strong witness where it asserts and silent where it does not, and it was written for rows 6 and
-//! 7's entry points, not this row's. The first sweep (evidence-sam/libc-abi-20261226-023844.txt) measured 8 KILLED,
+//! 7's entry points, not this row's. The first sweep (evidence-sam/libc-abi-NOIDENTITY-20261226-023844.txt) measured 8 KILLED,
 //! 1 EQUIV and 10 GAP, and the shape of that split was the row's real verdict: most of the published interposer
 //! was untested. A second round of probes (§17-§26 of the child) closed nine of those ten, giving 17 KILLED, 1
-//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-065815.txt. The killed-by-whom attribution below is measured
+//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-110938.txt. The killed-by-whom attribution below is measured
 //! per edit, not assumed: §17 in particular was checked by deleting it and re-sweeping to watch `malloc grant
 //! failure leaves errno stale` go back to surviving.
 //!
@@ -371,18 +371,16 @@ pub const TOTAL: usize = LIBC_ABI_MUTANTS.len();
 /// killed means the child grew a missing assertion. Nine of the ten gaps the first sweep measured are now killed;
 /// each is annotated on its own mutant with the § that closes it, and those nine were dropped from this register
 /// because leaving them here would make the register a guess rather than a statement about the current oracle.
-pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[
-    (
-        "preserved_align clamp dropped",
-        "§26 grows a 4096-aligned block past the ceiling and reports the alignment delivered; its \
+pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[(
+    "preserved_align clamp dropped",
+    "§26 grows a 4096-aligned block past the ceiling and reports the alignment delivered; its \
          `measured, not asserted:` line is carried into every report from this round. But the edit SURVIVES, \
          which is the honest evidence that nothing the child can see changes when the clamp goes: §14's checks \
          are clamp-invariant in both directions, and payload alignment also depends on where the grant landed in \
          the arena, which a caller cannot control. So this is a reported observation, not a demonstrated \
          equivalence - reading the arm, dropping it changes the grant size handed to the facade, and no oracle \
          here states an expected value for that size.",
-    ),
-];
+)];
 
 /// The scopes no edit in this table touches, because rows 6 and 7 already own them. Named so the battery can
 /// assert the split covers every published entry point without restating the full list here.

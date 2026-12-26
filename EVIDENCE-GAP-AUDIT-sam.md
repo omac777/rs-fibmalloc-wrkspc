@@ -230,7 +230,7 @@ row 11 or row 12 lanes are sweeping.
 
 ## Row 12's first live sweep, measured 02:38Z, and the gate hole it exposed
 
-`libc-abi-20261226-023844.txt` is the first committed-able evidence for the row: 19 edits, one round, judged only
+`libc-abi-NOIDENTITY-20261226-023844.txt` is the first committed-able evidence for the row: 19 edits, one round, judged only
 by the preloaded child (`cargo: test -p fibmalloc --test abi_interpose_sam --
 interposed_symbols_serve_a_real_process`), `masked: 0`, tree restored byte-exact (verified: `git -C rs-fibmalloc
 status --porcelain fibmalloc-abi/src/lib.rs` empty afterwards). Result is 8 `KILLED-RUNTIME`, 11 `SURVIVED`, of
@@ -268,7 +268,7 @@ existing shape rather than write a fresh one. ~~Row 12 stays open until the gate
 the §13 claim is corrected against the child source, and the row is re-swept.~~ **[03:00Z, dromedary: those three
 conditions are the ones the next section records as met, and I verified each independently rather than taking the
 report - the gate clause, the §13 retraction, and the re-sweep to
-`libc-abi-20261226-024806.txt`. Row 12's evidence state is now sound; what remains for the row is the dashboard
+`libc-abi-NOIDENTITY-20261226-024806.txt`. Row 12's evidence state is now sound; what remains for the row is the dashboard
 and spec integration, not measurement.]**
 
 ## Row 12 closure, measured 02:48Z: three conditions met, one of them by retracting my own annotation
@@ -305,7 +305,7 @@ back. The batch gate already rejected both directions per edit - `batch_union_cl
 paragraph cited `mutate_batch.rs:224`, a file that does not exist.) Row 12's single-oracle gate did not check the
 register at all, and now it does.
 
-**Re-swept: `libc-abi-20261226-024806.txt`**, same profile, same command line, `masked: 0`, `bad = 0`, `restored=yes`,
+**Re-swept: `libc-abi-NOIDENTITY-20261226-024806.txt`**, same profile, same command line, `masked: 0`, `bad = 0`, `restored=yes`,
 tree byte-exact, `killed = 8`. The first file is kept on purpose: it is the evidence of the prediction error, and
 renaming or deleting it would hide how the row was corrected.
 

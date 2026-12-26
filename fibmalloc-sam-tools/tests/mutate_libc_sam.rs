@@ -343,8 +343,8 @@ fn libc_labels_are_recorded_and_stated_sam() {
 /// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
 /// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
 /// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
-/// split of `libc-abi-20261226-065815.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
-/// 8/1/10 recorded in `libc-abi-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
+/// split of `libc-abi-20261226-110938.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
+/// 8/1/10 recorded in `libc-abi-NOIDENTITY-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
 /// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
 /// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).
 #[test]
@@ -509,10 +509,7 @@ fn write_evidence(rnd: &str, text: &str) {
         "report {p:?} landed outside the committed evidence directory"
     );
     assert!(
-        evidence::matches_report_name(
-            p.file_name().unwrap().to_str().expect("utf-8 name"),
-            rnd
-        ),
+        evidence::matches_report_name(p.file_name().unwrap().to_str().expect("utf-8 name"), rnd),
         "report name {} is not a legal sweep name for {rnd}",
         p.display()
     );
@@ -617,13 +614,21 @@ fn parse_evidence(text: &str) -> RoundEvidence {
 #[test]
 fn libc_abi_full_sweep_sam() {
     let r = &libc::LIBC_ABI;
-    let runner = Runner {
+    let runner = runner_for(r.name);
+    sweep_round(r, &runner, "libc-abi");
+}
+
+/// The runner row 12 judges with, from one place so the sweep and the gate cannot drift apart.
+///
+/// The gate re-derives the command from this, rather than trusting the report's own `cargo:` line: a report
+/// that recorded a command which ran nothing would otherwise read as a measurement.
+fn runner_for(_round: &str) -> Runner {
+    Runner {
         pkg: "fibmalloc".to_string(),
         lib: false,
         ..Default::default()
     }
-    .with_target("abi_interpose_sam");
-    sweep_round(r, &runner, "libc-abi");
+    .with_target("abi_interpose_sam")
 }
 
 /// Shared sweep body: label check, lease, one round, evidence written before assertions, byte-exact restore
@@ -686,7 +691,11 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
     // lets the gap register say "measured, no value oracle" instead of "unexamined", and it is stamped with the
     // bytes it came from below, so it cannot be reused after the oracle changes. `--nocapture` is needed because
     // a *passing* test's output is otherwise hidden by the harness, and this one is expected to pass.
-    let mut mf = r.filters.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
+    let mut mf = r
+        .filters
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect::<Vec<String>>();
     mf.push("--exact".to_string());
     mf.push("--nocapture".to_string());
     let measurement = runner
@@ -697,7 +706,10 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
         // same line as its `test <name> ... ` status prefix, so the child's report arrives embedded after a
         // prefix rather than at column 0. Measured - a `starts_with` filter here silently produced an empty
         // measurement, which is exactly the kind of clean-looking nothing this row keeps having to catch.
-        .filter_map(|l| l.find("measured, not asserted:").map(|i| l[i..].trim_end().to_string()))
+        .filter_map(|l| {
+            l.find("measured, not asserted:")
+                .map(|i| l[i..].trim_end().to_string())
+        })
         .collect::<BTreeSet<String>>()
         .into_iter()
         .map(|l| format!("measure\t{l}\n"))
@@ -809,31 +821,22 @@ fn libc_union_closes_against_the_committed_report_sam() {
     // oracle grew, would close the row on verdicts that were never measured against this code. Row 12 is worse than
     // most, because its measurement is produced by the *oracle* as much as by the mutated artifact - a sweep whose
     // probe set changed stamps the same `lib.rs` hash - so the child's own bytes are checked here too.
-    let (have_rev, recorded) = evidence::parse_identity(&text);
-    assert!(
-        have_rev,
-        "{}: the report records no submodule revision, so it cannot be tied to a tree and cannot close the row",
-        p.display()
+    let oracle_files = ["fibmalloc/tests/abi_interpose_sam.rs", "fibmalloc/tests/libc_surface_sam.rs"];
+    evidence::require_report_identity_extra(
+        &libc::LIBC_ABI,
+        &runner_for(libc::LIBC_ABI.name),
+        &["interposed_symbols_serve_a_real_process"],
+        &text,
+        &p,
+        &repo_root(),
+        &oracle_files,
     );
-    let mut identity_files: Vec<&str> = libc::LIBC_ABI.files.iter().map(|f| f.path).collect();
-    identity_files.push("fibmalloc/tests/abi_interpose_sam.rs");
-    identity_files.push("fibmalloc/tests/libc_surface_sam.rs");
-    for path in identity_files {
-        let want = evidence::source_hash(&repo_root(), path);
-        match recorded.get(path) {
-            Some(h) if h == &want => {}
-            other => panic!(
-                "{}: recorded source hash for {path:?} is {other:?} but the tree now holds {want}, so this \
-                 report predates an edit to a file this row's measurement depends on",
-                p.display()
-            ),
-        }
-    }
     // The unasserted measurement the row's one remaining gap rests on must be in the report, not merely claimed
     // in prose: `preserved_align clamp dropped` is registered as measured-but-not-pinned, and that is only true
     // if the number the child observed is on the record.
     assert!(
-        text.lines().any(|l| l.starts_with("measure\tmeasured, not asserted:")),
+        text.lines()
+            .any(|l| l.starts_with("measure\tmeasured, not asserted:")),
         "{}: no `measure` line, so the row's claim that the clamp path was measured is unverifiable - the \
          report would be reading as an unexamined survivor",
         p.display()

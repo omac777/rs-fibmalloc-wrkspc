@@ -1953,7 +1953,9 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             // The shared labelled-shape rule, so this gate accepts exactly the names `labelled_path` writes
             // and a malformed one like `batch-core-FULLBATTERY-1234.txt` cannot stand in for a battery run.
-            .filter(|n| fibmalloc_sam_tools::evidence::matches_labelled_name(n, "batch-core", "FULLBATTERY"))
+            .filter(|n| {
+                fibmalloc_sam_tools::evidence::matches_labelled_name(n, "batch-core", "FULLBATTERY")
+            })
             .max()
             .expect("a committed full-battery report for the too-big-spill claim");
         let text = std::fs::read_to_string(dir.join(&newest)).expect("readable report");
@@ -2087,7 +2089,9 @@ mod tests {
         // mutation sweep holds the lease" until the file was deleted by hand. Bound to a name,
         // not `_`: `let _ = guard;` drops on the next statement and releases early.
         let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), label)
-            .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
+            .expect(
+                "another mutation sweep holds the lease; these sweeps must not run in parallel",
+            );
         let opts = options_from_env();
         let keys: Vec<&str> = opts.targets.iter().map(|s| s.as_str()).collect();
         let view: RoundView<'_> = r.select_targets(&keys);
@@ -2173,7 +2177,10 @@ mod tests {
             ..Default::default()
         };
         match name {
-            "batch-core" => mutate::Runner { lib: true, ..core() },
+            "batch-core" => mutate::Runner {
+                lib: true,
+                ..core()
+            },
             "batch-scenario" => core().with_target("uc14_batch_scenario_sam"),
             "batch-matrix" => core().with_target("uc14_batch_matrix_sam"),
             "batch-facade" => Runner {
@@ -2248,7 +2255,11 @@ mod tests {
     /// deterministic (no RSS witness in this row), so the whole nine-cell battery is the filter set.
     #[test]
     fn batch_matrix_full_sweep_sam() {
-        sweep_round(&batch::BATCH_MATRIX, &runner_for("batch-matrix"), "batch-matrix");
+        sweep_round(
+            &batch::BATCH_MATRIX,
+            &runner_for("batch-matrix"),
+            "batch-matrix",
+        );
     }
 
     /// The facade sweep: the ten entry-point edits, judged by the committed batch-family API battery. `--lib` on
@@ -2256,7 +2267,11 @@ mod tests {
     /// the inline module is excluded from the row's credit.
     #[test]
     fn batch_facade_full_sweep_sam() {
-        sweep_round(&batch::BATCH_FACADE, &runner_for("batch-facade"), "batch-facade");
+        sweep_round(
+            &batch::BATCH_FACADE,
+            &runner_for("batch-facade"),
+            "batch-facade",
+        );
     }
 
     /// The full-battery control behind row 13's masking claim, produced rather than transcribed.
@@ -2306,8 +2321,11 @@ mod tests {
             "the masking claim names exactly one edit, found {}",
             picked.len()
         );
-        let _lease = mutate::SweepLease::acquire(&root.join("target/mutate-sweep-sam.lock"), "batch-core-FULL")
-            .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
+        let _lease = mutate::SweepLease::acquire(
+            &root.join("target/mutate-sweep-sam.lock"),
+            "batch-core-FULL",
+        )
+        .expect("another mutation sweep holds the lease; these sweeps must not run in parallel");
 
         let mut opts = options_from_env();
         // Whole battery: no libtest filters. `sweep` passes `round.filters` to the runner, so the view has to

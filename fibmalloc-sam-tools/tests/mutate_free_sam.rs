@@ -771,5 +771,8 @@ fn free_evidence_closes_row_2_sam() {
     }
     // 31 of 35 killed; the survivors are `size source flipped`, `scrub value dropped`, `huge tombstone dropped`
     // and `ts_pop null guard dropped`, each labelled equivalent in the table by a precondition argument.
-    assert_eq!((ev.killed, ev.survived, ev.invalid, ev.equivalences), (31, 4, 0, 4));
+    assert_eq!(
+        (ev.killed, ev.survived, ev.invalid, ev.equivalences),
+        (31, 4, 0, 4)
+    );
 }

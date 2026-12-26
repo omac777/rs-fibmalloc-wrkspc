@@ -3001,9 +3001,15 @@ fn sweep_lease_is_released_and_reclaimed_sam() {
     {
         let lease = mutate::SweepLease::acquire(&path, "engine")
             .expect("claim the lease in a fresh directory");
-        assert!(lease.path().exists(), "an acquired lease must exist on disk");
+        assert!(
+            lease.path().exists(),
+            "an acquired lease must exist on disk"
+        );
     }
-    assert!(!path.exists(), "the lease must be gone once the guard drops");
+    assert!(
+        !path.exists(),
+        "the lease must be gone once the guard drops"
+    );
 
     // A panicked sweep releases it too - the case that actually broke the workflow.
     let panicked = std::panic::catch_unwind(|| {
@@ -3031,7 +3037,10 @@ fn sweep_lease_is_released_and_reclaimed_sam() {
         refused.is_err(),
         "an unparseable lease must not be treated as abandoned"
     );
-    assert!(path.exists(), "refusing the lease must leave the file for a human");
+    assert!(
+        path.exists(),
+        "refusing the lease must leave the file for a human"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3066,7 +3075,8 @@ fn build_flake_signature_is_narrow_sam() {
     // assert the classifier still resolves it, so the new retry cannot swallow a legitimate kill.
     let crash = "test arena_test::push_zeroed_null ... \nthread 'main' (123) panicked at arena.rs:9:5:\n\
                  signal: 6 (SIGABRT)\n";
-    let (status, _) = mutate::classify_output(crash, mutate::Classify::Runtime, mutate::Labels::default());
+    let (status, _) =
+        mutate::classify_output(crash, mutate::Classify::Runtime, mutate::Labels::default());
     assert_eq!(
         status,
         mutate::Status::KilledRuntime,

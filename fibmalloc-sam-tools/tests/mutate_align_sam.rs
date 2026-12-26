@@ -567,14 +567,34 @@ fn align_abi_full_sweep_sam() {
 /// `align-facade` and `align-scenario` differ only in `lib`, so the table has to be exact.
 fn runner_for(name: &str) -> mutate::Runner {
     match name {
-        "align-facade" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: true, ..Default::default() },
-        "align-scenario" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        "align-facade" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: true,
+            ..Default::default()
+        },
+        "align-scenario" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
         .with_target("uc11_aligned_sam"),
-        "align-matrix" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        "align-matrix" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
         .with_target("uc11_aligned_matrix_sam"),
-        "align-route" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        "align-route" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
         .with_target("abi_interpose_sam"),
-        "align-abi" => mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
+        "align-abi" => mutate::Runner {
+            pkg: "fibmalloc".to_string(),
+            lib: false,
+            ..Default::default()
+        }
         .with_target("abi_interpose_sam"),
         _ => mutate::Runner::default(),
     }
@@ -976,8 +996,11 @@ fn align_evidence_closes_row_6_sam() {
     let dir = fibmalloc_sam_tools::evidence::evidence_dir();
     let committed = |name: &str| -> Option<fibmalloc_sam_tools::evidence::Committed> {
         let p = fibmalloc_sam_tools::evidence::resolve_report(&dir, name);
-        p.is_file()
-            .then(|| fibmalloc_sam_tools::evidence::parse_report(&std::fs::read_to_string(&p).expect("readable")))
+        p.is_file().then(|| {
+            fibmalloc_sam_tools::evidence::parse_report(
+                &std::fs::read_to_string(&p).expect("readable"),
+            )
+        })
     };
 
     // Rounds plus the identity files the runner cannot name by itself. The runner comes from `runner_for`, the
@@ -1036,7 +1059,10 @@ fn align_evidence_closes_row_6_sam() {
             ev.survivor_names()
                 .into_iter()
                 .filter(|n| {
-                    kills.iter().enumerate().any(|(j, ks)| j != i && ks.iter().any(|k| k == *n))
+                    kills
+                        .iter()
+                        .enumerate()
+                        .any(|(j, ks)| j != i && ks.iter().any(|k| k == *n))
                 })
                 .collect()
         } else {
@@ -1047,7 +1073,9 @@ fn align_evidence_closes_row_6_sam() {
             if !union_seen.iter().any(|x| x == n) {
                 union_seen.push(n.clone());
             }
-            if fibmalloc_sam_tools::evidence::Committed::is_kill(s) && !union_killed.iter().any(|x| x == n) {
+            if fibmalloc_sam_tools::evidence::Committed::is_kill(s)
+                && !union_killed.iter().any(|x| x == n)
+            {
                 union_killed.push(n.clone());
             }
         }
@@ -1063,7 +1091,11 @@ fn align_evidence_closes_row_6_sam() {
         .iter()
         .filter(|n| align::ALIGN_SHIFT_MUTANTS.iter().any(|m| &m.name == n))
         .collect();
-    assert_eq!(shift.len(), 10, "all ten shift edits must be swept somewhere");
+    assert_eq!(
+        shift.len(),
+        10,
+        "all ten shift edits must be swept somewhere"
+    );
     let equiv = |n: &str| {
         align::ALIGN_SHIFT_MUTANTS
             .iter()
