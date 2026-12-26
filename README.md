@@ -71,7 +71,7 @@ rows 1-6 through the problem-collecting `closure_problems`, rows 7-9, 11, 12 and
 in `require_report_identity_extra`; rows 10 and 14 have no committed sweeps to check, which is their open finding,
 not a gap in this one. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
 and by editing a committed row 1 report
-in place - pointing `alloc-20261226-081431.txt` at a real ancestor commit made every working-copy hash check still
+in place - pointing `alloc-SUPERSEDED-20261226-081431.txt` at a real ancestor commit made every working-copy hash check still
 pass and the gate still fail, naming both files the claim could not support. That closes the last way a header
 could lie. Row 12's first re-sweep is the case: it stamped `0788809` while hashing a `libc_surface_sam.rs` that
 only exists in a later commit, so `git show 0788809:fibmalloc/tests/libc_surface_sam.rs` contradicted the file's

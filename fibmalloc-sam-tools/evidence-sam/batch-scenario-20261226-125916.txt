@@ -1,0 +1,45 @@
+round: batch-scenario
+runner: cargo test -p fibmalloc-core --test uc14_batch_scenario_sam -- uc14_batch_family_grants_divides_and_returns_whole_spans
+profile: test(dev)
+filters: 1
+total: 14
+masked: 0
+tree: submodule 0bc9a63f7018ff6faf8b7c2cdeb46c19ad65fa7f
+tree: workspace 9d54aa1719b58126066864478b0fe0f2fb6d95ca
+source: fibmalloc-core/src/arena.rs git cccfad367b33f565d2227983c040709f46d2eb93
+source: fibmalloc-core/tests/uc14_batch_scenario_sam.rs git d573e62dfc799501f95a18cee8e1cfd448d67c7f
+verdict	small-tier zero guard dropped	KILLED-RUNTIME	push
+verdict	small-tier bound widened to every size	KILLED-RUNTIME	push
+verdict	hot availability test inverted	KILLED-RUNTIME	push
+verdict	reuse window flipped	SURVIVED	push
+verdict	reuse arm forgets to release the slot	SURVIVED	push
+verdict	spill on the too-big request dropped	SURVIVED	push
+verdict	cached-slot route removed	SURVIVED	push
+verdict	empty-magazine guard dropped	KILLED-RUNTIME	push
+verdict	parked-run re-serve guard never taken	KILLED-RUNTIME	push
+verdict	parked-run re-serve bound test deleted	SURVIVED	push
+verdict	whole-tier bound one rung short	SURVIVED	push
+verdict	fall-through tail answers nothing	KILLED-RUNTIME	push
+verdict	class table index granularity halved	SURVIVED	push
+verdict	laundering arm forced live	KILLED-RUNTIME	push
+
+KILLED-RUNTIME  small-tier zero guard dropped (line 6764) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+KILLED-RUNTIME  small-tier bound widened to every size (line 6764) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+KILLED-RUNTIME  hot availability test inverted (line 6767) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+SURVIVED        reuse window flipped (line 6779) tests ran, 1 ok expected
+SURVIVED        reuse arm forgets to release the slot (line 6790) tests ran, 1 ok expected
+SURVIVED        spill on the too-big request dropped (line 6826) tests ran, 1 ok expected
+SURVIVED        cached-slot route removed (line 6835) tests ran, 1 ok expected
+KILLED-RUNTIME  empty-magazine guard dropped (line 6835) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+KILLED-RUNTIME  parked-run re-serve guard never taken (line 6887) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+SURVIVED        parked-run re-serve bound test deleted (line 6887) tests ran, 1 ok expected
+SURVIVED        whole-tier bound one rung short (line 6876) tests ran, 1 ok expected
+KILLED-RUNTIME  fall-through tail answers nothing (line 6906) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+SURVIVED        class table index granularity halved (line 6830) tests ran, 1 ok expected
+KILLED-RUNTIME  laundering arm forced live (line 6752) 1 test(s) failed: uc14_batch_family_grants_divides_and_returns_whole_spans
+
+killed=7 survived=7 bad=0 skipped=0 restored=yes
+equivalences asserted: 7
+kill paths: KILLED-RUNTIME=7 SURVIVED=7
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)

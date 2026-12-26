@@ -1,0 +1,62 @@
+round: teardown-scenario
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc_slice_test -- uc09_arena_teardown_returns_its_memory
+total: 18
+masked: 0
+tree: submodule 0bc9a63f7018ff6faf8b7c2cdeb46c19ad65fa7f
+tree: workspace 9d54aa1719b58126066864478b0fe0f2fb6d95ca
+source: fibmalloc-core/src/arena.rs git cccfad367b33f565d2227983c040709f46d2eb93
+source: fibmalloc-core/tests/uc_slice_test.rs git 449fc24c5b19426c89d56d5e7cc06724b395cdb7
+verdict	teardown drops the release leg	KILLED-RUNTIME	teardown
+verdict	teardown drains only the head window	SURVIVED	teardown
+verdict	teardown drains only the head dedicated range	SURVIVED	teardown
+verdict	teardown skips the standby arm	SURVIVED	teardown
+verdict	standby backing is never unbacked	SURVIVED	teardown
+verdict	standby descriptor is never unmapped	SURVIVED	teardown
+verdict	idle_window drains only the head	KILLED-RUNTIME	teardown
+verdict	idle_window descriptor is never unmapped	SURVIVED	teardown
+verdict	idle_window unmap uses the Direct length	SURVIVED	teardown
+verdict	idle_direct drains only the head	SURVIVED	teardown
+verdict	idle_direct descriptor is never unmapped	SURVIVED	teardown
+verdict	release_spare skips the owner gate	SURVIVED	relspare
+verdict	release_spare runs regardless of HOT	SURVIVED	relspare
+verdict	release_spare never reaches drop_spare	KILLED-RUNTIME	relspare
+verdict	drop_spare clears the field but keeps the address	KILLED-RUNTIME	dropspare
+verdict	drop_spare forgets to reset the field	KILLED-RUNTIME	dropspare
+verdict	drop_spare releases an empty spare too	SURVIVED	dropspare
+verdict	Drop never calls teardown	KILLED-RUNTIME	drop
+
+KILLED-RUNTIME  teardown drops the release leg (line 7468) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+SURVIVED        teardown drains only the head window (line 7460) tests ran, 1 ok GAP
+SURVIVED        teardown drains only the head dedicated range (line 7471) tests ran, 1 ok GAP
+SURVIVED        teardown skips the standby arm (line 7480) tests ran, 1 ok GAP
+SURVIVED        standby backing is never unbacked (line 7485) tests ran, 1 ok GAP
+SURVIVED        standby descriptor is never unmapped (line 7489) tests ran, 1 ok GAP
+KILLED-RUNTIME  idle_window drains only the head (line 7495) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+SURVIVED        idle_window descriptor is never unmapped (line 7503) tests ran, 1 ok GAP
+SURVIVED        idle_window unmap uses the Direct length (line 7503) tests ran, 1 ok GAP
+SURVIVED        idle_direct drains only the head (line 7505) tests ran, 1 ok GAP
+SURVIVED        idle_direct descriptor is never unmapped (line 7509) tests ran, 1 ok GAP
+SURVIVED        release_spare skips the owner gate (line 6634) tests ran, 1 ok expected
+SURVIVED        release_spare runs regardless of HOT (line 6633) tests ran, 1 ok expected
+KILLED-RUNTIME  release_spare never reaches drop_spare (line 6636) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+KILLED-RUNTIME  drop_spare clears the field but keeps the address (line 6042) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+KILLED-RUNTIME  drop_spare forgets to reset the field (line 6043) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+SURVIVED        drop_spare releases an empty spare too (line 6038) tests ran, 1 ok expected
+KILLED-RUNTIME  Drop never calls teardown (line 7575) 1 test(s) failed: uc09_arena_teardown_returns_its_memory
+
+killed=6 survived=12 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=6 SURVIVED=12
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP teardown drains only the head window
+  GAP teardown drains only the head dedicated range
+  GAP teardown skips the standby arm
+  GAP standby backing is never unbacked
+  GAP standby descriptor is never unmapped
+  GAP idle_window descriptor is never unmapped
+  GAP idle_window unmap uses the Direct length
+  GAP idle_direct drains only the head
+  GAP idle_direct descriptor is never unmapped
