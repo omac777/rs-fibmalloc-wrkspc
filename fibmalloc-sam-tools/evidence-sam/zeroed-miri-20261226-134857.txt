@@ -1,0 +1,19 @@
+round: zeroed-miri
+runner: /home/fedora/milkv-titan-f45-vibe-jcode/davidmarceau-projects-sam/rs-fibmalloc-wrkspc/target/debug/fib-miri-sam test -p fibmalloc-core --test uc10_zeroed_miri_sam -- zeroed_null_answer_writes_through_no_pointer
+profile: test(dev)
+filters: 1
+total: 1
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/tests/uc10_zeroed_miri_sam.rs git 24508e5381d04865bbbc923dd5f5d0e86ab54e1b
+verdict	null guard dropped	KILLED-RUNTIME	push_zeroed
+
+KILLED-RUNTIME  null guard dropped (line 7548) test process aborted (null/UB dereference or panic)
+
+killed=1 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)

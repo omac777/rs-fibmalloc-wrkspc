@@ -1,0 +1,52 @@
+round: teardown-matrix
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc09_teardown_matrix_sam -- uc09_walk_drains_every_window_not_just_the_head uc09_release_clears_a_parked_spare uc09_release_of_an_empty_spare_moves_no_accounting uc09_teardown_drains_the_dedicated_list uc09_teardown_releases_a_half_prepared_standby uc09_teardown_unmaps_the_idle_window_descriptor uc09_teardown_unmaps_the_idle_direct_descriptor uc09_teardown_drains_both_idle_lists_together uc09_teardown_twice_is_safe_after_the_drain uc09_a_drop_does_not_reach_a_live_arena uc09_release_returns_the_spare_address_to_the_stack uc09_teardown_returns_the_spare_address uc09_drop_returns_the_spare_address uc09_teardown_returns_the_standby_address uc09_idle_window_descriptor_tail_is_unmapped uc09_teardown_drains_a_multi_node_idle_window_list uc09_teardown_drains_a_multi_node_idle_direct_list uc09_the_measured_layout_numbers_hold
+total: 18
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/tests/uc09_teardown_matrix_sam.rs git 5d8e5ad0943b6eb934638fadc3f23ac5f0620696
+verdict	teardown drops the release leg	KILLED-RUNTIME	teardown
+verdict	teardown drains only the head window	KILLED-RUNTIME	teardown
+verdict	teardown drains only the head dedicated range	KILLED-RUNTIME	teardown
+verdict	teardown skips the standby arm	KILLED-RUNTIME	teardown
+verdict	standby backing is never unbacked	KILLED-RUNTIME	teardown
+verdict	standby descriptor is never unmapped	KILLED-RUNTIME	teardown
+verdict	idle_window drains only the head	KILLED-RUNTIME	teardown
+verdict	idle_window descriptor is never unmapped	KILLED-RUNTIME	teardown
+verdict	idle_window unmap uses the Direct length	KILLED-RUNTIME	teardown
+verdict	idle_direct drains only the head	KILLED-RUNTIME	teardown
+verdict	idle_direct descriptor is never unmapped	KILLED-RUNTIME	teardown
+verdict	release_spare skips the owner gate	SURVIVED	relspare
+verdict	release_spare runs regardless of HOT	SURVIVED	relspare
+verdict	release_spare never reaches drop_spare	KILLED-RUNTIME	relspare
+verdict	drop_spare clears the field but keeps the address	KILLED-RUNTIME	dropspare
+verdict	drop_spare forgets to reset the field	KILLED-RUNTIME	dropspare
+verdict	drop_spare releases an empty spare too	SURVIVED	dropspare
+verdict	Drop never calls teardown	KILLED-RUNTIME	drop
+
+KILLED-RUNTIME  teardown drops the release leg (line 7469) 3 test(s) failed: uc09_drop_returns_the_spare_address, uc09_teardown_returns_the_spare_address, uc09_teardown_twice_is_safe_after_the_drain
+KILLED-RUNTIME  teardown drains only the head window (line 7461) 1 test(s) failed: uc09_walk_drains_every_window_not_just_the_head
+KILLED-RUNTIME  teardown drains only the head dedicated range (line 7472) 1 test(s) failed: uc09_teardown_drains_the_dedicated_list
+KILLED-RUNTIME  teardown skips the standby arm (line 7481) 2 test(s) failed: uc09_teardown_releases_a_half_prepared_standby, uc09_teardown_returns_the_standby_address
+KILLED-RUNTIME  standby backing is never unbacked (line 7486) 1 test(s) failed: uc09_teardown_returns_the_standby_address
+KILLED-RUNTIME  standby descriptor is never unmapped (line 7490) 1 test(s) failed: uc09_teardown_releases_a_half_prepared_standby
+KILLED-RUNTIME  idle_window drains only the head (line 7496) 4 test(s) failed: uc09_idle_window_descriptor_tail_is_unmapped, uc09_teardown_drains_a_multi_node_idle_window_list, uc09_teardown_drains_both_idle_lists_together, uc09_teardown_unmaps_the_idle_window_descriptor
+KILLED-RUNTIME  idle_window descriptor is never unmapped (line 7504) 4 test(s) failed: uc09_idle_window_descriptor_tail_is_unmapped, uc09_teardown_drains_a_multi_node_idle_window_list, uc09_teardown_drains_both_idle_lists_together, uc09_teardown_unmaps_the_idle_window_descriptor
+KILLED-RUNTIME  idle_window unmap uses the Direct length (line 7504) 1 test(s) failed: uc09_idle_window_descriptor_tail_is_unmapped
+KILLED-RUNTIME  idle_direct drains only the head (line 7506) 1 test(s) failed: uc09_teardown_drains_a_multi_node_idle_direct_list
+KILLED-RUNTIME  idle_direct descriptor is never unmapped (line 7510) 3 test(s) failed: uc09_teardown_drains_a_multi_node_idle_direct_list, uc09_teardown_drains_both_idle_lists_together, uc09_teardown_unmaps_the_idle_direct_descriptor
+SURVIVED        release_spare skips the owner gate (line 6634) tests ran, 18 ok expected
+SURVIVED        release_spare runs regardless of HOT (line 6633) tests ran, 18 ok expected
+KILLED-RUNTIME  release_spare never reaches drop_spare (line 6636) 5 test(s) failed: uc09_drop_returns_the_spare_address, uc09_release_clears_a_parked_spare, uc09_release_returns_the_spare_address_to_the_stack, uc09_teardown_returns_the_spare_address, uc09_teardown_twice_is_safe_after_the_drain
+KILLED-RUNTIME  drop_spare clears the field but keeps the address (line 6042) 3 test(s) failed: uc09_drop_returns_the_spare_address, uc09_release_returns_the_spare_address_to_the_stack, uc09_teardown_returns_the_spare_address
+KILLED-RUNTIME  drop_spare forgets to reset the field (line 6043) 3 test(s) failed: uc09_release_clears_a_parked_spare, uc09_release_returns_the_spare_address_to_the_stack, uc09_teardown_twice_is_safe_after_the_drain
+SURVIVED        drop_spare releases an empty spare too (line 6038) tests ran, 18 ok expected
+KILLED-RUNTIME  Drop never calls teardown (line 7576) 1 test(s) failed: uc09_drop_returns_the_spare_address
+
+killed=15 survived=3 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=15 SURVIVED=3
+profile: test(dev)
+baseline: SURVIVED (tests ran, 18 ok)

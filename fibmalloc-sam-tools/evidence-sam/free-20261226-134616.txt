@@ -1,0 +1,88 @@
+round: free
+runner: cargo test -p fibmalloc-core --lib -- release_ pop_
+profile: test(dev)
+filters: 2
+total: 35
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/src/arena_test.rs git abf507416d99de57c428a3c87a0c74d0b39fe9ca
+source: fibmalloc-core/src/tree_test.rs git 7394be3ba0605836543a40e1e7059a31d0bd0917
+verdict	owner guard dropped	KILLED-RUNTIME	release
+verdict	owner guard always refuses	KILLED-RUNTIME	release
+verdict	direct liveness dropped	KILLED-RUNTIME	release
+verdict	direct base check dropped	KILLED-RUNTIME	release
+verdict	run_at refusal panics	KILLED-RUNTIME	release
+verdict	slot liveness dropped	KILLED-RUNTIME	release
+verdict	slot index sign dropped	KILLED-RUNTIME	release
+verdict	size source flipped	SURVIVED	release
+verdict	hot hint kept	KILLED-RUNTIME	release
+verdict	scrub value dropped	SURVIVED	release
+verdict	persistent early return	KILLED-RUNTIME	release
+verdict	retire arm dropped	KILLED-RUNTIME	release
+verdict	retire arm ignores frozen	KILLED-RUNTIME	release
+verdict	frozen drop dropped	KILLED-RUNTIME	release
+verdict	cap bound dropped	KILLED-RUNTIME	release
+verdict	bin guard dropped	KILLED-RUNTIME	release
+verdict	bin guard off by one	KILLED-RUNTIME	release
+verdict	temporal key always class	KILLED-RUNTIME	release
+verdict	purge trigger inverted	KILLED-RUNTIME	release
+verdict	classed arm taken for whole runs	KILLED-RUNTIME	release
+verdict	vacant set skipped	KILLED-RUNTIME	release
+verdict	vacant overlap released	KILLED-RUNTIME	release
+verdict	relist guard dropped	KILLED-RUNTIME	release
+verdict	full-quarantine trigger dropped	KILLED-RUNTIME	release
+verdict	park tier bound	KILLED-RUNTIME	release
+verdict	park limit off by one	KILLED-RUNTIME	release
+verdict	park refusal released	KILLED-RUNTIME	release
+verdict	huge tombstone dropped	SURVIVED	release
+verdict	quarantine frozen guard dropped	KILLED-RUNTIME	release
+verdict	pop null is failure	KILLED-RUNTIME	pop
+verdict	ts_pop null is success	KILLED-RUNTIME	ts_pop
+verdict	pop null guard dropped	KILLED-RUNTIME	pop
+verdict	ts_pop null guard dropped	SURVIVED	ts_pop
+verdict	pop retire flag flipped	KILLED-RUNTIME	pop
+verdict	ts_pop retire flag flipped	KILLED-RUNTIME	ts_pop
+
+KILLED-RUNTIME  owner guard dropped (line 5194) 1 test(s) failed: arena::arena_test::release_refuses_a_region_owned_by_another_arena
+KILLED-RUNTIME  owner guard always refuses (line 5194) 30 test(s) failed: arena::arena_test::hot_pop_accepts_only_the_outstanding_slot, arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache, arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it, arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours, arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup, arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key, arena::arena_test::release_clears_the_temporal_memo_only_for_the_pointer_it_records, arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant, arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it, arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it, arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it, arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class, arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot, arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free, arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it, arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window, arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to, arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots, arena::arena_test::release_refuses_a_cache_bin_outside_the_array, arena::arena_test::release_refuses_a_region_owned_by_another_arena, arena::arena_test::release_refuses_an_interior_pointer_into_a_direct, arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry, arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit, arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one, arena::arena_test::release_retiring_a_whole_grant_quarantines_it, arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it, arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it, arena::arena_test::ts_pop_retires_an_owned_grant_and_rejects_a_foreign_pointer
+KILLED-RUNTIME  direct liveness dropped (line 5221) 2 test(s) failed: arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache, arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free
+KILLED-RUNTIME  direct base check dropped (line 5221) 1 test(s) failed: arena::arena_test::release_refuses_an_interior_pointer_into_a_direct
+KILLED-RUNTIME  run_at refusal panics (line 5229) 1 test(s) failed: arena::arena_test::pop_known_reuses_the_known_region_and_refuses_a_second_free
+KILLED-RUNTIME  slot liveness dropped (line 5235) 4 test(s) failed: arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::pop_returns_an_owned_grant_and_reports_it_back_as_not_ours, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot, arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots
+KILLED-RUNTIME  slot index sign dropped (line 5235) 1 test(s) failed: arena::arena_test::release_refuses_an_interior_offset_within_a_classed_run
+SURVIVED        size source flipped (line 5243) tests ran, 58 ok expected
+KILLED-RUNTIME  hot hint kept (line 5254) 2 test(s) failed: arena::arena_test::pop_after_hot_pop_is_refused_before_the_hot_clear, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot
+SURVIVED        scrub value dropped (line 5263) tests ran, 58 ok expected
+KILLED-RUNTIME  persistent early return (line 5284) 9 test(s) failed: arena::arena_test::pop_known_on_a_direct_grant_lands_in_direct_cache, arena::arena_test::release_accepts_a_pre_resolved_region_and_skips_the_lookup, arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it, arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it, arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it, arena::arena_test::release_of_a_short_claim_frees_the_whole_grant_anyway, arena::arena_test::release_on_a_direct_grant_caches_it_and_refuses_a_second_free, arena::arena_test::release_refuses_a_cache_bin_outside_the_array, arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one
+KILLED-RUNTIME  retire arm dropped (line 5289) 1 test(s) failed: arena::arena_test::release_retiring_a_direct_parks_it_aside_and_displaces_the_previous_one
+KILLED-RUNTIME  retire arm ignores frozen (line 5289) 1 test(s) failed: arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it
+KILLED-RUNTIME  frozen drop dropped (line 5301) 2 test(s) failed: arena::arena_test::release_drops_a_frozen_direct_instead_of_caching_it, arena::arena_test::release_drops_a_frozen_retiring_direct_rather_than_parking_it
+KILLED-RUNTIME  cap bound dropped (line 5301) 1 test(s) failed: arena::arena_test::release_drops_an_over_cap_direct_instead_of_caching_it
+KILLED-RUNTIME  bin guard dropped (line 5307) 1 test(s) failed: arena::arena_test::release_refuses_a_cache_bin_outside_the_array
+KILLED-RUNTIME  bin guard off by one (line 5307) 1 test(s) failed: arena::arena_test::release_refuses_a_cache_bin_outside_the_array
+KILLED-RUNTIME  temporal key always class (line 5368) 1 test(s) failed: arena::arena_test::release_clears_an_unclassed_temporal_memo_by_its_rank_key
+KILLED-RUNTIME  purge trigger inverted (line 5382) 12 test(s) failed: arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it, arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot, arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it, arena::arena_test::release_purges_when_clearing_the_slot_empties_the_window, arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to, arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots, arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry, arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit, arena::arena_test::release_retiring_a_whole_grant_quarantines_it, arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it, arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it
+KILLED-RUNTIME  classed arm taken for whole runs (line 5393) 5 test(s) failed: arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot, arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it, arena::arena_test::release_quarantines_a_huge_whole_grant_without_being_asked_to, arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit
+KILLED-RUNTIME  vacant set skipped (line 5441) 1 test(s) failed: arena::arena_test::release_makes_an_idle_classed_run_the_vacant_entry_for_its_class
+KILLED-RUNTIME  vacant overlap released (line 5434) 1 test(s) failed: arena::arena_test::release_releases_a_classed_run_that_duplicates_its_class_vacant_entry
+KILLED-RUNTIME  relist guard dropped (line 5447) 1 test(s) failed: arena::arena_test::release_re_lists_a_classed_run_that_still_has_live_slots
+KILLED-RUNTIME  full-quarantine trigger dropped (line 5415) 1 test(s) failed: arena::arena_test::release_retiring_every_slot_of_a_classed_run_quarantines_it
+KILLED-RUNTIME  park tier bound (line 5473) 1 test(s) failed: arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it
+KILLED-RUNTIME  park limit off by one (line 5483) 1 test(s) failed: arena::arena_test::release_releases_instead_of_parking_when_the_rank_is_at_the_limit
+KILLED-RUNTIME  park refusal released (line 5490) 3 test(s) failed: arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it, arena::arena_test::release_of_a_whole_grant_parks_the_run_and_invalidates_the_hot_slot, arena::arena_test::release_parks_a_large_whole_grant_rather_than_quarantining_it
+SURVIVED        huge tombstone dropped (line 5509) tests ran, 58 ok expected
+KILLED-RUNTIME  quarantine frozen guard dropped (line 5512) 1 test(s) failed: arena::arena_test::release_does_not_quarantine_a_frozen_retiring_whole_grant
+KILLED-RUNTIME  pop null is failure (line 6962) 1 test(s) failed: arena::arena_test::pop_and_ts_pop_disagree_on_null_in_the_upstream_direction
+KILLED-RUNTIME  ts_pop null is success (line 7011) 1 test(s) failed: arena::arena_test::pop_and_ts_pop_disagree_on_null_in_the_upstream_direction
+KILLED-RUNTIME  pop null guard dropped (line 6962) 1 test(s) failed: arena::arena_test::pop_and_ts_pop_disagree_on_null_in_the_upstream_direction
+SURVIVED        ts_pop null guard dropped (line 7011) tests ran, 58 ok expected
+KILLED-RUNTIME  pop retire flag flipped (line 6966) 1 test(s) failed: arena::arena_test::pop_parks_a_whole_grant_rather_than_quarantining_it
+KILLED-RUNTIME  ts_pop retire flag flipped (line 7014) 1 test(s) failed: arena::arena_test::ts_pop_quarantines_a_whole_grant_rather_than_parking_it
+
+killed=31 survived=4 bad=0 skipped=0 restored=yes
+equivalences asserted: 4
+kill paths: KILLED-RUNTIME=31 SURVIVED=4
+profile: test(dev)
+baseline: SURVIVED (tests ran, 58 ok)

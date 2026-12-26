@@ -1,0 +1,78 @@
+round: usage-scenario
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc06_usage_sam -- uc06_reported_usage_is_the_published_capacity
+total: 27
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/tests/uc06_usage_sam.rs git a524b53b45eeb008aa6f5522e69dee0f7c27a6f4
+verdict	report returns pages, not bytes	KILLED-RUNTIME	total_usage
+verdict	report answers the buffer	KILLED-RUNTIME	total_usage
+verdict	class table swaps two slots	SURVIVED	tuoc
+verdict	class report answers every request	SURVIVED	tuoc
+verdict	class report ignores position and reads tier zero	KILLED-RUNTIME	tuoc
+verdict	class report returns the footprint for a listed class	KILLED-RUNTIME	tuoc
+verdict	class report answers zero for every class	KILLED-RUNTIME	tuoc
+verdict	class report clears the slot it named	SURVIVED	tuoc
+verdict	buffer answers in pages, not bytes	KILLED-RUNTIME	avail
+verdict	buffer answers the footprint	KILLED-RUNTIME	avail
+verdict	every pointer reads as ours	KILLED-RUNTIME	soa
+verdict	size_of_alloc answers any region	KILLED-RUNTIME	soa
+verdict	interior answers like a boundary	KILLED-RUNTIME	ext
+verdict	window lookup rounds the address down a page	SURVIVED	run_at
+verdict	direct extent answers the mapping, not the grant	KILLED-RUNTIME	ext
+verdict	extent answers for an unclaimed slot	KILLED-RUNTIME	ext
+verdict	wrapper is not a forward	SURVIVED	shared
+verdict	present follows extent	KILLED-RUNTIME	present
+verdict	valid answers present	KILLED-RUNTIME	isvalid
+verdict	provenance skips the owner test	KILLED-RUNTIME	prov
+verdict	small-grant tier charge skipped	KILLED-RUNTIME	new_small
+verdict	whole-grant tier charge uses slot one	SURVIVED	whole
+verdict	footprint double-charged on a dedicated grant	KILLED-RUNTIME	dedicated
+verdict	dedicated grant skipped the tier-4 slot	KILLED-RUNTIME	dedicated
+verdict	footprint never released	KILLED-RUNTIME	drop_direct
+verdict	tier-4 slot never released	SURVIVED	drop_direct
+verdict	release subtracted the reservation	SURVIVED	drop_direct
+
+KILLED-RUNTIME  report returns pages, not bytes (line 6184) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  report answers the buffer (line 6184) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        class table swaps two slots (line 6204) tests ran, 1 ok GAP
+SURVIVED        class report answers every request (line 6209) tests ran, 1 ok GAP
+KILLED-RUNTIME  class report ignores position and reads tier zero (line 6211) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  class report returns the footprint for a listed class (line 6211) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  class report answers zero for every class (line 6211) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        class report clears the slot it named (line 6211) tests ran, 1 ok GAP
+KILLED-RUNTIME  buffer answers in pages, not bytes (line 6223) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  buffer answers the footprint (line 6223) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  every pointer reads as ours (line 6117) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  size_of_alloc answers any region (line 6125) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  interior answers like a boundary (line 4835) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        window lookup rounds the address down a page (line 4725) tests ran, 1 ok expected
+KILLED-RUNTIME  direct extent answers the mapping, not the grant (line 4823) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  extent answers for an unclaimed slot (line 4841) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        wrapper is not a forward (line 6137) tests ran, 1 ok GAP
+KILLED-RUNTIME  present follows extent (line 6147) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  valid answers present (line 6155) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  provenance skips the owner test (line 6172) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  small-grant tier charge skipped (line 3666) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        whole-grant tier charge uses slot one (line 4059) tests ran, 1 ok GAP
+KILLED-RUNTIME  footprint double-charged on a dedicated grant (line 4637) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  dedicated grant skipped the tier-4 slot (line 4638) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+KILLED-RUNTIME  footprint never released (line 4427) 1 test(s) failed: uc06_reported_usage_is_the_published_capacity
+SURVIVED        tier-4 slot never released (line 4430) tests ran, 1 ok GAP
+SURVIVED        release subtracted the reservation (line 4425) tests ran, 1 ok GAP
+
+killed=19 survived=8 bad=0 skipped=0 restored=yes
+equivalences asserted: 1
+kill paths: KILLED-RUNTIME=19 SURVIVED=8
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
+needs attention:
+  GAP class table swaps two slots
+  GAP class report answers every request
+  GAP class report clears the slot it named
+  GAP wrapper is not a forward
+  GAP whole-grant tier charge uses slot one
+  GAP tier-4 slot never released
+  GAP release subtracted the reservation

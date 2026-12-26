@@ -1,0 +1,41 @@
+round: resize
+runner: cargo test -p fibmalloc-core --lib -- resize_
+profile: test(dev)
+filters: 1
+total: 12
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/src/arena_test.rs git abf507416d99de57c428a3c87a0c74d0b39fe9ca
+verdict	null arm: wrong size requested	KILLED-RUNTIME	resize
+verdict	foreign arm: guard dropped	KILLED-RUNTIME	resize
+verdict	zero-size arm: guard dropped	KILLED-RUNTIME	resize
+verdict	zero-size arm: extent is n not 0	SURVIVED	resize
+verdict	shrink arm: no return	KILLED-RUNTIME	resize
+verdict	copy: bound ignores the new size	SURVIVED	resize
+verdict	grow: original released at n	SURVIVED	resize
+verdict	copy: bound is keep alone	KILLED-RUNTIME	resize
+verdict	shrink: n < old	KILLED-RUNTIME	resize
+verdict	outer: guard held across push	KILLED-COMPILE	resize
+verdict	grow: null fresh unchecked	KILLED-RUNTIME	resize
+verdict	grow: off-by-one request	KILLED-RUNTIME	resize
+
+KILLED-RUNTIME  null arm: wrong size requested (line 7144) 1 test(s) failed: arena::arena_test::resize_null_is_a_plain_allocation_that_boots_the_arena
+KILLED-RUNTIME  foreign arm: guard dropped (line 7155) 2 test(s) failed: arena::arena_test::resize_foreign_pointer_is_refused_and_its_owner_is_untouched, arena::arena_test::resize_interior_pointer_is_refused_rather_than_freed
+KILLED-RUNTIME  zero-size arm: guard dropped (line 7161) 2 test(s) failed: arena::arena_test::resize_leaves_no_owner_on_any_arm_and_reenters_cleanly, arena::arena_test::resize_to_zero_frees_the_block_and_reports_null
+SURVIVED        zero-size arm: extent is n not 0 (line 7162) tests ran, 16 ok expected
+KILLED-RUNTIME  shrink arm: no return (line 7180) 4 test(s) failed: arena::arena_test::resize_at_exact_old_takes_the_in_place_arm_and_does_not_move, arena::arena_test::resize_leaves_no_owner_on_any_arm_and_reenters_cleanly, arena::arena_test::resize_shrink_is_in_place_and_leaves_the_reported_extent_alone, arena::arena_test::resize_shrink_with_default_keep_promises_the_whole_survivor
+SURVIVED        copy: bound ignores the new size (line 7192) tests ran, 16 ok expected
+SURVIVED        grow: original released at n (line 7217) tests ran, 16 ok expected
+KILLED-RUNTIME  copy: bound is keep alone (line 7192) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  shrink: n < old (line 7170) 1 test(s) failed: arena::arena_test::resize_at_exact_old_takes_the_in_place_arm_and_does_not_move
+KILLED-COMPILE  outer: guard held across push (line 7184) error[E0499]; error[E0499] (type system refuses the edit)
+KILLED-RUNTIME  grow: null fresh unchecked (line 7188) 1 test(s) failed: arena::arena_test::resize_grow_past_the_harden_ceiling_reports_null_and_leaves_the_grant
+KILLED-RUNTIME  grow: off-by-one request (line 7186) 1 test(s) failed: arena::arena_test::resize_grow_by_one_past_a_full_grant_rounds_up_not_down
+
+killed=9 survived=3 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=8 KILLED-COMPILE=1 SURVIVED=3
+profile: test(dev)
+baseline: SURVIVED (tests ran, 16 ok)

@@ -1,0 +1,40 @@
+round: prewarm-matrix
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc13_prewarm_matrix_sam -- c01_boot_provisions_initial_windows_and_the_memo_is_idempotent c02_the_demand_loop_advances_the_cursor_to_classes_even_at_zero_demand c03_the_per_class_reset_leaves_hint_filled_at_zero c04_boot_arms_reserve_run_to_pre_touch_a_standby c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state c06_boot_returns_true_and_provisions_exactly_the_bound
+total: 12
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/tests/uc13_prewarm_matrix_sam.rs git 72b5a9657ecd4e40ff94488bd0ccb66c210cd4eb
+verdict	boot skips the owner gate	SURVIVED	boot
+verdict	boot ignores the memo flag	KILLED-RUNTIME	boot
+verdict	boot forgets to set the memo	KILLED-RUNTIME	boot
+verdict	provisioning loop bound is one too high	KILLED-RUNTIME	boot
+verdict	provisioning loop never runs	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too high	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too low	KILLED-RUNTIME	boot
+verdict	demand loop skips the per-class hint_filled reset	SURVIVED	boot
+verdict	demand read indexes the wrong class	SURVIVED	boot
+verdict	advance_window arm dropped	KILLED-RUNTIME	reserve
+verdict	allocate skips the auto-boot call	KILLED-RUNTIME	alloc
+verdict	allocate boots only when already provisioned	KILLED-RUNTIME	alloc
+
+SURVIVED        boot skips the owner gate (line 6456) tests ran, 6 ok expected
+KILLED-RUNTIME  boot ignores the memo flag (line 6459) 1 test(s) failed: c03_the_per_class_reset_leaves_hint_filled_at_zero
+KILLED-RUNTIME  boot forgets to set the memo (line 6490) 3 test(s) failed: c01_boot_provisions_initial_windows_and_the_memo_is_idempotent, c03_the_per_class_reset_leaves_hint_filled_at_zero, c04_boot_arms_reserve_run_to_pre_touch_a_standby
+KILLED-RUNTIME  provisioning loop bound is one too high (line 6464) 3 test(s) failed: c01_boot_provisions_initial_windows_and_the_memo_is_idempotent, c04_boot_arms_reserve_run_to_pre_touch_a_standby, c06_boot_returns_true_and_provisions_exactly_the_bound
+KILLED-RUNTIME  provisioning loop never runs (line 6464) 2 test(s) failed: c01_boot_provisions_initial_windows_and_the_memo_is_idempotent, c06_boot_returns_true_and_provisions_exactly_the_bound
+KILLED-RUNTIME  demand loop bound is one too high (line 6471) 6 test(s) failed: c01_boot_provisions_initial_windows_and_the_memo_is_idempotent, c02_the_demand_loop_advances_the_cursor_to_classes_even_at_zero_demand, c03_the_per_class_reset_leaves_hint_filled_at_zero, c04_boot_arms_reserve_run_to_pre_touch_a_standby, c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state, c06_boot_returns_true_and_provisions_exactly_the_bound
+KILLED-RUNTIME  demand loop bound is one too low (line 6471) 1 test(s) failed: c02_the_demand_loop_advances_the_cursor_to_classes_even_at_zero_demand
+SURVIVED        demand loop skips the per-class hint_filled reset (line 6486) tests ran, 6 ok expected
+SURVIVED        demand read indexes the wrong class (line 6472) tests ran, 6 ok expected
+KILLED-RUNTIME  advance_window arm dropped (line 3148) 1 test(s) failed: c04_boot_arms_reserve_run_to_pre_touch_a_standby
+KILLED-RUNTIME  allocate skips the auto-boot call (line 6573) 1 test(s) failed: c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state
+KILLED-RUNTIME  allocate boots only when already provisioned (line 6573) 1 test(s) failed: c05_allocate_boots_on_demand_and_the_arena_reaches_the_same_state
+
+killed=9 survived=3 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=9 SURVIVED=3
+profile: test(dev)
+baseline: SURVIVED (tests ran, 6 ok)

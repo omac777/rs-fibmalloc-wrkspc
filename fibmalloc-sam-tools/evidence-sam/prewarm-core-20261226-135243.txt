@@ -1,0 +1,42 @@
+round: prewarm-core
+profile: test(dev)
+cargo: test -p fibmalloc-core --lib -- boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end reserve_run_advances_the_window_only_when_provisioned allocate_refuses_zero_and_oversize_before_it_boots allocate_tier_boundaries_are_exclusive_then_inclusive
+total: 12
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/src/arena_test.rs git abf507416d99de57c428a3c87a0c74d0b39fe9ca
+verdict	boot skips the owner gate	SURVIVED	boot
+verdict	boot ignores the memo flag	SURVIVED	boot
+verdict	boot forgets to set the memo	KILLED-RUNTIME	boot
+verdict	provisioning loop bound is one too high	KILLED-RUNTIME	boot
+verdict	provisioning loop never runs	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too high	KILLED-RUNTIME	boot
+verdict	demand loop bound is one too low	KILLED-RUNTIME	boot
+verdict	demand loop skips the per-class hint_filled reset	SURVIVED	boot
+verdict	demand read indexes the wrong class	SURVIVED	boot
+verdict	advance_window arm dropped	KILLED-RUNTIME	reserve
+verdict	allocate skips the auto-boot call	KILLED-RUNTIME	alloc
+verdict	allocate boots only when already provisioned	KILLED-RUNTIME	alloc
+
+SURVIVED        boot skips the owner gate (line 6456) tests ran, 4 ok expected
+SURVIVED        boot ignores the memo flag (line 6459) tests ran, 4 ok GAP
+KILLED-RUNTIME  boot forgets to set the memo (line 6490) 2 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots, arena::arena_test::boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end
+KILLED-RUNTIME  provisioning loop bound is one too high (line 6464) 3 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots, arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive, arena::arena_test::boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end
+KILLED-RUNTIME  provisioning loop never runs (line 6464) 3 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots, arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive, arena::arena_test::boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end
+KILLED-RUNTIME  demand loop bound is one too high (line 6471) 3 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots, arena::arena_test::allocate_tier_boundaries_are_exclusive_then_inclusive, arena::arena_test::boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end
+KILLED-RUNTIME  demand loop bound is one too low (line 6471) 1 test(s) failed: arena::arena_test::boot_provisions_one_window_and_leaves_the_demand_loop_at_the_end
+SURVIVED        demand loop skips the per-class hint_filled reset (line 6486) tests ran, 4 ok expected
+SURVIVED        demand read indexes the wrong class (line 6472) tests ran, 4 ok expected
+KILLED-RUNTIME  advance_window arm dropped (line 3148) 1 test(s) failed: arena::arena_test::reserve_run_advances_the_window_only_when_provisioned
+KILLED-RUNTIME  allocate skips the auto-boot call (line 6573) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+KILLED-RUNTIME  allocate boots only when already provisioned (line 6573) 1 test(s) failed: arena::arena_test::allocate_refuses_zero_and_oversize_before_it_boots
+
+killed=8 survived=4 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+kill paths: KILLED-RUNTIME=8 SURVIVED=4
+profile: test(dev)
+baseline: SURVIVED (tests ran, 4 ok)
+needs attention:
+  GAP boot ignores the memo flag

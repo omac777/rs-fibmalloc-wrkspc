@@ -1,0 +1,27 @@
+round: zeroed
+runner: cargo test -p fibmalloc-core --lib -- push_zeroed_
+profile: test(dev)
+filters: 1
+total: 5
+masked: 0
+tree: submodule 8f30c1b754b350ecd85b3c76e0341f907e629e45
+tree: workspace 1a7b4e6a765c6641bf12e70af4f6d8663bcf6ce7
+source: fibmalloc-core/src/arena.rs git 2b959a3ab1f6752107a353b0519653aecfa24c06
+source: fibmalloc-core/src/arena_test.rs git abf507416d99de57c428a3c87a0c74d0b39fe9ca
+verdict	grant not cleared	KILLED-RUNTIME	push_zeroed
+verdict	clear the request not the grant	KILLED-RUNTIME	push_zeroed
+verdict	clear half the grant	KILLED-RUNTIME	push_zeroed
+verdict	grant source returns empty	KILLED-RUNTIME	push_zeroed
+verdict	null guard dropped	KILLED-RUNTIME	push_zeroed
+
+KILLED-RUNTIME  grant not cleared (line 7565) 1 test(s) failed: arena::arena_test::push_zeroed_commits_the_whole_grant_not_just_the_request
+KILLED-RUNTIME  clear the request not the grant (line 7565) 1 test(s) failed: arena::arena_test::push_zeroed_commits_the_whole_grant_not_just_the_request
+KILLED-RUNTIME  clear half the grant (line 7565) 1 test(s) failed: arena::arena_test::push_zeroed_commits_the_whole_grant_not_just_the_request
+KILLED-RUNTIME  grant source returns empty (line 7538) 1 test(s) failed: arena::arena_test::push_zeroed_commits_the_whole_grant_not_just_the_request
+KILLED-RUNTIME  null guard dropped (line 7548) test process aborted (null/UB dereference or panic)
+
+killed=5 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: KILLED-RUNTIME=5
+profile: test(dev)
+baseline: SURVIVED (tests ran, 1 ok)
