@@ -330,28 +330,28 @@ mod tests {
         assert_eq!(
             per_table,
             vec![
-                ("batch-core", 3, 0),
-                ("batch-scenario", 6, 0),
-                ("batch-matrix", 5, 0),
-                ("batch-facade", 4, 0),
+                ("batch-core", 2, 0),
+                ("batch-scenario", 7, 0),
+                ("batch-matrix", 6, 0),
+                ("batch-facade", 5, 0),
             ],
-            "core: the rank bound, the whole-tier bound, and the class index (all unreachable/unasked at the unit \
-             battery); scenario: the three hot-arm statements plus the route, the class index, and the rank bound; \
-             matrix: the hot-arm statements, plus the rank and bound claims; facade: the two guards, the forward, \
-             and the route swap"
+            "core: the rank bound and the whole-tier bound (a shipped-profile equivalence); scenario: the three \
+             hot-arm statements plus the route, the class index, the rank bound, and the whole-tier bound; matrix: \
+             the hot-arm statements, the whole-tier bound, and the rank bound; facade: the two guards, the forward, \
+             the route swap, and the zero-forced guard-ordering equivalence"
         );
         let equiv: usize = per_table.iter().map(|(_, e, _)| e).sum();
-        assert_eq!(equiv, 18, "eighteen swept equivalence rows");
+        assert_eq!(equiv, 20, "twenty swept equivalence rows");
         let runtime: usize = batch::all()
             .iter()
             .map(|r| r.mutants.len() - Mutant::count_equiv(r.mutants))
             .sum();
-        assert_eq!(runtime, 34, "thirty-four runtime expectations");
+        assert_eq!(runtime, 32, "thirty-two runtime expectations");
         assert_eq!(
             batch::BATCH_CORE_MUTANTS.len() - Mutant::count_equiv(batch::BATCH_CORE_MUTANTS),
-            11,
-            "eleven unit-battery kills: the hot-arm statements are live in the unit battery, which is the row's \
-             asymmetry against the integration tables"
+            12,
+            "twelve unit-battery kills: the hot-arm statements and the class-table index are live in the unit \
+             battery, which is the row's asymmetry against the integration tables"
         );
 
         // Which edits are the same claim at different reaches, and which diverge. `cached-slot route removed` is a
@@ -376,11 +376,11 @@ mod tests {
                 "class table index granularity halved",
                 "reuse arm forgets to release the slot",
                 "reuse window flipped",
-                "spill on the too-big request dropped",
-                "whole-tier bound one rung short"
+                "spill on the too-big request dropped"
             ],
-            "the only edits allowed to carry different labels per battery are the six reach-driven ones the module \
-             header documents, and this list is sorted so a new divergence is a visible change"
+            "the only edits allowed to carry different labels per battery are the five reach-driven ones the module \
+             header documents, and this list is sorted so a new divergence is a visible change. `whole-tier bound one \
+             rung short` left this set when the profile premise made it an equivalence at all three reaches."
         );
         // The core/scenario/matrix tables carry identical edit sets: the row's claim is that the *same* fourteen
         // mechanism edits were judged at three reaches, so a table that quietly grew its own private edit would
@@ -848,13 +848,13 @@ mod tests {
         // The filter lists are the sizes the row's claims are written against.
         assert_eq!(batch::BATCH_MATRIX_FILTERS.len(), 9);
         assert_eq!(batch::BATCH_FACADE_FILTERS.len(), 10);
-        assert_eq!(batch::BATCH_CORE_FILTERS.len(), 8);
+        assert_eq!(batch::BATCH_CORE_FILTERS.len(), 9);
         assert_eq!(batch::BATCH_SCENARIO_FILTERS.len(), 1);
-        // And the unit battery's eight tests are distinct names, so no filter stands for two cells.
+        // And the unit battery's nine tests are distinct names, so no filter stands for two cells.
         let names: BTreeSet<&str> = batch::BATCH_CORE_FILTERS.iter().copied().collect();
-        assert_eq!(names.len(), 8, "core filters must be distinct");
+        assert_eq!(names.len(), 9, "core filters must be distinct");
         let total_filters: usize = batch::all().iter().map(|r| r.filters.len()).sum::<usize>();
-        assert_eq!(total_filters, 28, "8 unit + 1 scenario + 9 matrix + 10 facade");
+        assert_eq!(total_filters, 29, "9 unit + 1 scenario + 9 matrix + 10 facade");
     }
 
     /// No `[compile]` label in this row. Row 7's live sweep found eight compile claims where every edit built,
@@ -989,6 +989,25 @@ mod tests {
             "the laundering arm's const-falseness is the premise of the runtime witness"
         );
         assert!(arena.contains("push: launder(n) is unported and LAUNDER is pinned false"));
+        // 4b. The whole-tier bound, now a profile-wide equivalence at every reach: with `FIB_DIAGNOSTIC == 0`
+        // the tier arm this edit narrows and `allocate`'s direct-limit arm coincide at `FIB_DIRECT_LIMIT`, so a
+        // request the narrowed arm declines is answered identically by the fall-through. Both premises re-read
+        // from the committed config and source: the constant's value, and `allocate`'s bound expressed as
+        // `FIB_DIRECT_LIMIT - FIB_DIAGNOSTIC` inside its own body (the file has the same expression in
+        // `temporal_key`, which is why the check is scoped to the function).
+        assert!(cfg.contains("pub const FIB_DIAGNOSTIC: usize = if DOCTOR { HDR_OFFSET } else { 0 };"));
+        assert!(cfg.contains("assert_eq!(FIB_DIAGNOSTIC, 0);"), "config's own unit test pins the shipped value");
+        {
+            let alloc_start = arena
+                .find("pub fn allocate(&mut self, n: usize) -> Chunk {")
+                .expect("allocate's body");
+            let alloc_body = &arena[alloc_start..];
+            assert!(
+                alloc_body.contains("} else if n <= crate::config::FIB_DIRECT_LIMIT - crate::config::FIB_DIAGNOSTIC {"),
+                "allocate's direct arm is bounded by the same limit minus the diagnostic, which is what makes the \
+                 tier fall-through answer identically when FIB_DIAGNOSTIC == 0"
+            );
+        }
         // 5. The facade guards, and the two answers that make them pass-throughs.
         assert_eq!(
             facade.matches("if size == 0 {").count(),
@@ -996,6 +1015,11 @@ mod tests {
             "balloc_in's zero guard is the file's only size==0 test"
         );
         assert!(facade.contains("    if size == 0 {\n        return Chunk::EMPTY;\n    }"));
+        assert!(
+            facade.contains("    if size == 0 {\n        return Chunk::EMPTY;\n    }\n    let c = arena.push(size);"),
+            "balloc_in's zero guard returns before the push line the size.max(1) edit mutates, which is the \
+             order premise of the zero-forced equivalence"
+        );
         assert!(
             arena.contains("        if n == 0 {\n            return Chunk::EMPTY;\n        }"),
             "allocate's zero arm is what makes dropping balloc_in's guard an equivalence"
@@ -1041,8 +1065,9 @@ mod tests {
                     text.matches(banned).count(),
                     0,
                     "{name} must not mention {banned}: arming the hot slot or filling a magazine is the only way \
-                     an integration battery could make the hot-arm statements live, and the six scenario / five \
-                     matrix `[equiv]` labels rest on it not happening"
+                     an integration battery could make the hot-arm statements live, and the hot-arm and route \
+                     `[equiv]` labels rest on it not happening (the whole-tier and rank equivalences rest on \
+                     separate premises, not this one)"
                 );
             }
             // And no private state access at all: these batteries are integration tests, so `arena.state` is not
@@ -1055,18 +1080,21 @@ mod tests {
                 "{name} must exercise the arena directly"
             );
         }
-        // The core unit battery *does* reach the arm-writer, which is what makes the core table's eleven kills
-        // live rather than the same dead code measured three times. Measured: ten call sites, all in
+        // The core unit battery *does* reach the arm-writer, which is what makes the core table's twelve kills
+        // live rather than the same dead code measured three times. Measured: twelve hot_pop call sites, all in
         // `arena_test.rs`, none anywhere else in the tree (checked repo-wide at drafting).
         let unit = read(&root, "fibmalloc-core/src/arena_test.rs");
         let callers: Vec<&str> = unit.lines().filter(|l| l.contains(".hot_pop(")).collect();
-        assert_eq!(callers.len(), 10, "measured: ten hot_pop call sites in the unit battery");
+        assert_eq!(callers.len(), 12, "measured: twelve hot_pop call sites in the unit battery");
         assert!(unit.contains("a.state.hot_pop(w.ptr), \"the whole grant pops through hot\""));
         assert!(unit.contains("a.state.hot_pop(c.ptr)"));
-        // The four tests this row's core filters name are among the ones that reach it: the reuse test arms the
-        // slot, the rank test pops a whole grant through it, and the spill tests exercise the drain.
+        // The tests this row's core filters name are among the ones that reach it: the reuse test arms the slot
+        // and drives push's own spill-then-re-serve round trip (the class-index witness), the cached-slot witness
+        // isolates push's [arena-push-8] spill (the too-big-spill witness), the rank test pops a whole grant
+        // through it, and the spill tests exercise the drain.
         for f in [
             "push_reuses_the_hot_slot_then_spills_to_the_magazine",
+            "push_spills_a_too_big_hot_block_before_serving_a_cached_slot",
             "push_takes_a_parked_whole_run_for_a_rank_request",
             "spill_hot_empties_the_slot_and_clears_hot",
         ] {
@@ -1074,11 +1102,12 @@ mod tests {
         }
         // The batteries call the mechanism directly (core altitude), which is the row's level-1 claim.
         assert!(scenario.contains("a.push(") && matrix.contains("a.push("));
-        // The unit battery's requests, which is the other half of the whole-tier-bound and class-index premises.
-        // The claim is scoped to *the eight tests this round runs*, not to the file: `arena_test.rs` mentions
-        // `FIB_DIRECT_LIMIT` 23 times in tests this row does not filter, so a whole-file count would be the wrong
-        // measure (and a false one). Read per test body instead: none of the eight pushes exactly
-        // `FIB_DIRECT_LIMIT`, and none of them reads the class table.
+        // The unit battery's requests, which is half of the whole-tier-bound premise and the whole of the
+        // class-index *kill* premise. Scoped to *the nine tests this round runs*, not the file: `arena_test.rs`
+        // mentions `FIB_DIRECT_LIMIT` 23 times in tests this row does not filter, so a whole-file count would be
+        // the wrong measure. Read per test body instead: none of the nine pushes exactly `FIB_DIRECT_LIMIT` (so
+        // the tier bound stays an equivalence at this reach), *and* the filtered set does read the class table
+        // (so the index is a kill here, not the equivalence it was mislabelled as before).
         let mut filtered = String::new();
         for f in batch::BATCH_CORE_FILTERS {
             let name = bare(f);
@@ -1093,8 +1122,12 @@ mod tests {
                  become a kill and must be relabelled"
             );
         }
-        assert_eq!(filtered.matches("CLASSES_BY_SIZE").count(), 0, "a filtered test reads the class table, which \
-             is the matrix-only witness the index `[equiv]` rests on");
+        assert!(
+            filtered.matches("CLASSES_BY_SIZE").count() >= 1,
+            "a filtered core test reads the class table (the reuse test drives push's own spill/re-serve, and the \
+             cached-slot witness keys the magazine explicitly), which is exactly why the index is a KILL at this \
+             reach and must not be relabelled `[equiv]` here"
+        );
         // The oversize arm that *is* here asks for one unit past the limit, which the bound admits either way;
         // the measured shape of that request, pinned so the equivalence is about a real code path and not about
         // a battery that never reaches the tier at all.
@@ -1138,11 +1171,13 @@ mod tests {
         let matrix = read(&root, "fibmalloc-core/tests/uc14_batch_matrix_sam.rs");
         let facade = read(&root, "fibmalloc/tests/batch_family_sam.rs");
 
-        // Unit battery: the hot-slot / reuse / spill / magazine witnesses, and the parked-run and zero witnesses.
+        // Unit battery: the hot-slot / reuse / spill / magazine witnesses, the parked-run and zero witnesses, and
+        // the new isolated spill witness that kills `spill on the too-big request dropped` at this reach.
         for w in [
             "push hands back the outstanding hot slot",
             "the new grant became hot",
             "the spilled slot came back from the magazine",
+            "push's [arena-push-8] spill parked c in its magazine",
             "push took the parked run",
             "a zero request is not served",
             "and re-parks",
@@ -1191,7 +1226,13 @@ mod tests {
             assert!(facade.contains(w), "the facade battery no longer contains {w:?}");
         }
         assert!(facade.contains("assert!(!c.ptr.is_null()"), "balloc_in's grant is checked for presence");
-        assert_eq!(facade.matches("fibmalloc::retire_in").count(), 17, "the measured refusal/accept read sites");
+        // The off-grid truncation witness: a 1000-byte request must report the 1024 grant, never the 1000 asked
+        // for. This is the committed assertion that kills `grant truncated to the request` at the facade reach.
+        assert!(
+            facade.contains("assert_eq!(off.len, 1024, \"the grant is rounded up to the capacity, not truncated to the 1000 asked for\")"),
+            "the facade battery no longer contains the off-grid truncation witness"
+        );
+        assert_eq!(facade.matches("fibmalloc::retire_in").count(), 18, "the measured refusal/accept read sites");
     }
 
     /// An `[equiv]` label is a claim about a *specific* battery's blindness, not about the mechanism. So the
@@ -1357,21 +1398,23 @@ mod tests {
                 "{n}: expected a unit kill and two integration equivalences"
             );
         }
-        // 2. The reverse shape: the whole-tier bound is a unit equivalence and an integration kill. Premise: no
-        //    unit test requests exactly FIB_DIRECT_LIMIT; the scenario's third rung and c01's ladder do.
+        // 2. The whole-tier bound is a profile-wide equivalence at every reach: with `FIB_DIAGNOSTIC == 0` the
+        //    tier arm and `allocate`'s direct-limit arm coincide at FIB_DIRECT_LIMIT and drain the same parked list,
+        //    so narrowing the arm moves *which* function answers, never the answer. No battery kills it.
         let m = &by_name["whole-tier bound one rung short"];
         assert_eq!(
             (m.get("batch-core"), m.get("batch-scenario"), m.get("batch-matrix")),
-            (Some(&true), Some(&false), Some(&false)),
-            "the bound goes the other way: invisible to the unit battery, killed at both levels that ask for the \
-             exact limit"
+            (Some(&true), Some(&true), Some(&true)),
+            "the bound is the same equivalence at every reach (a shipped-profile fact, not a battery blind spot)"
         );
-        // 3. The class index: equivalence at the unit and at the scenario, kill only at the matrix census.
+        // 3. The class index: a kill at the unit battery and the matrix census, an equivalence only at the
+        //    scenario (whose requests never consult the shifted index or land on one entry).
         let m = &by_name["class table index granularity halved"];
         assert_eq!(
             (m.get("batch-core"), m.get("batch-scenario"), m.get("batch-matrix")),
-            (Some(&true), Some(&true), Some(&false)),
-            "the class index is the matrix census's own witness"
+            (Some(&false), Some(&true), Some(&false)),
+            "the class index is killed by the unit reuse test and the matrix census, equivalent only at the \
+             scenario"
         );
         // 4. Everything else is claimed live at all three reaches.
         let live_at_all: Vec<&str> = by_name
@@ -1404,11 +1447,74 @@ mod tests {
 
     /// Where a round's measured report lives. Committed rather than scratch: a dashboard number with no report
     /// behind it is exactly what this row was partial for.
+    ///
+    /// The name carries the round (the use case) and a UTC timestamp (so each sweep writes its own file instead
+    /// of clobbering the last one). Reading resolves to the newest such file; a sweep writes a fresh one. This
+    /// way the pre-correction reports and the post-correction reports survive side by side and stay retrievable.
     fn evidence_path(rnd: &str) -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence-sam");
+        // Newest `rnd-YYYYMMDD-HHMMSS.txt` wins; names sort chronologically because every field is zero padded.
+        let mut best: Option<(String, PathBuf)> = None;
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if let Some(rest) = name.strip_suffix(".txt") {
+                    // A timestamped file is `rnd-YYYYMMDD-HHMMSS.txt`. Requiring the leading eight digits (so a
+                    // labelled run like `rnd-PRE-...` is kept on disk but never auto-selected) makes the newest
+                    // the true latest sweep, and the bare legacy `rnd.txt` the fallback only.
+                    if let Some(stamp) = rest.strip_prefix(&format!("{rnd}-")) {
+                        let ts = stamp.as_bytes();
+                        let shaped = ts.len() >= 15
+                            && ts[..8].iter().all(u8::is_ascii_digit)
+                            && ts[8] == b'-'
+                            && ts[9..15].iter().all(u8::is_ascii_digit);
+                        if shaped {
+                            let path = entry.path();
+                            if path.is_file() && best.as_ref().map_or(true, |(b, _)| name > *b) {
+                                best = Some((name, path));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return p;
+        }
+        dir.join(format!("{rnd}.txt"))
+    }
+
+    /// A fresh timestamped path for a sweep's own report, so it never overwrites a previous iteration.
+    fn evidence_write_path(rnd: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("evidence-sam")
-            .join(format!("{rnd}.txt"))
+            .join(format!("{rnd}-{}.txt", utc_stamp()))
     }
+
+    /// UTC `YYYYMMDD-HHMMSS`, from the system clock, with no external crate. Days-since-epoch is split into
+    /// year/month/day with Howard Hinnant's civil_from_days, so the name is chronological under string compare.
+    fn utc_stamp() -> String {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let days = secs.div_euclid(86_400);
+        let sod = secs.rem_euclid(86_400);
+        // civil_from_days (Hinnant): shift epoch to 0000-03-01 so the leap day is last.
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097; // [0, 146096]
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_095) / 365; // [0, 399]
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+        let mp = (5 * doy + 2) / 153; // [0, 11], March = 0
+        let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+        let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+        let y = if m <= 2 { y + 1 } else { y };
+        let (h, mi, s) = (sod / 3600, (sod / 60) % 60, sod % 60);
+        format!("{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}")
+    }
+
 
     /// One recorded round, read back.
     struct RoundEvidence {
@@ -1520,7 +1626,7 @@ mod tests {
             missing.is_empty(),
             "no recorded report for {missing:?}; row 13's breadth claim needs all four sweeps on file. Re-measure \
              with FIBMALLOC_MUTATE_FULL=1 cargo test -p fibmalloc-sam-tools --test mutate_batch_sam -- --exact \
-             tests::batch_<round>_full_sweep_sam, which writes evidence-sam/<round>.txt"
+             tests::batch_<round>_full_sweep_sam, which writes evidence-sam/<round>-<UTC timestamp>.txt"
         );
 
         let mut gaps: Vec<String> = Vec::new();
@@ -1595,8 +1701,8 @@ mod tests {
             lines.join("\n")
         );
         // The row's shape, from the reports: eighteen edits killed, six no battery can kill.
-        assert_eq!(killed_edits, 18, "edit-level kills: {}", lines.join("\n"));
-        assert_eq!(equiv_edits, 6, "edits no battery can kill, and that is the measured answer");
+        assert_eq!(killed_edits, 17, "edit-level kills: {}", lines.join("\n"));
+        assert_eq!(equiv_edits, 7, "edits no battery can kill, and that is the measured answer");
 
         // And the per-battery kill counts, since the dashboard row cites them.
         let kills = |rn: &str| -> usize {
@@ -1606,10 +1712,10 @@ mod tests {
                 .filter(|(_, v, _)| v.starts_with("KILLED"))
                 .count()
         };
-        assert_eq!(kills("batch-core"), 11, "the unit battery's eleven kills");
-        assert_eq!(kills("batch-scenario"), 8, "the level-0 battery's eight");
-        assert_eq!(kills("batch-matrix"), 9, "the level-1 battery's nine");
-        assert_eq!(kills("batch-facade"), 6, "the API battery's six");
+        assert_eq!(kills("batch-core"), 12, "the unit battery's twelve kills");
+        assert_eq!(kills("batch-scenario"), 7, "the level-0 battery's seven");
+        assert_eq!(kills("batch-matrix"), 8, "the level-1 battery's eight");
+        assert_eq!(kills("batch-facade"), 5, "the API battery's five");
     }
 
     /// The reports must be reproducible commands, not prose: the recorded runner carries every filter the round
@@ -1742,7 +1848,7 @@ mod tests {
     }
 
     fn write_evidence(rnd: &str, text: &str) {
-        let p = evidence_path(rnd);
+        let p = evidence_write_path(rnd);
         std::fs::create_dir_all(p.parent().expect("evidence dir")).expect("evidence dir");
         std::fs::write(p, text).expect("evidence written");
     }
