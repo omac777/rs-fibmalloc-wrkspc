@@ -2368,10 +2368,12 @@ mod evidence_test {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "target" | "node_modules" | "evidence-sam" | "docs"
-                )
+                // Skip is by directory *role*, not by a name that happens to exist today. Build trees carry
+                // generated and fixture markdown (`target/doc/**`, `target/.parity-sam/cluster-fixture.md`);
+                // `evidence-sam` holds the reports themselves, whose mutual citations are structural and
+                // checked by the gates rather than as prose; scratch and dot-directories are throwaway.
+                || name.starts_with("target")
+                || matches!(name.as_str(), "node_modules" | "evidence-sam" | "scratch")
             {
                 continue;
             }
