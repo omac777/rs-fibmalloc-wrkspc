@@ -57,6 +57,16 @@ numbers, both read out of the tier assertions rather than guessed:
 
 For comparison, the four backed families: usage 38 edits, prewarm 20, teardown 20, batch 52.
 
+Both totals are re-derivable rather than asserted. The edit counts are
+`rg -c 'Mutant::new'` over each round table. The sweep counts are the `TOTAL`
+constants, which are arithmetic over array lengths, not literals: `mutate_rounds_zeroed`'s `TOTAL`
+is `core*3 + facade + edge*2` and `mutate_rounds_align`'s is `shift*4 + entry`, while
+alloc, free and resize are each a single round so `TOTAL == MUTANTS.len()`. Printed from a
+temporary `--lib` probe: `zeroed=25 align=51 alloc=14 free=35 resize=12 sum=137`. Note that
+`TOTAL` counts mutant-by-battery pairs, so it is much larger than the number of `#[test]`
+sweep entries, which is 14 across the five families; a reader who greps for
+`_full_sweep_sam()` will find 14 and should not conclude 137 is wrong.
+
 ## Why the tiers do not catch it
 
 `mutate_align_sam.rs:588` and the four siblings named above build a `Report` and then
