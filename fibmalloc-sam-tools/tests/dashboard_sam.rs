@@ -823,9 +823,9 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
 /// A row may not lean on a decision the spec has already settled, and a settled decision may not
 /// stay unsettled in the prose.
 ///
-/// Rows 10 and 14 are open on D3 and D4. That is only honest while the spec still records those as
-/// open. Without this check a ruling would land in one place and the dashboard would keep citing the
-/// decision forever, which is how an open row survives a decision that closed it.
+/// Row 10 is open on D3. That is only honest while the spec still records D3 as open. Without this
+/// check a ruling would land in one place and the dashboard would keep citing the decision forever,
+/// which is how an open row survives a decision that closed it.
 #[test]
 fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
     use std::collections::BTreeSet;

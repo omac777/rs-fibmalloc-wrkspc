@@ -68,8 +68,7 @@ content differs from `HEAD`, and `tree_claim_problems` rejects a dirty sweep out
 a commit at all. One function serves both kinds of gate, so every row that has sweep evidence carries the rule -
 rows 1-6 through the problem-collecting `closure_problems`, rows 7-9, 11, 12 and 13 through `require_report_identity`
 in `require_report_identity_extra`; row 10 has no committed sweep to check, which is its open finding and not a
-gap in this one, and the former row 14 (hardening) was descoped by owner ruling on 2026-12-26 so it is no longer
-tracked at all. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
+gap in this one. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
 and by editing a committed row 1 report
 in place - pointing `alloc-SUPERSEDED-20261226-081431.txt` at a real ancestor commit made every working-copy hash check still
 pass and the gate still fail, naming both files the claim could not support. That closes the last way a header
@@ -151,8 +150,7 @@ the child and the crust rather than by moving a survivor into `equiv`. Its S is 
 `UC-16` is now registered in `API-SPEC-sam.md` and `abi_interpose_sam.rs` is that scenario, judged at the altitude
 the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, and `fibmalloc` does not depend on
 it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the
-round is re-swept. After this row the S cell is absent on row 10 (the descoped hardening row was removed on
-2026-12-26), and B is short on rows 10-12;
+round is re-swept. After this row the S cell is absent on row 10, and B is short on rows 10-12;
 row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
 for real at the crust altitude, not a preload path, which stays row 12's). Its B is now measured rather than
 awaited: `galloc-crust` kills 14 of 18 and `galloc-inherent` kills 13 of 15 at submodule `c330c1c`, with six
