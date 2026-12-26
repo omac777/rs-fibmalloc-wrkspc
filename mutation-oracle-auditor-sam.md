@@ -131,11 +131,23 @@ Never convert an omission into an `[equiv]` to keep the tally tidy.
   and never to a bare `<round>.txt`. Selecting "newest by digits" keeps legacy and labelled
   files readable while a rerun preserves the iteration it is checking. A rerun that destroys
   the prior run makes a corrected label indistinguishable from a lie.
+- The read side is half of this rule, not an implementation detail. Selection must require the
+  strict shape (eight digits, `-`, six digits) so a labelled file such as `<round>-PRE-<stamp>.txt`
+  stays on disk as the record of a superseded run and is never auto-selected as the current
+  evidence. If a checker reads a bare name while the sweep writes a stamped one, the checker goes
+  **green on stale data** instead of red on missing data, which is the worst available failure:
+  silent, plausible, and pointing at a run that no longer describes the table.
+- Unique names stop artifact collisions. They do not stop two sweeps from editing the same source
+  tree. Sweeps that patch and restore files need an exclusive lease on the tree, and it must be the
+  **same** lease path every family already uses; a new per-family lock protects nothing.
 - Keep superseded reports. Rename them with a `-PRE-` label rather than deleting them, so a
   reversal is visible in the trail.
 - Every report states the runner command with **all** filters, the build profile, and that
   the source was restored. A test asserts the recorded runner carries every declared filter
   (`*_evidence_names_the_battery_it_ran`).
+- Record the command under the field name the family already uses, and check which that is before
+  you write prose about it: three tiers in this repo use `cargo:`, one uses `runner: cargo`. Both
+  are correct evidence; calling one format universal is not.
 - A checker parses the committed reports and fails if a verdict contradicts a table label or
   a count drifts (`*_union_closes_the_row_sam`). The dashboard numbers must be derivable
   from artifacts, not from prose.
@@ -182,6 +194,16 @@ sent to a worker:
 
 Recaps and handover summaries are leads, not sources. Treat every identifier in one as unverified until it
 resolves in the tree.
+
+The same discipline applies to your own shell, where the failure looks like success:
+
+- In ripgrep, `-h` is `--help`, not "suppress filenames" (`-I` or `--no-filename` is). A pipeline of
+  `rg -h PAT files | sort -u | wc -l` therefore counts the man page and reports it as a measurement.
+  Seen here once, and memorably: three unrelated families each returned exactly "128 unique", which was
+  the help text's line count. The tell is uniformity across groups that cannot share a number.
+- So a count that is suspiciously round, or identical across unrelated inputs, gets its raw lines
+  printed before it gets asserted. And any search feeding a transformation is run once without the
+  transformation, because the pipeline can be valid while answering a different question.
 
 ## 11. Exit criteria
 

@@ -102,18 +102,14 @@ not from grepping for `fn`, which also counts helper functions and helpers calle
 | `global_allocator_sam` | 9 | 9/9 in 0.21s | `USAGE_ROUTE.filters` | yes, the `cargo:` line of `usage-route.txt` | no |
 | `abi_interpose_sam` | 5 | 5/5 in 0.49s | `ALIGN_ROUTE`, `ALIGN_ABI`, `USAGE_ROUTE`, `USAGE_ABI` filters | yes, the `cargo:` lines of `usage-route.txt` and `usage-abi.txt` | no |
 
-The `cargo:` line is the strongest form of this evidence, since it records the command that ran rather than a
-test's recollection of it. `usage-route.txt` line 3:
+That is the strongest form of this evidence, since it records the command that ran rather than a test's
+recollection of it. `usage-route.txt` line 3:
 
 ```text
 cargo: test -p fibmalloc --test abi_interpose_sam --test global_allocator_sam -- \
        interposed_symbols_serve_a_real_process release_spare_keeps_what_is_live \
        queries_on_std_owned_memory_are_consistent
 ```
-
-First wording of this table said "runner line", which does not exist as a field in the report format. The
-`--list` counts and the `cargo:` citation above are what I re-ran and re-read; they are written here so a
-later reading does not have to re-derive them.
 
 The align rounds are the gap in this table: `align-route` and `align-abi` each declare
 `interposed_symbols_serve_a_real_process` as their only filter, so row 6's crust claim rests on that battery,
@@ -139,6 +135,33 @@ Two of my own numbers here were wrong on the first pass and are corrected: I wro
 from a `fn`-count script, into a commit message that is already pushed. The real counts are 9 and 5. The
 `fn` grep also counts the child-body helpers in `abi_interpose_sam.rs`, which is exactly why a census has to
 ask the test harness what exists.
+
+Field names differ by tier and both forms record the command: `usage`, `teardown` and `prewarm` write
+`cargo: <args>`, while `batch` writes `runner: cargo <args>`. My first pass called this a "runner line" and
+then asserted no such field existed; the first was right about `batch-*.txt` and wrong about `usage-*.txt`.
+Both citations above were re-read from the files.
+
+## Naming rule for new evidence (owner, 2026-12-26)
+
+Every evidence file a sweep writes carries a UTC date-time stamp in its name, so no two runs can overwrite each
+other, and workers running in parallel cannot clobber each other's output. The convention already exists in the
+row 13 tier and new families copy it rather than inventing one (`tests/mutate_batch_sam.rs`):
+
+```text
+evidence_write_path(rnd) = evidence-sam/{rnd}-YYYYMMDD-HHMMSS.txt   // line 1488, stamp from 1496
+```
+
+The read side is half the rule, not an afterthought (`evidence_path`, line 1454): it accepts only the strict
+shape, so `galloc-core-PRE-<stamp>.txt` is kept on disk as the record of a pre-correction run yet never
+auto-selected as the sweep evidence, and newest-timestamp-wins is chronological because every field is zero
+padded. A bare `{rnd}.txt` is a fallback only. For a new family, writing one is an error: a union checker that
+reads the bare name while the sweep writes a stamped one goes green on stale data instead of red on missing
+data.
+
+Unique names cover evidence files. They do not cover the shared source tree, which a sweep edits and restores;
+that needs the lease at `target/mutate-sweep-sam.lock` (batch 1853), and `mutate_align_sam.rs` uses the same
+lease file. Both are required for parallel sweeps: names stop artifact collisions, the lease stops edit
+collisions.
 
 ## Checked and cleared: per-round `GAP` lines are not uncaught mutations
 
