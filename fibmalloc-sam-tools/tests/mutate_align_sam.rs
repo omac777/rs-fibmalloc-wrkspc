@@ -678,8 +678,12 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
 fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Report) -> String {
     let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
     let mut s = format!(
-        "round: {}\nrunner: cargo {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
+        "round: {}\nrunner: {} {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
         r.name,
+        // The program that actually ran, not a literal `cargo`: the Miri round overrides `Runner::program` with
+        // the driver, and a report that printed `cargo test` for a run no cargo performed would fail the gate's
+        // command check on the one tier whose harness is the point of it.
+        runner.program,
         runner.args(&filters).join(" "),
         runner.profile(),
         r.filters.len(),
@@ -1070,7 +1074,7 @@ fn align_evidence_closes_row_6_sam() {
             &runner.pkg,
             runner.lib,
             &runner.extra,
-            &format!("cargo {}", runner.args(&filters).join(" ")),
+            &format!("{} {}", runner.program, runner.args(&filters).join(" ")),
             extra,
         );
         for (n, s, _) in &checked.verdicts {

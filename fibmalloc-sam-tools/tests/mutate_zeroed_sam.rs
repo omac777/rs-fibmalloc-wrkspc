@@ -291,11 +291,45 @@ fn zeroed_rounds_are_not_counted_in_the_generated_catalogue_sam() {
     );
 }
 
+/// The runner each zeroed round is swept with, in one place.
+///
+/// The gate in [`zeroed_evidence_closes_row_5_sam`] has to reconstruct the command string the report recorded,
+/// and if this table and the sweep entry points disagree the gate rejects a report the sweep legitimately wrote.
+/// That is not hypothetical: writing the runners out a second time inside the gate first produced `--lib` where
+/// the sweep had recorded `--test uc10_zeroed_test`, which would have failed row 5 on a clean tree. Deriving
+/// both sides from here means a round can only be swept one way.
+fn runner_for(name: &str) -> mutate::Runner {
+    let mut runner = mutate::Runner::default();
+    match name {
+        // Facade and edge rounds run against the `fibmalloc` crate, not the core lib.
+        "zeroed-facade" => {
+            runner.pkg = "fibmalloc".to_string();
+            runner.lib = false;
+        }
+        "zeroed-edge" => {
+            runner.pkg = "fibmalloc".to_string();
+            runner.lib = false;
+            runner = runner.with_target("uc10_calloc_matrix_sam");
+        }
+        "zeroed-scenario" | "zeroed-width-core" => scenario_only(&mut runner),
+        "zeroed-core-matrix" => core_matrix_only(&mut runner),
+        "zeroed-miri" => {
+            runner.program = miri_driver();
+            runner.pkg = "fibmalloc-core".to_string();
+            runner.lib = false;
+            runner = runner.with_target("uc10_zeroed_miri_sam");
+        }
+        // The core round is the plain `--lib` default.
+        _ => {}
+    }
+    runner
+}
+
 /// The core sweep. Opt-in, and it refuses to run on a tree another sweep owns.
 #[test]
 fn zeroed_core_full_sweep_sam() {
     let r = &zeroed::ZEROED;
-    let mut runner = mutate::Runner::default();
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED.name);
 }
 
@@ -305,11 +339,7 @@ fn zeroed_core_full_sweep_sam() {
 #[test]
 fn zeroed_facade_full_sweep_sam() {
     let r = &zeroed::ZEROED_FACADE;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    };
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_FACADE.name);
 }
 
@@ -324,12 +354,7 @@ fn zeroed_facade_full_sweep_sam() {
 #[test]
 fn zeroed_edge_full_sweep_sam() {
     let r = &zeroed::ZEROED_EDGE;
-    let mut runner = mutate::Runner {
-        pkg: "fibmalloc".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc10_calloc_matrix_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_EDGE.name);
 }
 
@@ -340,9 +365,7 @@ fn zeroed_edge_full_sweep_sam() {
 #[test]
 fn zeroed_scenario_full_sweep_sam() {
     let r = &zeroed::ZEROED_SCENARIO;
-    let mut runner = mutate::Runner::default();
-    // Only the scenario binary, not every target in the package.
-    scenario_only(&mut runner);
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_SCENARIO.name);
 }
 
@@ -351,8 +374,7 @@ fn zeroed_scenario_full_sweep_sam() {
 #[test]
 fn zeroed_width_core_full_sweep_sam() {
     let r = &zeroed::ZEROED_WIDTH_CORE;
-    let mut runner = mutate::Runner::default();
-    scenario_only(&mut runner);
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_WIDTH_CORE.name);
 }
 
@@ -366,8 +388,7 @@ fn zeroed_width_core_full_sweep_sam() {
 #[test]
 fn zeroed_core_matrix_full_sweep_sam() {
     let r = &zeroed::ZEROED_CORE_MATRIX;
-    let mut runner = mutate::Runner::default();
-    core_matrix_only(&mut runner);
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_CORE_MATRIX.name);
 }
 
@@ -382,13 +403,7 @@ fn zeroed_core_matrix_full_sweep_sam() {
 #[test]
 fn zeroed_miri_battery_sam() {
     let r = &zeroed::ZEROED_MIRI;
-    let mut runner = mutate::Runner {
-        program: miri_driver(),
-        pkg: "fibmalloc-core".to_string(),
-        lib: false,
-        ..Default::default()
-    }
-    .with_target("uc10_zeroed_miri_sam");
+    let mut runner = runner_for(r.name);
     sweep_round(r, &mut runner, zeroed::ZEROED_MIRI.name);
 }
 
@@ -704,8 +719,12 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut mutate::Runner, label: &s
 fn evidence_text(r: &'static mutate::Round, runner: &mutate::Runner, report: &Report) -> String {
     let filters: Vec<String> = r.filters.iter().map(|s| (*s).to_string()).collect();
     let mut s = format!(
-        "round: {}\nrunner: cargo {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
+        "round: {}\nrunner: {} {}\nprofile: {}\nfilters: {}\ntotal: {}\nmasked: {}\n",
         r.name,
+        // The program that actually ran, not a literal `cargo`: the Miri round overrides `Runner::program` with
+        // the driver, and a report that printed `cargo test` for a run no cargo performed would fail the gate's
+        // command check on the one tier whose harness is the point of it.
+        runner.program,
         runner.args(&filters).join(" "),
         runner.profile(),
         r.filters.len(),
@@ -1069,23 +1088,21 @@ fn zeroed_evidence_closes_row_5_sam() {
     };
 
     // Rounds that run through `cargo`, each with the runner that swept it.
-    let core = mutate::Runner::default();
-    let facade = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() };
-    let edge = mutate::Runner { pkg: "fibmalloc".to_string(), lib: false, ..Default::default() }
-        .with_target("uc10_calloc_matrix_sam");
-    let cargo_rounds: &[(&mutate::Round, mutate::Runner)] = &[
-        (&zeroed::ZEROED, core.clone()),
-        (&zeroed::ZEROED_CORE_MATRIX, core.clone()),
-        (&zeroed::ZEROED_SCENARIO, core.clone()),
-        (&zeroed::ZEROED_WIDTH_CORE, core.clone()),
-        (&zeroed::ZEROED_FACADE, facade),
-        (&zeroed::ZEROED_EDGE, edge),
+    // Runners come from `runner_for`, the same function the sweep entry points call, so the command the gate
+    // expects is by construction the command the sweep recorded.
+    let cargo_rounds: &[&mutate::Round] = &[
+        &zeroed::ZEROED,
+        &zeroed::ZEROED_CORE_MATRIX,
+        &zeroed::ZEROED_SCENARIO,
+        &zeroed::ZEROED_WIDTH_CORE,
+        &zeroed::ZEROED_FACADE,
+        &zeroed::ZEROED_EDGE,
     ];
 
     // Kills per round, taken from the files, so the exemption below is evidence and not assertion.
     let kills: Vec<Vec<String>> = cargo_rounds
         .iter()
-        .map(|(r, _)| {
+        .map(|r| {
             committed(r.name)
                 .unwrap_or_default()
                 .verdicts
@@ -1109,7 +1126,8 @@ fn zeroed_evidence_closes_row_5_sam() {
         }
     };
 
-    for (i, (r, runner)) in cargo_rounds.iter().enumerate() {
+    for (i, r) in cargo_rounds.iter().enumerate() {
+        let runner = runner_for(r.name);
         let ev = match committed(r.name) {
             Some(ev) => ev,
             None => {
@@ -1144,7 +1162,7 @@ fn zeroed_evidence_closes_row_5_sam() {
             &runner.pkg,
             runner.lib,
             &runner.extra,
-            &format!("cargo {}", runner.args(&filters).join(" ")),
+            &format!("{} {}", runner.program, runner.args(&filters).join(" ")),
             &[],
         );
         absorb(&checked);
