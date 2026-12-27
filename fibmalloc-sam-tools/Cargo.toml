@@ -23,3 +23,18 @@ nom = "8"
 # would be an ad-hoc `extern "C"` declaration of `killpg` inside the engine, which is a worse version of the
 # same dependency with no version attached to it.
 libc = "0.2"
+# The witness fingerprints the function bytes of the crate under test so a survivor can be read as *machine*
+# equivalence rather than as test-suite equivalence (`mutate.rs`, `witness_sam`). Three names, all small, all
+# offline in this board's registry cache, and none of them reaches `fibmalloc-core`.
+#
+# `blake3` with only `std`: the default features are `std` alone, and the x86 assembly path is not compiled for
+# riscv64, so the build script needs `cc` (present) and produces scalar code. `mmap` is deliberately off: the
+# witness already holds the file in memory through `object`, and a mapping of the same bytes buys nothing.
+# `object` with `read`+`elf`+`std` only: no writer, no other format, no optional decompression, because the
+# witness reads symbol tables out of an ELF the engine just built and does nothing else.
+blake3 = { version = "1", default-features = false, features = ["std"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf", "std"] }
+# Names in an ELF are mangled and the mangler embeds a metadata hash that moves when unrelated source changes,
+# so a witness keyed on raw symbols would report a false difference on every edit. `rustc-demangle` is the same
+# crate rustc uses to print names in a panic, so the key the witness stores is the key a human reads.
+rustc-demangle = "0.1.28"
