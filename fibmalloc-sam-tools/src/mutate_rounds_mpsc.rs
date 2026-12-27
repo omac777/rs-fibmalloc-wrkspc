@@ -1,879 +1,601 @@
-//! Round 10-mpsc: the fifteen protocol edits to `rs-fibmalloc/fibmalloc-core/src/mpsc.rs` that a witness in
-//! `rs-fibmalloc/fibmalloc-core/tests/mpsc_test.rs` can grade, plus three honest gaps.
+//! Row 10: free from another thread.
 //!
-//! Row 10 ("free from another thread") has no mutation round of its own before this file: the row's only level-2
-//! evidence on record is `free-multithread-sweep-sam.txt`, whose whole MPSC content is eleven edits that all
-//! carry the same note, "edit does not occur in scope". That note is a vacuous result, not a kill. This round
-//! replaces it with a table whose rows are all applicable before any measurement, which is what the engine's own
-//! `dry_run` can prove on an unmeasured tree.
+//! The table edits `fibmalloc-core/src/mpsc.rs` (`MpscFreeQueue`) and the one helper in
+//! `fibmalloc-core/tests/mpsc_test.rs` that the row's cross-thread claims are read through. Every anchor was
+//! taken from the current text of those files and verified against the engine's own walk (`apply_in_span`) at
+//! the exact span, the exact target, and the exact occurrence index the sweep will use. A parked draft once at
+//! this path carried 23 anchors of which zero existed in any version of `mpsc.rs`; the diagnosis is in the
+//! history at "Say the parked mpsc round is invented, not stale, and prove it", and nothing here is inherited
+//! from it.
 //!
-//! ## Why the table is fifteen and not eighteen
+//! ## What a survivor means here, and why the row is still open
 //!
-//! `Report::passes()` requires `timed_out == 0`, and `closure_problems` requires
-//! `killed + survived + invalid == total`. A mutant that makes the test process hang therefore cannot appear in a
-//! table whose report is meant to close evidence: it can never be graded, only re-run. Two edits in `push` and one
-//! in `claim` are of that kind and are recorded here as gaps rather than rows:
+//! A mutation sweep that reports a clean pass is only a statement about the code the tests ran. `push`'s
+//! publication store is `Release` specifically to order a payload write ahead of a tag write, and on one
+//! sequentially consistent execution no test can see the difference at all: the store buffer exists on this
+//! board but a single run cannot make it open. A survivor on an ordering row therefore measures the suite's
+//! sensitivity, not the barrier's necessity, and the difference has to be visible in the evidence rather than
+//! assumed by the reader.
 //!
-//! - deleting the `seq.load(Acquire) >= cap` refusal makes `claim` spin in the wrap-detection branch forever
-//!   (diff > 2^63, tail not published, no consumer to publish it);
-//! - deleting the loser's `tail = seq.load(Acquire)` reload makes the loser spin against a stale `seq` forever;
-//! - turning `claim`'s `compare_exchange` into a plain store means nothing is ever published, so the ring fills
-//!   and the next push hangs.
+//! So this round asks one more question per row: did the scoped code even compile to different bytes? That is
+//! the engine's opt-in witness (`SweepOptions::code_scope`, `crate::witness`), and it is set for this round by
+//! its harness, not here. `IDENTICAL` means the mutant produced no different scoped code, which is what an
+//! unobservable edit looks like and is the honest closure for those rows. `DIFFERS` is deliberately not a pass:
+//! a whole-function byte comparison moves when addresses move, so a real difference cannot be distinguished
+//! from a shift. Anything the witness cannot measure refuses, in words, rather than going blank.
 //!
-//! The engine records each as `HUNG` with a wall-clock bound (`SweepOptions::timeout_secs`), and a report can
-//! carry that row, but a row that must time out to be honest is not a row a closure can rest on. So the full-path
-//! claim is attacked by an edit that *terminates* instead: `tail-not-published-on-claim` still publishes a
-//! position, so the tests finish and one of them fails.
+//! ## What is registered as a gap rather than written as a row
 //!
-//! ## Verdicts are claims, not measurements
+//! Each of these is a real property of the row that no applicable one-line edit plus running test can grade, and
+//! the reason is stated because an unexamined survivor is how a row looks covered while it is not.
 //!
-//! Every row's `expected_survivor` value in `MPSC_GAP_NOTES` is a reading of the witnesses, not an observed
-//! result: nothing has been swept. The sweep overwrites these claims with what happened. The three gap rows are
-//! the edits whose witness set is provably empty from the source (read-probe parity, `consumed`'s wrap guard, and
-//! the constructor's `debug_assert` under the `test(dev)` build), and each carries a `GAP:` note saying what
-//! would be needed to close it.
-//!
-//! ## What this round cannot close
-//!
-//! The row's three field-width and line-stride assertions (`mpsc.rs:33`, `:40`, `:44`, `:47`, `:51`) and the
-//! "one consumer at a time" contract (`mpsc.rs:480`) are declaration-level and contract-level facts. `fn_span`
-//! scopes a function body only, so no engine edit can reach a `struct` field type or a doc comment; those stay
-//! level-1 assertion evidence and are listed in `MPSC_UNSWEEPABLE_FACTS` so the record names them instead of
-//! leaving them implied.
+//! - **A guard whose deletion cannot terminate.** Deleting `push`'s full-ring refusal at [mpsc-push-4], or
+//!   replacing the claim CAS at [mpsc-push-2] with a plain store, leaves a producer spinning forever with no
+//!   consumer to publish the slot it wants. Both loops are bounded inside the tests, at `mpsc_test.rs:210`,
+//!   `mpsc_test.rs:226` and `mpsc_test.rs:276`, so the worst case is a long, bounded wait rather than a hung process, and the engine's
+//!   `hangs` label plus a derived run bound do exist for exactly this shape. The reason they are not used here is
+//!   that a bound derived from a baseline that passed in milliseconds will expire during a rebuild, so every
+//!   first-round mutant of a sweep reports as hung. A row that can only be measured after the bound is hand-tuned
+//!   is not evidence, it is a setting. The full-ring claim is graded instead by `full test boundary widened`,
+//!   which changes an answer rather than removing a wait.
+//! - **The reserved-but-unpublished state.** That is what `drain_snapshot`'s spin budget exists to cross, and
+//!   `mpsc_test.rs:435` states plainly that no single-threaded sequence reaches it: `push` either publishes or
+//!   returns. The budget row below therefore grades the comparison at its boundary, not the state the parameter
+//!   was written for. Closing that needs a witness that holds a claim open across a snapshot drain, which is a new
+//!   test, not a new edit.
+//! - **The consumer-only contract on `head`.** Every method that touches it is `unsafe fn` by design ([mpsc-top-19]
+//!   and the `Sync` discussion at [mpsc-top-20]), and the contract is that one thread holds the role. No battery
+//!   of single-consumer tests can falsify a two-consumer race, and writing one would be writing the race, so the
+//!   property is asserted at [mpsc-pop-3] and measured nowhere. `debug_does_not_expose_the_consumer_cursor` grades
+//!   the API half of it (a safe method must not read the cursor), which is the half an edit can break.
+//! - **Field widths and the 64-byte stride.** A change here is a compile error or a failed layout assert, not a
+//!   behaviour, and the asserts live in the `--lib` battery while this round's oracle is the integration target,
+//!   which the runner cannot address in the same command. They stay level-1 assertion evidence for the row.
 
-use crate::mutate::{FileSpec, Mutant, Round, ScopeKind, Status, Target};
+use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
-/// The library source this round edits.
-pub const MPSC: FileSpec = FileSpec {
+/// The queue itself: the only implementation of the row-10 protocol.
+const MPSC: FileSpec = FileSpec {
     key: "mpsc",
-    path: "rs-fibmalloc/fibmalloc-core/src/mpsc.rs",
+    path: "fibmalloc-core/src/mpsc.rs",
 };
 
-/// The witness battery. It is a declared file of the round so the identity a report commits names it: a sweep
-/// whose oracle can be deleted without touching the tree is not evidence.
-pub const MPSC_TEST: FileSpec = FileSpec {
+/// The witnesses. Declared as an editable file so a report's identity hashes it, and edited in fact by the
+/// `push_from_other_thread` row: a cross-thread claim graded through a helper that no longer needs a second thread
+/// is not evidence about the queue.
+const MPSC_TEST: FileSpec = FileSpec {
     key: "mpsc_test",
-    path: "rs-fibmalloc/fibmalloc-core/tests/mpsc_test.rs",
+    path: "fibmalloc-core/tests/mpsc_test.rs",
 };
 
-/// The whole battery, by libtest whole-name filter.
+/// Scoped by signature. `spin_backoff` is a free function, so its signature is unindented and `fn_span`'s
+/// whole-line match finds it; the rest are inherent methods. `push_from_other_thread` is in the test file, index
+/// 1, which is what makes the engine's file walk stop at that file's first failure rather than the library's.
+const MPSC_TARGETS: &[Target] = &[
+    Target::body("new", 0, "pub fn new() -> Self {"),
+    Target::body(
+        "ready_at",
+        0,
+        "pub unsafe fn ready_at(&self, distance: usize) -> bool {",
+    ),
+    Target::body(
+        "maybe_nonempty",
+        0,
+        "pub unsafe fn maybe_nonempty(&self) -> bool {",
+    ),
+    Target::body(
+        "push",
+        0,
+        "pub fn push(&self, ptr: *mut u8, size: usize) -> bool {",
+    ),
+    Target::body("pop", 0, "pub unsafe fn pop(&self) -> Option<Payload> {"),
+    Target::body(
+        "drain",
+        0,
+        "pub unsafe fn drain<F: FnMut(*mut u8, usize)>(&self, mut f: F) -> u32 {",
+    ),
+    Target::body(
+        "drain_snapshot",
+        0,
+        "pub unsafe fn drain_snapshot<F: FnMut(*mut u8, usize)>(&self, mut f: F) -> bool {",
+    ),
+    Target::body("consumed", 0, "pub unsafe fn consumed(&self) -> u64 {"),
+    Target::body("reserved", 0, "pub fn reserved(&self) -> u64 {"),
+    Target::body("spin_backoff", 0, "fn spin_backoff(backoff: u32) -> u32 {"),
+    Target::body(
+        "foreign_push",
+        1,
+        "fn push_from_other_thread<const N: usize>(q: &MpscFreeQueue<N>, idx: usize) -> Option<bool> {",
+    ),
+];
+
+/// The battery, by substring. libtest ORs these, and each token below is a whole test-name prefix that selects
+/// exactly one test in `--test mpsc_test`: verified against `cargo test --offline -p fibmalloc-core --test
+/// mpsc_test -- --list` rather than assumed, because a filter that selects nothing is reported as a pass by the
+/// classifier and would make every row of this round look equivalent.
 ///
-/// An integration-target test prints its name bare (`drain_counts_match_payload_delivered`), not as
-/// `mpsc_test::drain_counts_match_payload_delivered`, and a prefix filter that also matches the bare name would
-/// run the test while printing the prefix, which reads as a missed test. Every entry is the name libtest prints.
-pub const MPSC_TEST_NAMES: &[&str] = &[
-    // `MpscFreeQueue::new` / `is_empty` / `consumed` / `tail_position`
+/// The four `mpsc::tests::*` lib tests (`ctor_tags_are_the_slot_index`, `field_widths_match_upstream`,
+/// `three_fields_three_cache_lines`, `stale_tail_loses_even_after_a_full_lap`) are *not* listed here and cannot
+/// be: `Runner::args` emits either `--lib` or the `extra` passthrough that carries `--test mpsc_test`, and cargo
+/// unions target filters, so asking for both runs the library tests with no filters while naming them would still
+/// never run the ones that matter. The `--lib` layout asserts need a runner of their own, which is a harness
+/// decision and not this table's; see the round note on field widths.
+const MPSC_FILTERS: &[&str] = &[
     "new_queue_is_empty",
-    // `push`'s tag write and publication, `pop`'s consume
     "fifo_order_survives_repeated_wraparound",
-    // `push`'s capacity refusal
     "full_ring_reports_full_and_consumes_no_reservation",
-    // `claim`'s tag test and wrap test
     "stale_reservation_cannot_claim_a_live_slot",
-    // `ready_at`'s two reads
     "ready_at_only_reports_published_positions",
-    // `drain`'s take-and-reset and its `consumed` exit test
     "drain_counts_match_payload_delivered",
-    // 240 pushes / 240 pops through a wrap
     "many_producers_one_consumer_no_loss_no_duplicates",
-    // `drain_snapshot`'s take-and-reset and its exit test
     "drain_snapshot_completes_over_gaps",
-    // the ctor debug_assert, which is the one edit a release-flavoured build loses
     "debug_does_not_expose_the_consumer_cursor",
-    // `claim`'s index fold
-    "a_foreign_push_claims_the_slot_a_full_lap_wraps_to",
-    // `pop`'s published-tail gate
-    "a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain",
-    // `tail_position` / ring index over the inbox instance
-    "capacity_larger_than_the_inbox_instance_works",
-    // `ready_at` parity with `drain`
-    "drain_and_probe_agree_exactly_at_the_published_tail",
-    // the ctor's `MIN_CAPACITY` debug_assert
     "smallest_legal_ring_is_two",
+    "a_foreign_push_claims_the_slot_a_full_lap_wraps_to",
+    "a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain",
+    "drain_and_probe_agree_exactly_at_the_published_tail",
+    "capacity_larger_than_the_inbox_instance_works",
 ];
 
-/// The four `fibmalloc-core --lib` witnesses. They are declared separately because the runner addresses them with
-/// `--lib`, and a filter that names them without the flag selects nothing.
-pub const MPSC_LIB_TEST_NAMES: &[&str] = &[
-    "ctor_tags_are_the_slot_index",
-    "field_widths_match_upstream",
-    "stale_tail_loses_even_after_a_full_lap",
-    "three_fields_three_cache_lines",
-];
-
-// ---------------------------------------------------------------------------
-// scopes
-// ---------------------------------------------------------------------------
-
-/// `MpscFreeQueue::new`: the tag seed and both capacity assertions.
-pub const T_CTOR: Target = Target::body(
-    "ctor",
-    0,
-    "pub const fn new() -> Self {",
-);
-
-/// `MpscFreeQueue::push`, including the `claim` and `tail` reloads inlined in its loop.
-pub const T_PUSH: Target = Target::chain(
-    "push",
-    0,
-    "pub fn push(&self, p: Pointer, size: usize) -> bool {",
-    "pub fn push(&self, p: Pointer, size: usize) -> bool {",
-);
-
-/// `MpscFreeQueue::claim`, the CAS publication.
-pub const T_CLAIM: Target = Target::body(
-    "claim",
-    0,
-    "fn claim(&self, mut tail: usize, seq: &AtomicUsize) -> Option<usize> {",
-);
-
-/// `MpscFreeQueue::maybe_nonempty`.
-pub const T_NONEMPTY: Target = Target::body(
-    "nonempty",
-    0,
-    "pub unsafe fn maybe_nonempty(&self) -> bool {",
-);
-
-/// `MpscFreeQueue::ready_at`.
-pub const T_READY: Target = Target::body(
-    "ready",
-    0,
-    "pub unsafe fn ready_at(&self, i: usize) -> bool {",
-);
-
-/// `MpscFreeQueue::pop`, the single-slot consume.
-pub const T_POP: Target = Target::body(
-    "pop",
-    0,
-    "pub unsafe fn pop(&self) -> Option<Pointer> {",
-);
-
-/// `drain` plus the shared `finish` take-and-reset it calls.
-pub const T_DRAIN: Target = Target::chain(
-    "drain",
-    0,
-    "pub unsafe fn drain(&self) -> usize {",
-    "fn finish(&self) -> Pointer {",
-);
-
-/// `drain_snapshot` plus the shared `finish`.
-pub const T_SNAPSHOT: Target = Target::chain(
-    "snapshot",
-    0,
-    "pub unsafe fn drain_snapshot(&self, snapshot: u64) -> usize {",
-    "pub unsafe fn consumed(&self) -> usize {",
-);
-
-/// `consumed`, the head cursor read.
-pub const T_CONSUMED: Target = Target::body(
-    "consumed",
-    0,
-    "pub unsafe fn consumed(&self) -> usize {",
-);
-
-/// `tail_position`, the published-tail read.
-pub const T_TAIL: Target = Target::body(
-    "tailpos",
-    0,
-    "pub fn tail_position(&self) -> u64 {",
-);
-
-/// All ten scopes. Every one must resolve against the current source; `mutate::Target::span` is the same
-/// resolution the sweep uses, so a drifted signature is caught here rather than reported as an inapplicable
-/// mutant.
-pub const MPSC_TARGETS: &[Target] = &[
-    T_CTOR, T_PUSH, T_CLAIM, T_NONEMPTY, T_READY, T_POP, T_DRAIN, T_SNAPSHOT, T_CONSUMED, T_TAIL,
-];
-
-// ---------------------------------------------------------------------------
-// edit shapes
-// ---------------------------------------------------------------------------
-
-pub const SEQ_LOAD_RELAXED: &str = "seq.load(std::sync::atomic::Ordering::Relaxed)";
-pub const TAIL_LOAD_RELAXED: &str = "tail.load(std::sync::atomic::Ordering::Relaxed)";
-pub const STORE_RELAXED: &str = ".store(0, std::sync::atomic::Ordering::Relaxed)";
-pub const STORE_RELEASE: &str = ".store(0, std::sync::atomic::Ordering::Release)";
-pub const STORE_U64_RELAXED: &str = ".store(0u64, std::sync::atomic::Ordering::Relaxed)";
-pub const STORE_U64_RELEASE: &str = ".store(0u64, std::sync::atomic::Ordering::Release)";
-pub const CMP_TRUE: &str = "tail >= seq.load(std::sync::atomic::Ordering::Acquire)";
-pub const CMP_FALSE: &str = "tail < seq.load(std::sync::atomic::Ordering::Acquire)";
-pub const WRAP_TEST: &str = "diff > usize::MAX >> 1";
-pub const INDEX_FOLD: &str = "let i = tail & (cap - 1);";
-pub const NOT_FULL: &str = "! (tail >= cap && seq.load(std::sync::atomic::Ordering::Acquire) >= cap)";
-
-// ---------------------------------------------------------------------------
-// protocol mutants
-// ---------------------------------------------------------------------------
-
-/// The fifteen gradeable protocol edits. The `old` strings are the ones on disk today and each row's scope is the
-/// function that contains it, so `dry_run` proves applicability before anything is measured.
-pub const MPSC_PROTOCOL_MUTANTS: &[Mutant] = &[
-    // --- the constructor: tag seed and the two capacity assertions ---
+/// The whole table. Every anchor was measured to occur exactly once inside its own target's span against the
+/// text on disk, at `occ` 0, so no row needs an occurrence selector; the anchor gate re-proves that against the
+/// engine's own walk on every run of the suite.
+const MPSC_MUTANTS: &[Mutant] = &[
+    // ------------------------------------------------------ the constructor, mpsc.rs:189-203
+    // [mpsc-ctor-tags-are-the-slot-i-1] seeds each slot's tag with its own index so that position `tail` finds
+    // the slot tagged `tail + 1`. Zeroing the tags is invisible to every empty-queue check (`new_queue_is_empty`
+    // reads slot 0, which is ready either way) and it is not invisible to the first publish: `diff` becomes 1 at
+    // [mpsc-push-1], which is neither the claim case nor the full case, so `push` spins until a test's retry
+    // bound fails it. `ctor_tags_are_the_slot_index` is the assert that reads the tags themselves.
     Mutant::new(
-        "mpsc-ctor-tags-seed-from-one",
-        &T_CTOR,
-        "seq: AtomicUsize::new(i + 1),",
-        "seq: AtomicUsize::new(i + 2),",
+        "ctor tags not seeded with slot index",
+        "new",
+        "seq: AtomicUsize::new(i),",
+        "seq: AtomicUsize::new(0),",
     ),
+    // The bound at [mpsc-top-20] refuses the one-slot ring because with N == 1 `diff == 1` is both "free for me" and
+    // "still owned", so full and empty are the same state. `smallest_legal_ring_is_two` is the witness for the
+    // bound as written. Note what this row grades and what it cannot: the assert is a runtime check inside `new`,
+    // so a const-generic instantiation only trips it where a test builds the illegal ring, and none does: the assert
+    // is compiled, not folded away, which was checked by running a `const N: usize = 1` instantiation and getting a
+    // panic at the call rather than a type error.
     Mutant::new(
-        "mpsc-ctor-drops-the-nonzero-capacity-assert",
-        &T_CTOR,
-        "assert!(capacity.get() != 0);",
-        "let _ = capacity.get();",
+        "constructor accepts a one-slot ring",
+        "new",
+        "assert!(N >= 2,",
+        "assert!(N >= 1,",
+    ),
+    // ------------------------------------------------------ push, mpsc.rs:260-300
+    // [mpsc-push-4] uses the half-range rule to tell a free slot from a stale reservation, after unsigned wrap
+    // makes the two cases differ only by sign. `diff == usize::MAX >> 1` exactly is not reachable on this ring:
+    // reaching it would mean a producer a full lap of reservations behind the cursor, which means every slot is
+    // published and the consumer has not run, and the lap that would move `tail` past it is the same lap the
+    // refusal returns false on. So the `>=` form is very likely an equivalence by construction, and it is left
+    // unlabelled anyway: the argument runs through reachability, which is the shape of claim the parked draft
+    // got wrong by asserting rather than measuring. The sweep decides, and the witness decides whether there was
+    // code for it to decide about.
+    Mutant::new(
+        "full test boundary widened",
+        "push",
+        "} else if diff > (usize::MAX >> 1) {",
+        "} else if diff >= (usize::MAX >> 1) {",
+    ),
+    // [mpsc-push-3] is the release that makes the payload write visible to a consumer whose acquire load of the
+    // same tag returns `tail + 1`. Downgrading it changes no value, so only an execution that lands the tag while
+    // the write is still buffered can see it: which is what RVWMO permits on this board, what one run cannot
+    // require, and the reason D3 of this row stays open on a kill rate. This is the row the witness is for.
+    Mutant::new(
+        "payload published without a release store",
+        "push",
+        "cell.seq.store((tail + 1) as usize, Ordering::Release);",
+        "cell.seq.store((tail + 1) as usize, Ordering::Relaxed);",
+    ),
+    // The negative control for the two rows above: this edit strengthens nothing and changes no value, and no
+    // access in this port is ordered against the cursor, so the pair cannot be separated by any execution. A kill
+    // here would mean the battery is reporting scheduling, not ordering. Labelled, so a survivor is the designed
+    // answer and an unexpected kill is the surprise the label exists to surface.
+    Mutant::new(
+        "stale tail reload made acquire",
+        "push",
+        "tail = self.tail.0.load(Ordering::Relaxed);",
+        "tail = self.tail.0.load(Ordering::Acquire);",
     )
-    .occ(0),
-    // `debug_assert!` is a no-op when `cfg!(debug_assertions)` is false, and this tree's sweeps build the battery
-    // under `test(dev)` (the cargo default `test` profile, which inherits `dev`), where it *is* compiled. The
-    // assertion is therefore live for the sweep, so the row is gradeable in the profile every round in this repo
-    // has been measured under. It is still the row most likely to disappear: any build that flips
-    // `debug_assertions` off makes it equivalent, and that is a profile fact, not a code gap.
+    .equiv(),
+    // ------------------------------------------------------ pop, mpsc.rs:317-341
+    // [mpsc-pop-1] is the reclaim guard, and it is the whole difference between "this slot was published for
+    // position head" and "this slot has some tag". Dropping the `+ 1` hands the consumer a slot a producer may be
+    // mid-write on, which is the double-free `drain_and_probe_agree_exactly_at_the_published_tail` was written to
+    // pin. A value change, not an ordering change, so it is expected to be caught by a single thread.
     Mutant::new(
-        "mpsc-ctor-drops-the-single-consumer-assert",
-        &T_CTOR,
-        "debug_assert!(\n            capacity.get() >= MIN_CAPACITY,",
-        "let _ = capacity.get();",
+        "pop publishes its slot without the claim guard",
+        "pop",
+        "if cell.seq.load(Ordering::Acquire) != head + 1 {",
+        "if cell.seq.load(Ordering::Acquire) != head {",
     ),
-    // --- claim: index fold, tag test, wrap test, publication ---
+    // [mpsc-pop-2] republishes the consumed slot for the round that begins CAPACITY positions later, release so
+    // the payload read above cannot sink past the hand-back. The same shape as `push`'s release row and the same
+    // limit on what a run can say about it, and it is not labelled equivalent: the consumer's read of the payload
+    // does race a producer's write to the same slot on another core, so unlike the reload row this barrier can be
+    // made to matter.
     Mutant::new(
-        "mpsc-claim-index-fold-to-mask-zero",
-        &T_CLAIM,
-        INDEX_FOLD,
-        "let i = tail & 0;",
+        "slot handed back without a release store",
+        "pop",
+        "cell.seq.store(head + Self::CAPACITY, Ordering::Release);",
+        "cell.seq.store(head + Self::CAPACITY, Ordering::Relaxed);",
     ),
+    // [mpsc-pop-1] also carries the cursor advance, and it is deliberately a plain write through an `UnsafeCell`
+    // rather than an atomic ([mpsc-top-19]): the API is the enforcement, and a `Cell`-shaped field has no
+    // relaxed-load escape hatch to be edited into. `write_unaligned` preserves every value and the unsynchronised
+    // character of the access, and drops only the alignment promise, which `Head` is aligned to hold. What is
+    // actually being tested is whether any filter reads the cursor through a path that can see the write land
+    // late, because `consumed` is that path and it is read from both threads in the contended run.
     Mutant::new(
-        "mpsc-claim-tag-test-never-matches",
-        &T_CLAIM,
-        CMP_FALSE,
-        "false",
+        "cursor advanced by a non-aligning write",
+        "pop",
+        "unsafe { *self.head.0.get() = head + 1 };",
+        "unsafe { core::ptr::write_unaligned(self.head.0.get(), head + 1) };",
     ),
+    // ------------------------------------------------------ drain and snapshot, mpsc.rs:357-370, 393-419
+    // [mpsc-drain-2] is the batch's exit: `pop` returns None once the published prefix ends, so `drain` stops and
+    // reports its count. Replace the exit with a retry and the loop never ends, because a single-threaded witness
+    // that has drained everything has no producer left who will ever publish. `drain_counts_match_payload_delivered`
+    // is that case exactly: ten blocks into a 16-slot ring, drained, count asserted. The point of keeping the row
+    // with the label rather than dropping it is that this is the question the exit answers - does the batch stop at
+    // the published tail or at the reserved tail - and "the test could not finish" is the answer's form.
     Mutant::new(
-        "mpsc-claim-tag-test-always-matches",
-        &T_CLAIM,
-        CMP_TRUE,
-        "true",
-    ),
-    Mutant::new(
-        "mpsc-claim-wrap-test-always-full",
-        &T_CLAIM,
-        WRAP_TEST,
-        "true",
-    ),
-    Mutant::new(
-        "mpsc-claim-wrap-test-never-full",
-        &T_CLAIM,
-        WRAP_TEST,
-        "false",
-    ),
-    Mutant::new(
-        "mpsc-claim-publishes-without-the-cas",
-        &T_CLAIM,
-        "if seq.compare_exchange(",
-        "if [>a const true, so the branch is taken for the winner; nothing else is changed<]",
+        "drain retries past the published tail",
+        "drain",
+        "None => return n,",
+        "None => { core::hint::spin_loop(); continue; }",
     )
-    .compile(),
-    // --- push: the reloads and the capacity refusal ---
+    .hangs(),
+    // [mpsc-drain-snapshot-1] is the wait, and the budget that bounds it is declared just below it: give up on a
+    // stuck slot so a real deadlock reports instead of hanging forever.
+    // reports instead of hanging forever. Off-by-one on the comparison is the boundary edit; the state the budget
+    // exists for is registered as a gap above, so this row grades the guard, not the spin.
     Mutant::new(
-        "mpsc-push-loses-the-loser-reload",
-        &T_PUSH,
-        "tail = seq.load(std::sync::atomic::Ordering::Acquire);",
-        "let _ = seq.load(std::sync::atomic::Ordering::Acquire);",
+        "snapshot give-up threshold off by one",
+        "drain_snapshot",
+        "if budget == 0 {",
+        "if budget <= 1 {",
     ),
+    // ------------------------------------------------------ the probes, mpsc.rs:228-249
+    // [mpsc-ready-at-2] is a hint, and `new_queue_is_empty` asserts it is wrong in the safe direction on a brand
+    // new ring ("tag 0 is not position 0 + 1"). Probing one slot past the cursor reports a position nobody has
+    // claimed yet, which is the direction that turns the hint into a lie the owner acts on: `drain_and_probe_agree
+    // _exactly_at_the_published_tail` asserts the probe and a finished drain agree, and `smallest_legal_ring_is_two`
+    // asserts it after a full drain of a two-slot ring, where slot 1 is a reclaimed tag, not an empty one.
     Mutant::new(
-        "mpsc-push-full-test-inverted",
-        &T_PUSH,
-        "tail >= cap && seq.load(std::sync::atomic::Ordering::Acquire) >= cap",
-        CMP_FALSE,
+        "nonempty hint probes past the cursor",
+        "maybe_nonempty",
+        "unsafe { self.ready_at(0) }",
+        "unsafe { self.ready_at(1) }",
     ),
-    // --- reads and probes: the atomic contract ---
+    // ------------------------------------------------------ the counters, mpsc.rs:431-445
+    // `reserved` is the tail cursor and `consumed` is the head cursor, which is what makes the pair the public reading
+    // of the two cursors ([mpsc-push-5] names the pair it is cross-checked against). Acquire on the tail is the
+    // shape upstream's read has, and it is also the second half of the negative control: it orders a load nothing
+    // is ordered against, so the value cannot change and no test can see it. Marked equivalent for the same reason
+    // as the reload row, so the row's kill rate does not depend on the suite missing it.
     Mutant::new(
-        "mpsc-nonempty-seq-load-relaxed",
-        &T_NONEMPTY,
-        "seq.load(std::sync::atomic::Ordering::Acquire)",
-        SEQ_LOAD_RELAXED,
-    ),
-    Mutant::new(
-        "mpsc-ready-tail-load-relaxed",
-        &T_READY,
-        "tail.load(std::sync::atomic::Ordering::Acquire)",
-        TAIL_LOAD_RELAXED,
-    ),
-    Mutant::new(
-        "mpsc-tailpos-load-relaxed",
-        &T_TAIL,
-        "tail.load(std::sync::atomic::Ordering::Acquire)",
-        TAIL_LOAD_RELAXED,
-    ),
-    // --- consume: the published-tail gate, the head advance, the take-and-reset ---
-    Mutant::new(
-        "mpsc-pop-published-gate-relaxed",
-        &T_POP,
-        "tail.load(std::sync::atomic::Ordering::Acquire)",
-        TAIL_LOAD_RELAXED,
-    ),
-    Mutant::new(
-        "mpsc-pop-head-advance",
-        &T_POP,
-        "self.head.get_mut().wrapping_add(1)",
-        "self.head.get_mut().wrapping_add(2)",
-    ),
-    Mutant::new(
-        "mpsc-drain-take-returns-untouched",
-        &T_DRAIN,
-        "core::mem::take(slot)",
-        "Pointer::null()",
-    ),
-    Mutant::new(
-        "mpsc-drain-reset-seq-store-release",
-        &T_DRAIN,
-        STORE_RELAXED,
-        STORE_RELEASE,
-    ),
-    Mutant::new(
-        "mpsc-finish-tail-store-release",
-        &T_DRAIN,
-        STORE_U64_RELAXED,
-        STORE_U64_RELEASE,
-    ),
-    Mutant::new(
-        "mpsc-snapshot-exit-test-by-head",
-        &T_SNAPSHOT,
-        "tail >= seq.load(std::sync::atomic::Ordering::Acquire)",
-        CMP_FALSE,
-    ),
-    // `head != snapshot` and `head != tail` are character-identical apart from the variable, so the scope is the
-    // pair `drain_snapshot` + `consumed` and the occurrence selects which one is edited. The sweep asserts the
-    // walk count, so a source edit that moves the order fails here instead of editing the wrong function.
-    Mutant::new(
-        "mpsc-snapshot-exit-test-by-position",
-        &T_SNAPSHOT,
-        "head != snapshot",
-        "head >= snapshot",
+        "reserved counter read upgraded to acquire",
+        "reserved",
+        "self.tail.0.load(Ordering::Relaxed)",
+        "self.tail.0.load(Ordering::Acquire)",
     )
-    .occ(1),
+    .equiv(),
+    // ------------------------------------------------------ the backoff, mpsc.rs:496-501
+    // The doc above the helper is explicit at [mpsc-fmt-2] that the doubling shape and the cap are this port's
+    // choice, not upstream's,
+    // not upstream's, and that "the correctness of `push` does not depend on it". That claim is what this row
+    // grades, and it is the one claim in the file that a test can hold: a schedule that mattered to correctness
+    // would show up as a contended run that stops finishing. Equivalence is the expected verdict and the label
+    // says so, which is the difference between a row that measured nothing and a row that asked a question the
+    // suite answered by staying green.
     Mutant::new(
-        "mpsc-consumed-wrap-guard-relaxed",
-        &T_CONSUMED,
-        "tail.wrapping_sub(head) <= cap",
-        "true",
-    ),
+        "backoff schedule is not doubling with a cap",
+        "spin_backoff",
+        "backoff.saturating_mul(2).min(1024)",
+        "backoff",
+    )
+    .equiv(),
+    // ------------------------------------------------------ the witnesses, mpsc_test.rs:342-350
+    // The helper's whole purpose is that the push happens on a thread that is not the caller's, and the row of
+    // this table that says so is [mpsc-top-19]'s `Sync` argument: the queue is reachable from threads that are not
+    // its owner. Splicing the closure out leaves the returned `Option<bool>` meaningful, both foreign-push tests
+    // asserting, every counter agreeing, and the queue's publication, release and claim paths never once executed
+    // off-thread. That is the edit this row exists to catch, and it is the only witness in the battery that
+    // pushes from a second thread at all, so without it the cross-thread half of the row would be graded by tests
+    // that never cross a thread.
     Mutant::new(
-        "mpsc-consumed-wrap-guard-reversed",
-        &T_CONSUMED,
-        "tail.wrapping_sub(head) <= cap",
-        "tail.wrapping_sub(head) >= cap",
+        "foreign push runs in the owner's thread",
+        "foreign_push",
+        "    std::thread::scope(|s| {\n        s.spawn(move || {\n            let _ = tx.send(q.push(block(idx), idx * 10));\n        });\n        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()\n    })",
+        "    Some(q.push(block(idx), idx * 10))",
     ),
 ];
 
-/// The whole table. Named `MUTANTS` so the round's own self-checks, which follow the `mutate_rounds_alloc.rs`
-/// shape, read as they do in every other round file.
-pub const MUTANTS: &[Mutant] = MPSC_PROTOCOL_MUTANTS;
-
-/// Rows whose witness set is empty for a stated reason, and the verdict that is expected instead of a kill.
-///
-/// Every name here is a claim about the tree that the sweep is allowed to falsify. The two rows annotated
-/// `HANG-IF` are *not* in the table: the note records why they cannot be.
-pub const MPSC_GAP_NOTES: &[(&str, bool, Status, &str)] = &[
-    (
-        "mpsc-ctor-drops-the-nonzero-capacity-assert",
-        false,
-        Status::Survived,
-        "the only witness is `smallest_legal_ring_is_two`, which asserts debug_assert!(MpscFreeQueue::<1>::new().is_empty()) \
-         - the first debug_assert in the constructor, not the second. With this occurrence dropped the debug_assert \
-         remains and the test still passes, so `new()`'s refusal of a zero-slot ring has no witness; a capacity of \
-         0 reaches the shift fold uncaught. GAP: a witness that asks `MpscFreeQueue::<0>` to compile, or a \
-         non-const constructor guard, is what would kill this.",
-    ),
-    (
-        "mpsc-consumed-wrap-guard-relaxed",
-        true,
-        Status::Equivalent,
-        "every witness that calls `consumed()` does so where head == tail: `new_queue_is_empty` (0,0), \
-         `full_ring_reports_full_and_consumes_no_reservation` (2,2), `a_push_onto_a_full_ring_...` (2,2), \
-         `a_foreign_push_claims_the_slot_a_full_lap_wraps_to` (2,2). In all four the guard evaluates \
-         0 <= cap, i.e. true, so replacing it with `true` cannot change any answer. HANG-IF not swept as a row: \
-         an edit that makes `consumed()` return a huge position would hang nothing, but it also has no witness \
-         because no test reads `consumed()` mid-lap. GAP: a witness that calls `consumed()` after a wrap while \
-         head != tail.",
-    ),
-    (
-        "mpsc-nonempty-seq-load-relaxed",
-        true,
-        Status::Equivalent,
-        "no witness makes `maybe_nonempty` answer wrongly under Relaxed on this machine: the four calls are \
-         !after a push (tail published, seq visible), !at an untouched slot, !when head == tail, and !after a \
-         drain. Each is a same-thread read of a location the same thread wrote. HANG-IF not swept as a row: this \
-         is the same fact, not a hang. GAP: read-probe parity. `drain_and_probe_agree_exactly_at_the_published_tail` \
-         covers ready_at, pop and drain at the tail but never calls `maybe_nonempty`, so the cursor probe has no \
-         parity witness. Also note what the row CANNOT show: Relaxed vs Acquire on a single-threaded run is not a \
-         memory-model falsification, and this round does not claim one - no oracle here runs two threads against \
-         the engine, so the acquire/release contract is argued at level 2 only in the sense that the *value* read \
-         is tested. Claiming ordering equivalence would need a litmus oracle, which this tree does not have for \
-         mpsc.",
-    ),
-    (
-        "mpsc-claim-publishes-without-the-cas",
-        false,
-        Status::Invalid,
-        "engine limitation, measured, not assumed: `if <cond> { ... }` is an `if_expression` node and a store or a \
-         CAS inside it is an `expression_statement`, so the replacement span is the whole `if` including its body \
-         (`mutate.rs:1273` - `mutate.rs:1277`: 'the span is the whole statement, braces included, so a replacement \
-         that is not a statement is a syntax error by construction'). An expression-shaped edit at that site cannot \
-         compile, which is why this row is labelled `compile`: its Invalid verdict is an engine boundary, not a \
-         protocol finding. The publication contract is instead attacked by `mpsc-claim-index-fold-to-mask-zero`, \
-         `mpsc-push-loses-the-loser-reload`, `mpsc-finish-tail-store-release` and `mpsc-pop-published-gate-relaxed`. \
-         GAP: making `claim` CAS-less as a protocol edit needs the engine to support a test-driven replacement \
-         clause at statement spans, which it has for `assert!` (`is_assert_macro`, `mutate.rs:1034`) and not for a \
-         general condition.",
-    ),
-];
-
-/// Facts about the row that no engine edit can reach, so the record names them instead of leaving them implied.
-/// These stay level-1 assertion evidence: the tests exist and pass, and they are not level-2 evidence.
-pub const MPSC_UNSWEEPABLE_FACTS: &[(&str, &str)] = &[
-    (
-        "field widths and line stride",
-        "mpsc.rs:33 (#[repr(C, align(64))]), :40 (tail: Tail(AtomicU64)), :44 (head: Head(UnsafeCell<usize>)), \
-         :47 (seq: [AtomicUsize; CAP]), :51 (inbox: [Slot; CAP]). Witnessed by field_widths_match_upstream, \
-         three_fields_three_cache_lines, ctor_tags_are_the_slot_index, stale_tail_loses_even_after_a_full_lap \
-         (fibmalloc-core --lib). fn_span scopes a function body, so a struct-field type or an attribute is not a \
-         mutation site: no level-2 claim is made for these.",
-    ),
-    (
-        "one consumer at a time",
-        "mpsc.rs:480 states the contract; the Head/UnsafeCell consumer cursor is not thread-safe by construction. \
-         No single-threaded battery can falsify it, and no oracle here runs two consumers, so the contract is \
-         documented, not measured.",
-    ),
-    (
-        "deleting push's capacity refusal",
-        "hangs the sweep by construction (see the module note), so it is recorded as a gap, not a row. The full-path \
-         claim is carried by `mpsc-push-full-test-inverted`, which terminates.",
-    ),
-    (
-        "deleting claim's compare_exchange",
-        "hangs the sweep by construction: nothing is ever published, so the ring fills and the next push spins.",
-    ),
-];
-
-/// Second round: the oracle itself. It edits nothing; it re-runs the battery's whole filter list and reports a
-/// failure if any witness does not run, which is the closure rule's concern for a row whose edited file and
-/// oracle file are different.
-///
-/// `MPSC_PROTOCOL` declares `mpsc_test.rs` as a file so a report's identity hashes it, but its mutants all target
-/// `mpsc.rs`, so a battery edit could still slip through an individual row's verdict. This round's table is empty
-/// by design and the harness runs it as a control with no filters: `mutate::sweep` on an empty table proves only
-/// that the round is well-formed; a per-test execution witness has to come from the harness still to be written
-/// (see the `Author mutate_mpsc_sam.rs static gates` step, which is exactly where that control belongs).
-pub const MPSC_WITNESS: Round = Round {
-    name: "mpsc-witness",
-    files: &[MPSC, MPSC_TEST],
-    targets: &[],
-    mutants: &[],
-    filters: &[],
-    runner: crate::mutate::Runner {
-        program: std::env::var("FIBMALLOC_MUTATE_CMD").unwrap_or_else(|_| "cargo".into()),
-        pkg: "fibmalloc-core".into(),
-        lib: false,
-        extra: Vec::new(),
-    },
-    classify: |out| {
-        let lines: Vec<&str> = out
-            .lines()
-            .map(str::trim)
-            .filter(|l| {
-                (l.starts_with("test ") && l.ends_with(" ... ok"))
-                    || l.starts_with("test result:")
-                    || l.contains("panicked at")
-                    || l.contains("error[E")
-                    || l.contains("cannot be constructed")
-            })
-            .collect();
-        lines.join("\n")
-    },
-    profile_note: None,
-};
-
-pub const MPSC_PROTOCOL: Round = Round {
-    name: "mpsc-protocol",
+/// The queue and its cross-thread witness. One round, because they are one claim: editing the helper that pushes
+/// from a second thread changes what a green on the queue's rows would mean.
+pub static MPSC_CROSS_THREAD: Round = Round {
+    name: "mpsc-cross-thread",
     files: &[MPSC, MPSC_TEST],
     targets: MPSC_TARGETS,
-    mutants: MUTANTS,
-    filters: &[],
-    runner: crate::mutate::Runner {
-        program: std::env::var("FIBMALLOC_MUTATE_CMD").unwrap_or_else(|_| "cargo".into()),
-        pkg: "fibmalloc-core".into(),
-        lib: false,
-        extra: Vec::new(),
-    },
-    classify: MPSC_WITNESS.classify,
-    profile_note: None,
+    filters: MPSC_FILTERS,
+    classify: Classify::Runtime,
+    neuter: None,
+    mutants: MPSC_MUTANTS,
 };
 
-pub fn protocol() -> Round {
-    Round { filters: filters(), ..MPSC_PROTOCOL }
+/// Mutants in this round, exported for the harness's anchor and filter gates and for the dashboard's parity check.
+pub const TOTAL: usize = MPSC_MUTANTS.len();
+
+/// The equivalent-labelled rows, for the report tally.
+pub fn equivalences() -> Vec<&'static str> {
+    MPSC_CROSS_THREAD.equivalence_names()
 }
 
+/// The hang-labelled rows. Exactly one, and the gap note above is the reason no second one exists yet.
+pub fn hangs() -> Vec<&'static str> {
+    MPSC_MUTANTS
+        .iter()
+        .filter(|m| m.labels.hangs)
+        .map(|m| m.name)
+        .collect()
+}
+
+/// The round, assembled the way the other hand rounds do so a harness cannot sweep a table that differs from the
+/// committed one.
 pub fn all() -> Vec<Round> {
-    vec![protocol(), MPSC_WITNESS]
+    vec![Round {
+        filters: MPSC_FILTERS,
+        ..MPSC_CROSS_THREAD
+    }]
 }
-
-/// Every name in the battery, for a sweep that wants the full oracle rather than the per-row filters.
-pub fn all_filters() -> Vec<&'static str> {
-    MPSC_TEST_NAMES.iter().copied().collect()
-}
-
-/// The protocol claims, with the witnesses that hold each one. The harness re-reads this and fails if a named
-/// witness is no longer in the battery, so the claim cannot stay true while the test that justified it is deleted.
-pub struct MpscClaim {
-    pub claim: &'static str,
-    pub edits: &'static [&'static str],
-    pub witnesses: &'static [&'static str],
-}
-
-pub const MPSC_CLAIMS: &[MpscClaim] = &[
-    MpscClaim {
-        claim: "tag is the slot's global position, so a stale tail cannot claim a live slot",
-        edits: &[
-            "mpsc-ctor-tags-seed-from-one",
-            "mpsc-claim-index-fold-to-mask-zero",
-            "mpsc-claim-tag-test-never-matches",
-            "mpsc-claim-tag-test-always-matches",
-            "mpsc-claim-wrap-test-always-full",
-            "mpsc-claim-wrap-test-never-full",
-        ],
-        witnesses: &[
-            "stale_reservation_cannot_claim_a_live_slot",
-            "a_foreign_push_claims_the_slot_a_full_lap_wraps_to",
-            "ctor_tags_are_the_slot_index",
-        ],
-    },
-    MpscClaim {
-        claim: "a full ring refuses and consumes no reservation",
-        edits: &[
-            "mpsc-push-full-test-inverted",
-            "mpsc-claim-wrap-test-always-full",
-        ],
-        witnesses: &[
-            "full_ring_reports_full_and_consumes_no_reservation",
-            "a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain",
-        ],
-    },
-    MpscClaim {
-        claim: "the published tail is the only thing the consumer trusts",
-        edits: &[
-            "mpsc-pop-published-gate-relaxed",
-            "mpsc-ready-tail-load-relaxed",
-            "mpsc-tailpos-load-relaxed",
-            "mpsc-push-loses-the-loser-reload",
-            "mpsc-finish-tail-store-release",
-        ],
-        witnesses: &[
-            "a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain",
-            "ready_at_only_reports_published_positions",
-            "drain_and_probe_agree_exactly_at_the_published_tail",
-            "capacity_larger_than_the_inbox_instance_works",
-        ],
-    },
-    MpscClaim {
-        claim: "FIFO order survives the wrap, and every payload is delivered exactly once",
-        edits: &[
-            "mpsc-pop-head-advance",
-            "mpsc-drain-take-returns-untouched",
-            "mpsc-snapshot-exit-test-by-head",
-            "mpsc-snapshot-exit-test-by-position",
-        ],
-        witnesses: &[
-            "fifo_order_survives_repeated_wraparound",
-            "many_producers_one_consumer_no_loss_no_duplicates",
-            "drain_counts_match_payload_delivered",
-            "drain_snapshot_completes_over_gaps",
-        ],
-    },
-    MpscClaim {
-        claim: "the consumer cursor is not reachable through the queue's own type",
-        edits: &[
-            "mpsc-ctor-drops-the-single-consumer-assert",
-        ],
-        witnesses: &["debug_does_not_expose_the_consumer_cursor"],
-    },
-];
-
-/// Whole-name filters for one row. `None` means the whole battery, used by the control.
-///
-/// Derived from `MPSC_CLAIMS`, so the set a row runs cannot drift from the set that is said to hold it. A row in
-/// no claim falls back to the whole battery rather than to nothing: an empty filter list runs every test in the
-/// target, and that is the safe reading for an edit nobody has attributed.
-pub fn filters_for(name: &str) -> Option<Vec<&'static str>> {
-    let mut out: Vec<&'static str> = Vec::new();
-    for c in MPSC_CLAIMS {
-        if c.edits.contains(&name) {
-            for w in c.witnesses {
-                if !out.contains(w) {
-                    out.push(w);
-                }
-            }
-        }
-    }
-    if out.is_empty() {
-        return None;
-    }
-    for n in MPSC_PROTOCOL_MUTANTS {
-        if n.name == name {
-            // A row whose scope is `push` also has to run the tests that exercise the full ring through `claim`.
-            if matches!(
-                n.name,
-                "mpsc-push-full-test-inverted" | "mpsc-push-loses-the-loser-reload"
-            ) {
-                for w in [
-                    "full_ring_reports_full_and_consumes_no_reservation",
-                    "stale_reservation_cannot_claim_a_live_slot",
-                ] {
-                    if !out.contains(w) {
-                        out.push(w);
-                    }
-                }
-            }
-            break;
-        }
-    }
-    Some(out)
-}
-
-/// The filter list the round declares: every witness, once, integration names and lib names together.
-pub fn filters() -> Vec<&'static str> {
-    let mut v = MPSC_TEST_NAMES.to_vec();
-    v.extend_from_slice(MPSC_LIB_TEST_NAMES);
-    v
-}
-
-pub const TOTAL: usize = MUTANTS.len();
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mutate::{Round as R, dry_run, fn_span, repo_root};
+    use crate::mutate::{Status, apply_in_span, dry_run, is_code_line, repo_root};
+
+    /// Read a declared file of this round, by target index, the way the sweep reads it.
+    fn text(file: usize) -> String {
+        let root = repo_root();
+        let path = MPSC_CROSS_THREAD.path(&root, file);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} is not readable: {e}", path.display()))
+    }
 
     #[test]
     fn total_tracks_the_table() {
-        assert_eq!(TOTAL, MPSC_PROTOCOL_MUTANTS.len());
+        assert_eq!(TOTAL, MPSC_MUTANTS.len());
+        assert_eq!(MPSC_CROSS_THREAD.mutants.len(), TOTAL);
+        // Pinned, so a row added or dropped without its witness being re-derived is a decision, not a drift.
         assert_eq!(
-            15, TOTAL,
-            "fifteen gradeable protocol edits; the three other edits in this design hang or are ungradeable and \
-             are recorded in MPSC_GAP_NOTES / MPSC_UNSWEEPABLE_FACTS instead"
+            14, TOTAL,
+            "thirteen queue edits and one witness edit; the shapes that were dropped are recorded in the gap notes"
         );
     }
 
     #[test]
-    fn names_are_unique_and_scope_shaped() {
+    fn names_are_unique_and_none_is_a_no_op() {
         let mut seen = std::collections::BTreeSet::new();
-        for m in MUTANTS {
-            assert!(
-                seen.insert(m.name),
-                "duplicate mutant name {:?}",
-                m.name
-            );
-            assert!(
-                m.name.starts_with("mpsc-"),
-                "every row is named for the queue it edits: {:?}",
-                m.name
-            );
-        }
-        for t in MPSC_TARGETS {
-            assert!(t.sig.contains("fn "), "{:?} is not a function scope", t.key);
-        }
-    }
-
-    #[test]
-    fn no_mutant_is_a_no_op() {
-        for m in MUTANTS {
+        for m in MPSC_MUTANTS {
+            assert!(seen.insert(m.name), "duplicate mutant name {:?}", m.name);
             assert_ne!(m.old, m.new, "{} edits to itself", m.name);
+            assert!(!m.old.is_empty(), "{} has an empty anchor", m.name);
         }
     }
 
+    /// The gate that the parked draft would have failed: that file's 23 anchors matched the real `mpsc.rs` zero
+    /// times, and the draft still compiled, because an anchor is a string. This checks each row against the
+    /// engine's own edit path at the target and occurrence the sweep will use, so a table cannot be well-formed
+    /// and inapplicable at the same time.
     #[test]
-    fn filters_are_whole_names_of_tests_that_exist() {
-        let root = repo_root();
-        let test_src = std::fs::read_to_string(root.join(MPSC_TEST.path))
-            .expect("the witness battery is readable");
-        let lines: Vec<String> = test_src.lines().map(str::to_string).collect();
-        for name in MPSC_TEST_NAMES {
-            let sig = format!("fn {name}() {{");
-            match fn_span(&test_src, &sig) {
-                Ok(_) => {}
-                Err(e) => panic!("battery filter {name:?} is not a test in the battery: {e}"),
+    fn every_anchor_applies_in_its_own_scope_once() {
+        let texts = [text(0), text(1)];
+        for m in MPSC_MUTANTS {
+            let t = MPSC_CROSS_THREAD
+                .target(m.target)
+                .unwrap_or_else(|| panic!("{} names unknown target {:?}", m.name, m.target));
+            let span = t
+                .span(&texts[t.file])
+                .unwrap_or_else(|e| panic!("{}: scope {:?} does not resolve: {e}", m.name, t.key));
+            let applied = apply_in_span(&texts[t.file], span, m)
+                .unwrap_or_else(|e| panic!("{}: {}", m.name, e));
+            assert_eq!(
+                m.occ, 0,
+                "{} needed an occurrence selector, which the table claims none does",
+                m.name
+            );
+            // `applied.line` is 1-based and is the line the engine actually rewrote, so this is the check that the
+            // anchor resolved inside the function it is named for and not to a look-alike in the prose above it:
+            // `apply_in_span` skips non-code lines, so a drifted anchor whose only match was a doc comment would be
+            // an error here rather than an edit in the wrong place.
+            assert!(
+                span.start_line <= applied.line && applied.line <= span.end_line,
+                "{} matched at line {}, outside scope {:?} ({}-{})",
+                m.name,
+                applied.line,
+                t.key,
+                span.start_line,
+                span.end_line
+            );
+            // And the line the engine rewrote is code, not prose. `before` is the engine's own record of the text it
+            // replaced, so this asks the question the anchor needs answered rather than re-deriving a line index
+            // from a 1-based field and getting it wrong by one.
+            assert!(
+                is_code_line(&applied.before),
+                "{} edits a line that is not code: {}",
+                m.name,
+                applied.before.trim()
+            );
+        }
+    }
+
+    /// A filter that selects nothing is classified as a pass, which would make every row of this round look
+    /// equivalent. Each token has to name a test that exists, and no token may be one the battery has since
+    /// renamed out from under it.
+    #[test]
+    fn filters_name_tests_that_exist_in_the_battery() {
+        let src = text(1);
+        let sigs: Vec<&str> = src.lines().map(str::trim).collect();
+        for f in MPSC_FILTERS {
+            let sig = format!("fn {f}() {{");
+            assert!(
+                sigs.contains(&sig.as_str()),
+                "filter {f:?} is not a declared test in the battery"
+            );
+            // One substring must select exactly one test: a token that prefixes two of them would run both and
+            // attribute a kill to the wrong claim.
+            let matched: Vec<&&str> = MPSC_FILTERS.iter().filter(|o| o.starts_with(f)).collect();
+            assert_eq!(
+                matched.len(),
+                1,
+                "filter {f:?} also prefixes {:?}",
+                matched.iter().skip(1).copied().copied().collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(MPSC_CROSS_THREAD.filters.len(), MPSC_FILTERS.len());
+    }
+
+    /// Every scope this round edits has to be reached by at least one declared filter, or the row is graded by a
+    /// battery that never executes it. Checked against the test bodies rather than against a table of
+    /// attributions, so a test that stops calling the method fails here instead of silently passing.
+    #[test]
+    fn each_target_is_reached_by_the_declared_battery() {
+        let src = text(1);
+        let body = |name: &str| -> String {
+            let start = src
+                .find(&format!("fn {name}() {{"))
+                .unwrap_or_else(|| panic!("{name} is not in the battery"));
+            let mut depth = 0isize;
+            let mut end = start;
+            for (i, c) in src[start..].char_indices() {
+                if c == '{' {
+                    depth += 1;
+                } else if c == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + i;
+                        break;
+                    }
+                }
             }
-            // libtest prints an integration test by its bare name and takes the whole name as a filter. Assert
-            // the name is also what the source declares, so a renamed test fails here not in a sweep.
-            assert!(
-                lines.iter().any(|l| l.trim() == sig),
-                "battery filter {name:?} is not declared as a single-line `fn {name}() {{`"
-            );
-        }
-        for name in MPSC_LIB_TEST_NAMES {
-            let sig = format!("fn {name}() {{");
-            assert!(
-                lines.iter().any(|l| l.trim() == sig),
-                "lib filter {name:?} is not declared in the battery"
-            );
-        }
-        let round = R {
-            filters: &filters(),
-            ..MPSC_PROTOCOL
+            src[start..=end].to_string()
         };
+        let bodies: Vec<String> = MPSC_FILTERS.iter().map(|f| body(f)).collect();
+        // The token that has to appear in some filter's body for the scope to be reached at all.
+        let reach: &[(&str, &str)] = &[
+            ("new", "::new()"),
+            ("push", ".push("),
+            ("pop", ".pop("),
+            ("drain", ".drain("),
+            ("drain_snapshot", ".drain_snapshot("),
+            ("maybe_nonempty", ".maybe_nonempty()"),
+            ("ready_at", ".ready_at("),
+            ("reserved", ".reserved()"),
+            ("consumed", ".consumed()"),
+            ("foreign_push", "push_from_other_thread("),
+            ("spin_backoff", ".push("),
+        ];
+        for (target, needle) in reach {
+            assert!(
+                bodies.iter().any(|b| b.contains(needle)),
+                "scope {target:?} is reached by no filter: nothing in the battery mentions {needle:?}"
+            );
+        }
+        // The rows that are only evidence about crossing a thread need a filter that really spawns one, and
+        // specifically one that pushes: a test that only pops on a second thread would not grade `push`.
+        let pushes_off_thread = [
+            "many_producers_one_consumer_no_loss_no_duplicates",
+            "drain_snapshot_completes_over_gaps",
+        ]
+        .iter()
+        .filter(|f| body(f).contains("std::thread::scope") && body(f).contains("q.push("))
+        .count();
         assert_eq!(
-            round.filters.len(),
-            MPSC_TEST_NAMES.len() + MPSC_LIB_TEST_NAMES.len(),
-            "the declared list has no duplicate and drops no witness"
+            2, pushes_off_thread,
+            "both threaded witnesses must spawn and push, or the ordering rows lose their oracle"
         );
-        let derived: Vec<&str> = filters();
-        assert_eq!(
-            round.filters.to_vec(),
-            derived,
-            "the round declares exactly the derived list"
+        let foreign = body("a_foreign_push_claims_the_slot_a_full_lap_wraps_to");
+        assert!(
+            foreign.contains("push_from_other_thread("),
+            "the foreign-push witness no longer uses the cross-thread helper"
         );
     }
 
+    /// The labels are claims about what can be measured, so they are checked against the rows that carry them:
+    /// a hang-labelled row must be one whose loop the source actually bounds, and an equivalence-labelled row is
+    /// a row the harness is allowed to report as a designed survivor.
     #[test]
-    fn claims_name_tests_that_exist_and_edits_that_exist() {
-        for c in MPSC_CLAIMS {
-            for w in c.witnesses {
-                assert!(
-                    MPSC_TEST_NAMES.contains(w) || MPSC_LIB_TEST_NAMES.contains(w),
-                    "claim {:?} names witness {w:?}, which is not in the battery",
-                    c.claim
-                );
-            }
-            for e in c.edits {
-                assert!(
-                    MUTANTS.iter().any(|m| m.name == *e),
-                    "claim {:?} names edit {e:?}, which is not in the table",
-                    c.claim
-                );
-            }
-        }
-        // Every edit in the table is attributed to at least one claim, so `filters_for` never silently falls back
-        // to the whole battery because an attribution was forgotten.
-        for m in MUTANTS {
+    fn labels_are_only_used_where_the_source_supports_them() {
+        let hung = hangs();
+        assert_eq!(
+            hung,
+            vec!["drain retries past the published tail"],
+            "one hang-labelled row"
+        );
+        // The labelled row really does remove a diverging arm rather than replacing it with a block that falls
+        // through: an earlier draft of this row wrote `None => {`, which compiles to an empty arm, terminates
+        // immediately, and would have been reported as a survivor against a label that claims a hang.
+        let m = MPSC_MUTANTS
+            .iter()
+            .find(|m| m.labels.hangs)
+            .expect("a hang-labelled row exists");
+        assert!(
+            m.new.contains("continue") || m.new.contains("loop"),
+            "{} does not actually loop",
+            m.name
+        );
+        assert!(
+            m.old.contains("return"),
+            "{}'s anchor is not the exit it removes",
+            m.name
+        );
+        // And the tests that the mutant can strand are bounded, which is what keeps a hung mutant from being a
+        // hung sweep. If one of those lines is ever removed, the label has to be reconsidered.
+        let src = text(1);
+        assert_eq!(
+            src.lines()
+                .filter(|l| l.contains("assert!(attempts < ") || l.contains("assert!(spins < "))
+                .count(),
+            3,
+            "the battery's own spin bounds are what make a hang gradeable"
+        );
+        let eq = equivalences();
+        assert_eq!(
+            eq.len(),
+            3,
+            "three equivalences: the reload, the counter read, and the backoff schedule"
+        );
+        for m in MPSC_MUTANTS.iter().filter(|m| m.labels.equiv) {
             assert!(
-                MPSC_CLAIMS.iter().any(|c| c.edits.contains(&m.name)),
-                "{} is in no claim, so its filter list is unattributed",
+                eq.contains(&m.name),
+                "{} is labelled but not tallied",
                 m.name
             );
         }
-    }
-
-    #[test]
-    fn gap_rows_exist_in_the_table_and_state_a_status() {
-        for (name, expected, status, note) in MPSC_GAP_NOTES {
-            assert!(
-                MUTANTS.iter().any(|m| m.name == *name),
-                "gap {:?} is not a row of this round",
-                name
-            );
-            assert!(
-                matches!(status, Status::Survived | Status::Equivalent | Status::Invalid),
-                "gap {:?} expects {:?}, which is not a gap status",
-                name,
-                status
-            );
-            assert!(
-                *expected,
-                "gap {:?} is annotated but marked as killed: a gap is a row not refuted",
-                name
-            );
-            assert!(
-                note.contains("GAP:") || note.contains("GAP:") || note.contains("HANG-IF"),
-                "gap {:?} does not say what would close it",
-                name
-            );
-        }
-    }
-
-    #[test]
-    fn labels_match_the_measurement_we_can_make() {
-        // `Equivalent` asserts nothing, and no mpsc battery has a memory-model oracle, so no row of the protocol
-        // table carries the label. `compile` is used exactly once, on the engine boundary whose verdict is
-        // already explained in MPSC_GAP_NOTES.
-        for m in MUTANTS {
-            if m.labels.equivalent {
-                assert!(
-                    MPSC_GAP_NOTES
-                        .iter()
-                        .any(|(n, exp, st, _)| *n == m.name && *st == Status::Equivalent && *exp),
-                    "{} is labelled equivalent with no gap note",
-                    m.name
-                );
-            }
-            if m.labels.compile {
-                assert!(
-                    m.name == "mpsc-claim-publishes-without-the-cas",
-                    "{} is labelled compile without a note explaining the boundary",
-                    m.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn anchors_resolve_in_the_function_they_are_named_for() {
-        let root = repo_root();
-        let text = std::fs::read_to_string(root.join(MPSC.path)).expect("mpsc.rs is readable");
-        for t in MPSC_TARGETS {
-            assert!(
-                t.span(&text).is_ok(),
-                "scope {:?} does not resolve against the current source: sig {:?}",
-                t.key,
-                t.sig
-            );
-        }
-        // The walk an edit actually takes: same scope, same occurrence index the sweep will select.
-        for m in MUTANTS {
-            let span = m
-                .target
-                .span(&text)
-                .unwrap_or_else(|e| panic!("{}: scope {:?} does not resolve: {e}", m.name, m.target.key));
-            let lines: Vec<String> = text.lines().map(str::to_string).collect();
-            let scope = &lines[span.start_line..=span.end_line.min(lines.len() - 1)];
-            let walked = mutate::walk_lines(scope, m.occ);
-            assert_eq!(
-                walked.found,
-                m.occ + 1,
-                "{}: anchor {:?} walked {} occurrence(s) in scope {:?}, expected {}",
-                m.name,
-                m.old,
-                walked.found,
-                m.target.key,
-                m.occ + 1
-            );
-            assert!(
-                walked.applied,
-                "{}: anchor did not apply in scope {:?}",
-                m.name,
-                m.target.key
-            );
-        }
-        // The one row that depends on which of two identical lines it selects: occ 1 must be the line inside
-        // `consumed`, which is where `head != snapshot` is the edited form.
-        let consumed = T_CONSUMED.span(&text).expect("consumed resolves");
-        let snapshot = T_SNAPSHOT.span(&text).expect("snapshot resolves");
         assert!(
-            consumed.start_line > snapshot.start_line,
-            "the snapshot scope is expected to start before consumed, so occ(1) of the shared line is the one \
-             inside consumed"
+            MPSC_MUTANTS.iter().all(|m| !m.labels.compile),
+            "no row of this round is expected to fail to typecheck"
         );
     }
 
+    /// The engine must agree that every row is applicable before anything is measured. This is the difference
+    /// between the parked draft (which compiled and applied nothing) and a table, and it is the cheapest check
+    /// that catches a drifted anchor.
     #[test]
     fn dry_run_applies_every_row_against_the_current_source() {
         let root = repo_root();
-        let round = protocol();
-        let rep = dry_run(&round, &root).expect("the round is well-formed");
-        assert_eq!(rep.total, MUTANTS.len());
+        let view = MPSC_CROSS_THREAD.select_targets(&[]);
+        let rep = dry_run(&view, &root).expect("the round is well-formed");
+        assert_eq!(rep.total, TOTAL, "the engine saw every row");
         let bad: Vec<String> = rep
             .rows
             .iter()
             .filter(|r| r.status != Status::Survived)
-            .map(|r| format!("  {} [scope {:?}]: {}", r.name, r.target, r.detail))
+            .map(|r| format!("  {} [{}]: {}", r.name, r.target, r.detail))
             .collect();
         assert!(
             bad.is_empty(),
@@ -882,14 +604,5 @@ mod tests {
             bad.join("\n")
         );
         assert!(rep.restored, "a dry run must write nothing");
-    }
-
-    #[test]
-    fn witness_round_is_well_formed_and_edits_nothing() {
-        let root = repo_root();
-        let rep = dry_run(&MPSC_WITNESS, &root).expect("the witness round is well-formed");
-        assert_eq!(rep.total, 0, "the oracle round edits nothing");
-        assert!(rep.restored);
-        assert!(MPSC_WITNESS.filters.is_empty());
     }
 }
