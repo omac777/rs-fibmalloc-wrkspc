@@ -1,0 +1,58 @@
+round: mpsc-cross-thread
+runner: cargo test -p fibmalloc-core --lib --test mpsc_test -- new_queue_is_empty fifo_order_survives_repeated_wraparound full_ring_reports_full_and_consumes_no_reservation stale_reservation_cannot_claim_a_live_slot ready_at_only_reports_published_positions drain_counts_match_payload_delivered many_producers_one_consumer_no_loss_no_duplicates drain_snapshot_completes_over_gaps debug_does_not_expose_the_consumer_cursor smallest_legal_ring_is_two a_foreign_push_claims_the_slot_a_full_lap_wraps_to a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain drain_and_probe_agree_exactly_at_the_published_tail capacity_larger_than_the_inbox_instance_works
+profile: test(dev)
+filters: 14
+total: 14
+masked: 0
+witness: fibmalloc_core::mpsc+mpsc_test::
+bound: derived from the baseline run, floor 120s
+tree: submodule 75d3546dd9cbb8daecd953c68946c6ad25583b7c
+tree: workspace d9f181ab49e2979b443ad41e1c3bc0dfdfcdf0c4
+source: fibmalloc-core/src/mpsc.rs git 1af8103f9d59582359073e9a2cb358141bb09e86
+source: fibmalloc-core/tests/mpsc_test.rs git 1992d49f259b802d856215deb8d6a9c019388f85
+verdict	ctor tags not seeded with slot index	KILLED-RUNTIME	new
+verdict	constructor accepts a one-slot ring	SURVIVED	new
+verdict	full test boundary widened	SURVIVED	push
+verdict	payload published without a release store	SURVIVED	push
+verdict	stale tail reload made acquire	SURVIVED	push
+verdict	pop publishes its slot without the claim guard	TIMED-OUT	pop
+verdict	slot handed back without a release store	SURVIVED	pop
+verdict	cursor advanced by a non-aligning write	SURVIVED	pop
+verdict	drain retries past the published tail	KILLED-HANG	drain
+verdict	snapshot give-up threshold off by one	SURVIVED	drain_snapshot
+verdict	nonempty hint probes past the cursor	SURVIVED	maybe_nonempty
+verdict	reserved counter read upgraded to acquire	SURVIVED	reserved
+verdict	backoff schedule is not doubling with a cap	SURVIVED	spin_backoff
+verdict	foreign push runs in the owner's thread	SURVIVED	foreign_push
+
+KILLED-RUNTIME  ctor tags not seeded with slot index (line 197) 12 test(s) failed: a_foreign_push_claims_the_slot_a_full_lap_wraps_to, a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain, capacity_larger_than_the_inbox_instance_works, drain_and_probe_agree_exactly_at_the_published_tail, drain_counts_match_payload_delivered, drain_snapshot_completes_over_gaps, fifo_order_survives_repeated_wraparound, full_ring_reports_full_and_consumes_no_reservation, many_producers_one_consumer_no_loss_no_duplicates, ready_at_only_reports_published_positions, smallest_legal_ring_is_two, stale_reservation_cannot_claim_a_live_slot | code=CHANGED(6/280)
+SURVIVED        constructor accepts a one-slot ring (line 190) tests ran, 14 ok | code=IDENTICAL GAP
+SURVIVED        full test boundary widened (line 292) tests ran, 14 ok | code=CHANGED(201/280) GAP
+SURVIVED        payload published without a release store (line 287) tests ran, 14 ok | code=CHANGED(208/280) GAP
+SURVIVED        stale tail reload made acquire (line 261) tests ran, 14 ok | code=CHANGED(6/280) expected
+TIMED-OUT       pop publishes its slot without the claim guard (line 324) run bound of 504s hit; child killed | last output: test fifo_order_survives_repeated_wraparound ...     Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.02s | Running unittests src/lib.rs (target/debug/build/fibmalloc-core/6db82b5751da491c/out/fibmalloc_core-6db82b5751da491c) | Running tests/mpsc_test.rs (target/debug/build/fibmalloc-core/46de077303fcf74d/out/mpsc_test-46de077303fcf74d) | code=none(run bound hit) HUNG
+SURVIVED        slot handed back without a release store (line 335) tests ran, 14 ok | code=CHANGED(6/280) GAP
+SURVIVED        cursor advanced by a non-aligning write (line 339) tests ran, 14 ok | code=CHANGED(211/280) GAP
+KILLED-HANG     drain retries past the published tail (line 367) run bound of 126s hit; child killed - expected deadlock/livelock | last output: Finished `test` profile [unoptimized + partial debuginfo] target(s) in 3.16s | Running unittests src/lib.rs (target/debug/build/fibmalloc-core/6db82b5751da491c/out/fibmalloc_core-6db82b5751da491c) | Running tests/mpsc_test.rs (target/debug/build/fibmalloc-core/46de077303fcf74d/out/mpsc_test-46de077303fcf74d) | code=none(run bound hit) KILLED-HANG
+SURVIVED        snapshot give-up threshold off by one (line 411) tests ran, 14 ok | code=CHANGED(203/280) GAP
+SURVIVED        nonempty hint probes past the cursor (line 248) tests ran, 14 ok | code=CHANGED(198/280) GAP
+SURVIVED        reserved counter read upgraded to acquire (line 444) tests ran, 14 ok | code=CHANGED(5/280) expected
+SURVIVED        backoff schedule is not doubling with a cap (line 500) tests ran, 14 ok | code=CHANGED(167/280) expected
+SURVIVED        foreign push runs in the owner's thread (line 344) tests ran, 14 ok | code=CHANGED(249/280) GAP
+
+killed=2 survived=11 bad=0 skipped=0 restored=yes
+equivalences asserted: 3
+hangs_killed=1 timed_out=1 bound=126s derived from a baseline run of 1s
+kill paths: KILLED-RUNTIME=1 KILLED-HANG=1 SURVIVED=11 TIMED-OUT=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 14 ok)
+needs attention:
+  GAP constructor accepts a one-slot ring
+  GAP full test boundary widened
+  GAP payload published without a release store
+  GAP slot handed back without a release store
+  GAP cursor advanced by a non-aligning write
+  GAP snapshot give-up threshold off by one
+  GAP nonempty hint probes past the cursor
+  GAP foreign push runs in the owner's thread
+  HUNG pop publishes its slot without the claim guard : run bound of 504s hit; child killed

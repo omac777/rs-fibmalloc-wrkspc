@@ -559,8 +559,14 @@ fn witness_scope_resolves_sam() {
     );
 }
 
-/// The evidence naming a canonical sweep will file under resolves as row-10 evidence, and nothing
-/// that is not row-10 evidence resolves as it.
+/// The evidence naming a canonical sweep files under resolves as row-10 evidence, and nothing that
+/// is not a canonical report resolves as any round's evidence.
+///
+/// This gate used to end with `newest_report(..).is_none()` plus a message saying the open-row state
+/// below has to be re-read once a report exists. A canonical sweep ran on 2026-12-27, so that
+/// assertion is no longer true and was replaced rather than relaxed: the name scheme it was built to
+/// protect is the thing that decides whether a labelled re-run can close a row, and it is worth
+/// asserting permanently instead of only while the row happens to be open.
 #[test]
 fn canonical_evidence_name_scheme_sam() {
     let stamp = evidence::utc_stamp();
@@ -571,14 +577,92 @@ fn canonical_evidence_name_scheme_sam() {
     let name = report_name("mpsc-cross-thread", &stamp);
     assert_eq!(name, format!("mpsc-cross-thread-{stamp}.txt"));
     let dir = evidence::evidence_dir();
-    // Today: no canonical report. A labelled run (upper case, e.g. `mpsc-cross-thread-PRE-*`) is
-    // deliberately invisible to `newest_report`, which is what keeps a superseded measurement from
-    // closing a row; this asserts both halves while the row is open.
+
+    // The discriminator, tested against the corpus that grew it rather than against a hypothesis.
+    // `report_name` builds `<round>-<stamp>`; every superseded or partial run in this directory is
+    // `<round>-<LABEL>-<stamp>` with an upper-case label, and `is_sweep_stamp` rejects it because the
+    // date no longer starts at offset 0. Reading the real files is the check: a rule that only ever
+    // saw a hand-written example is a rule that could be wrong about the tree.
+    //
+    // A label is any `-`-separated segment holding an ASCII uppercase letter, which is this
+    // directory's own convention: round names are asserted lower-case, and the two trailing segments
+    // are digits. Labels with digits in them (`NO17`) are included, year-independent by construction.
+    let is_label = |part: &str| {
+        part.chars().any(|c| c.is_ascii_uppercase())
+            && part
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    };
+    let mut checked = 0usize;
+    for entry in std::fs::read_dir(&dir)
+        .expect("evidence dir readable")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".txt") else {
+            continue;
+        };
+        let parts: Vec<&str> = stem.split('-').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        // `<round..>-<LABEL>-<date>-<time>`: the label is the segment before the date, and the round
+        // is everything ahead of it. Rounds are hyphenated themselves, so this cannot be one split.
+        if !is_label(parts[parts.len() - 3]) {
+            continue;
+        }
+        let owner = parts[..parts.len() - 2]
+            .split_at(parts.len() - 3)
+            .0
+            .join("-");
+        assert!(
+            !owner.is_empty(),
+            "{name} has no round in front of its label, so the corpus is not the shape this gate \
+             assumes and the check below is vacuous"
+        );
+        checked += 1;
+        assert!(
+            !evidence::matches_report_name(&name, &owner),
+            "{name} resolves as canonical evidence for {owner:?}: a labelled run could close a row \
+             it was deliberately filed away from"
+        );
+    }
     assert!(
-        newest_report(&dir, "mpsc-cross-thread").is_none(),
-        "a canonical row-10 report exists; then this harness's open-row state below is false and \
-         must be re-read, not re-asserted"
+        checked >= 20,
+        "only {checked} labelled reports matched the convention, so this half of the gate has lost \
+         its corpus and would pass against an emptied or renamed evidence dir",
     );
+    // And a bare stamp for the same round does resolve, so the rejection above is the label, not the
+    // round name or the extension.
+    assert!(
+        evidence::matches_report_name(&name, "mpsc-cross-thread"),
+        "{name} is not selectable by the picker"
+    );
+    // A labelled row-10 run, the shape this round will have as soon as one re-sweep is superseded.
+    let labelled_row10 = format!("mpsc-cross-thread-PRE-{stamp}.txt");
+    assert!(
+        !evidence::matches_report_name(&labelled_row10, "mpsc-cross-thread"),
+        "a PRE-labelled row-10 run would read as canonical evidence"
+    );
+
+    // What the replaced assertion used to prove by absence: state it directly now that it is false.
+    // A canonical report exists, it is the newest thing the picker can see for this round, and its
+    // name carries a bare stamp.
+    let canonical = newest_report(&dir, "mpsc-cross-thread").expect(
+        "the 2026-12-27 sweep filed a canonical row-10 report; if the picker cannot see it, no gate \
+         can, and the row would be unclosable by construction",
+    );
+    let filed = canonical
+        .file_name()
+        .and_then(|s| s.to_str())
+        .expect("report file name")
+        .to_string();
+    assert!(
+        evidence::matches_report_name(&filed, "mpsc-cross-thread"),
+        "{filed} was selected by the picker but does not match its own name rule: {canonical:?}"
+    );
+    // Its existence is not a closure: `row10_dashboard_reads_open_until_closing_evidence_sam` reads
+    // the verdicts and asserts that, and this gate deliberately does not duplicate it here.
 }
 
 /// The identity the engine derives for this round's report: exactly the two edited files. A report
@@ -634,10 +718,11 @@ fn identity_covers_both_files_and_the_battery_sam() {
 }
 
 /// The open-row gate: row 10 reads 13%, open, U half-met, and it must keep reading that way
-/// until a canonical report exists *and* its owner authorizes the change. This is an assertion
-/// about the dashboard, so it is the one place the expected line is spelled out in full.
+/// until a canonical report exists *that closes the row* **and** its owner authorizes the change.
+/// This is an assertion about the dashboard, so it is the one place the expected line is spelled out
+/// in full.
 #[test]
-fn row10_dashboard_reads_open_until_canonical_evidence_exists_sam() {
+fn row10_dashboard_reads_open_until_closing_evidence_sam() {
     let root = repo_root();
     let ws = std::fs::read_to_string(ws_readme()).expect("workspace README");
     let lib = std::fs::read_to_string(root.join("README.md")).expect("library README");
@@ -702,10 +787,51 @@ fn row10_dashboard_reads_open_until_canonical_evidence_exists_sam() {
         "D4 is no longer recorded as descoped by owner ruling; row 10's percentage rests on the \
          hardening row staying retired, so re-read the dashboard before trusting this gate"
     );
-    // No canonical report, so no close is derivable from anything on disk.
+    // The assertion this gate was written to hold while no report existed. A report now exists (2026
+    // -12-27, `killed=2 survived=11 bad=0 masked=0`), so absence is no longer the reason the row is
+    // open, and a bare `is_none()` here would have gone red for a good reason: the dashboard is now
+    // defended by a measurement, not by a missing file. Re-read as the stronger claim - the canonical
+    // report on disk does not close the row, which is why **13** above is still the true number.
+    let canonical = newest_report(&evidence::evidence_dir(), "mpsc-cross-thread")
+        .expect("the 2026-12-27 sweep filed a canonical row-10 report");
+    let text = std::fs::read_to_string(&canonical).expect("canonical report readable");
+    let ev = evidence::parse_report(&text);
+    let run = runner();
+    let id_files = identity_files(&root, &MPSC_CROSS_THREAD, &run, &[]);
+    let id_refs: Vec<&str> = id_files.iter().map(|s| s.as_str()).collect();
+    let problems = evidence::closure_problems(
+        &ev,
+        "mpsc-cross-thread",
+        &evidence::table_of(MPSC_CROSS_THREAD.mutants),
+        &[],
+        &root,
+        &id_refs,
+    );
     assert!(
-        newest_report(&evidence::evidence_dir(), "mpsc-cross-thread").is_none(),
-        "canonical row-10 evidence now exists: re-read this gate rather than re-assert it"
+        !problems.is_empty(),
+        "{} is on disk as a report that closes row 10, but this gate still asserts the row reads \
+         open at **13** with D3 unruled. One of the two is stale: if the row was closed by owner \
+         decision, both READMEs and every assertion above need re-reading, not this one relaxed",
+        canonical.display()
+    );
+    // And the reason it does not close is the battery's, not the gate's: measured on that report, 8
+    // survivors carry no `[equiv]` label and one edit was never graded because it hit the bound twice
+    // (126s, then 504s). Naming those two counts here is what stops a future edit from deleting the
+    // `needs attention` block and silently turning this gate green.
+    assert!(
+        ev.gaps.len() >= 8,
+        "the canonical report flags {} gap survivors; the 2026-12-27 sweep measured 8, so row 10's \
+         open state needs re-reading against the report rather than this floor",
+        ev.gaps.len()
+    );
+    assert!(
+        ev.killed + ev.survived + ev.invalid == mpsc::TOTAL - 1,
+        "the 2026-12-27 tally leaves one edit ungraded (the bound hit); if every edit is now graded \
+         and the row still reads open, re-read this gate against the report: {:?}+{:?}+{:?} of {}",
+        ev.killed,
+        ev.survived,
+        ev.invalid,
+        mpsc::TOTAL
     );
 }
 
