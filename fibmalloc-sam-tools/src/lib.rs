@@ -57,12 +57,36 @@ pub mod mutate_rounds_libc;
 /// one reason of its own: it contains a mutant that genuinely hangs, so it must only be run under a bounded
 /// backend. Its harness does not exist yet, which is part of why the module stays unregistered.
 ///
-/// Not declared as a module yet. `src/mutate_rounds_mpsc.rs` is a draft whose anchors and engine shapes were
-/// written against an API that predates the `KilledHang` / derived-bound work, so it does not compile (31
-/// errors, all in that file). Registering it before its anchors are re-verified against the current tree would
-/// make the crate red, and a red crate is what lets a round table claim kills that no sweep ran. The file is
-/// kept on disk as the starting point for the canonical table; this line goes back once it builds and its
-/// dry-run gates pass.
+/// Not declared as a module yet. `src/mutate_rounds_mpsc.rs` is a draft that does not compile, and the reason is
+/// not the one first recorded here. The earlier note said its anchors were written against an API that predates
+/// the `KilledHang` / derived-bound work. Checked 2026-12-27, that is false. Its 32 compile errors are 23 `&Target`
+/// passed where `Mutant::new` wants a `&'static str` key, 4 stale struct fields, and 5 misuses of removed items -
+/// all mechanical, and all fixable in minutes.
+///
+/// What is not fixable is that the table does not describe this module. A complete census of all 23 rows, taken
+/// with `ast-grep -p 'Mutant::new($NAME, $T, $OLD, $NEW)' --json` so the count is structural rather than a regex
+/// guess, finds 0 of 23 `old` anchors present in `fibmalloc-core/src/mpsc.rs`. Seven of them are `pub const`
+/// identifiers, so the census also resolves each through `pub const $N: &str = $V;` in the same file - skipping
+/// that step would have reported 16 and left 7 unexamined, which is how a table like this survives an audit. Nine
+/// of the ten scope signatures are likewise absent. And `MIN_CAPACITY`, `fn claim(&self, mut tail: usize, seq:
+/// &AtomicUsize)`, and a `Pointer` type appear nowhere in the library.
+///
+/// The cause is visible in one pair of strings. The draft anchors on `tail.load(std::sync::atomic::Ordering::
+/// Acquire)`; the module's real read is `self.tail.0.load(Ordering::Relaxed)`, because `tail` is a newtype
+/// `Tail(AtomicU64)` field, not a bare atomic, and the ordering imports are short. So the table was not drifted
+/// out of validity by a refactor - it was written against a shape the code never had. It also contradicts itself:
+/// the header and a test both claim fifteen rows in a file that declares twenty-three, and its only label is a
+/// single `.compile()` on a row its own gap note attributes to a different edit.
+///
+/// Checking the two stale worktree copies in `davidmarceau-projects-sam/` does not rescue it either: all three
+/// `mpsc.rs` files are the same 596 lines and none contains those names, so this is not the look-alike-tree
+/// failure `AGENTS.md` section 4 warns about.
+///
+/// The rule it exercises is `AGENTS.md` section 3 read back at the input side: a clean report is consistent with
+/// the intended oracle never having started, and a clean-looking table is consistent with anchors that match
+/// nothing. The file is kept on disk as a reference for the gates a round should carry - anchor resolution,
+/// occurrence walking, witness-name existence, claim attribution - not as a starting point for the canonical
+/// table, which has to be authored against the current source. This line goes back when that table exists.
 // pub mod mutate_rounds_mpsc;
 /// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
 /// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
