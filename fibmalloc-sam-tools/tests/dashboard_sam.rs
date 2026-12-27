@@ -639,7 +639,9 @@ fn canonical_reports() -> Vec<String> {
     };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        let Some(stem) = name.strip_suffix(".txt") else { continue };
+        let Some(stem) = name.strip_suffix(".txt") else {
+            continue;
+        };
         // Only the header is needed, and `round:` is always in it, so do not read whole batteries
         // into memory just to ask one question of the first few lines.
         let Ok(text) = std::fs::File::open(e.path()).and_then(|mut f| {
@@ -684,7 +686,11 @@ fn row_cells(path: &Path, n: usize) -> Vec<String> {
             continue;
         }
         let cells: Vec<&str> = t.trim_matches('|').split('|').map(str::trim).collect();
-        if cells.first().map(|c| c.parse::<usize>() == Ok(n)).unwrap_or(false) {
+        if cells
+            .first()
+            .map(|c| c.parse::<usize>() == Ok(n))
+            .unwrap_or(false)
+        {
             return cells.iter().map(|c| c.to_string()).collect();
         }
     }
@@ -703,9 +709,16 @@ fn row_cells(path: &Path, n: usize) -> Vec<String> {
 fn closed_rows_match_the_table_and_the_evidence_sam() {
     use std::collections::BTreeSet;
 
-    let lib = dashboards().into_iter().find(|p| p.ends_with("rs-fibmalloc/README.md")).expect("library dashboard in the list");
+    let lib = dashboards()
+        .into_iter()
+        .find(|p| p.ends_with("rs-fibmalloc/README.md"))
+        .expect("library dashboard in the list");
     let rows = parse_rows(&lib);
-    assert_eq!(rows.len(), 13, "the library table must have 13 rows for this gate to mean anything");
+    assert_eq!(
+        rows.len(),
+        13,
+        "the library table must have 13 rows for this gate to mean anything"
+    );
     let reports = canonical_reports();
     assert!(
         reports.len() >= 30,
@@ -727,7 +740,13 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
         reports.len(),
         all_files
     );
-    for leak in ["SUPERSEDED", "NOIDENTITY", "INHERITED", "FULLBATTERY", "DIRTYSOURCE"] {
+    for leak in [
+        "SUPERSEDED",
+        "NOIDENTITY",
+        "INHERITED",
+        "FULLBATTERY",
+        "DIRTYSOURCE",
+    ] {
         let hits: Vec<&String> = reports.iter().filter(|s| s.contains(leak)).collect();
         assert!(
             hits.is_empty(),
@@ -770,7 +789,9 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
     let line = text
         .lines()
         .find(|l| l.starts_with("Rows ") && l.contains("are closed"))
-        .expect("the library README must state which rows are closed, in a sentence starting 'Rows '");
+        .expect(
+            "the library README must state which rows are closed, in a sentence starting 'Rows '",
+        );
     let head = line.split(" are closed").next().unwrap();
     let mut stated: BTreeSet<usize> = BTreeSet::new();
     for tok in head
@@ -779,7 +800,9 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
         .filter(|t| !t.is_empty())
     {
         if let Some((a, b)) = tok.split_once('-') {
-            let (Ok(a), Ok(b)) = (a.parse::<usize>(), b.parse::<usize>()) else { continue };
+            let (Ok(a), Ok(b)) = (a.parse::<usize>(), b.parse::<usize>()) else {
+                continue;
+            };
             for n in a..=b {
                 stated.insert(n);
             }
@@ -814,7 +837,8 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
     // 2026-12-26, so it is not in the set at all - the table has no hardening row to derive from).
     let open: Vec<usize> = (1..=13).filter(|n| !derived.contains(n)).collect();
     assert_eq!(
-        open, vec![10],
+        open,
+        vec![10],
         "row 10 was the only open row; anything else moving means either the evidence landed \
          (good, update the sentence) or a canonical report went missing (bad, find out which)"
     );
@@ -840,7 +864,9 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
     let mut open: BTreeSet<String> = Default::default();
     let mut settled: BTreeSet<String> = Default::default();
     for line in spec.lines() {
-        let Some(rest) = line.strip_prefix("|§3.2 Decision D") else { continue };
+        let Some(rest) = line.strip_prefix("|§3.2 Decision D") else {
+            continue;
+        };
         let id = format!("D{}", rest.chars().next().expect("a digit after D"));
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
         match cells.get(1).copied() {
@@ -864,7 +890,9 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
     // The prose says a decision is resolved only where it is written RESOLVED.
     let mut resolved_prose: BTreeSet<String> = Default::default();
     for line in spec.lines() {
-        let Some(rest) = line.strip_prefix("- **D") else { continue };
+        let Some(rest) = line.strip_prefix("- **D") else {
+            continue;
+        };
         let id = format!("D{}", rest.chars().next().expect("a digit after D"));
         if line.contains("RESOLVED") {
             resolved_prose.insert(id);
@@ -877,12 +905,18 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
     );
 
     // Every decision the dashboards cite as the reason a row is open.
-    let lib = dashboards().into_iter().find(|p| p.ends_with("rs-fibmalloc/README.md")).expect("library dashboard");
+    let lib = dashboards()
+        .into_iter()
+        .find(|p| p.ends_with("rs-fibmalloc/README.md"))
+        .expect("library dashboard");
     let mut cited: BTreeSet<String> = Default::default();
     for r in parse_rows(&lib) {
         for cell in row_cells(&lib, r.n).iter().skip(7) {
             for b in cell.split(|c: char| !c.is_ascii_alphanumeric()) {
-                if b.len() != 2 || !b.starts_with('D') || !b[1..].bytes().all(|d| d.is_ascii_digit()) {
+                if b.len() != 2
+                    || !b.starts_with('D')
+                    || !b[1..].bytes().all(|d| d.is_ascii_digit())
+                {
                     continue;
                 }
                 if let Ok(1..=4) = b[1..].parse::<usize>() {
