@@ -19,8 +19,9 @@
 //!
 //! So this round asks one more question per row: did the scoped code even compile to different bytes? That is
 //! the engine's opt-in witness (`SweepOptions::code_scope`, `crate::witness`), and it is set for this round by
-//! its harness, not here. `IDENTICAL` means the mutant produced no different scoped code, which is what an
-//! unobservable edit looks like and is the honest closure for those rows. `DIFFERS` is deliberately not a pass:
+//! its harness, not here. `code=IDENTICAL` means the mutant produced no different scoped code, which is what an
+//! unobservable edit looks like and is the honest closure for those rows. `code=CHANGED(n/m)` is deliberately not
+//! a pass:
 //! a whole-function byte comparison moves when addresses move, so a real difference cannot be distinguished
 //! from a shift. Anything the witness cannot measure refuses, in words, rather than going blank.
 //!
@@ -49,8 +50,11 @@
 //!   property is asserted at [mpsc-pop-3] and measured nowhere. `debug_does_not_expose_the_consumer_cursor` grades
 //!   the API half of it (a safe method must not read the cursor), which is the half an edit can break.
 //! - **Field widths and the 64-byte stride.** A change here is a compile error or a failed layout assert, not a
-//!   behaviour, and the asserts live in the `--lib` battery while this round's oracle is the integration target,
-//!   which the runner cannot address in the same command. They stay level-1 assertion evidence for the row.
+//!   behaviour. The asserts live in the `--lib` battery, which one command *can* reach alongside the integration
+//!   target (`--lib --test mpsc_test` lists both, measured), but this round's oracle is `mpsc_test` alone: cargo
+//!   stops at the first failing target, so a lib assert that went red would short-circuit the integration battery
+//!   and the kill would be booked against the layout assert. No edit below changes a field width or a stride, so
+//!   they would add that misattribution risk and no verdict. They stay level-1 assertion evidence for the row.
 
 use super::mutate::{Classify, FileSpec, Mutant, Round, Target};
 
@@ -115,11 +119,19 @@ const MPSC_TARGETS: &[Target] = &[
 /// classifier and would make every row of this round look equivalent.
 ///
 /// The four `mpsc::tests::*` lib tests (`ctor_tags_are_the_slot_index`, `field_widths_match_upstream`,
-/// `three_fields_three_cache_lines`, `stale_tail_loses_even_after_a_full_lap`) are *not* listed here and cannot
-/// be: `Runner::args` emits either `--lib` or the `extra` passthrough that carries `--test mpsc_test`, and cargo
-/// unions target filters, so asking for both runs the library tests with no filters while naming them would still
-/// never run the ones that matter. The `--lib` layout asserts need a runner of their own, which is a harness
-/// decision and not this table's; see the round note on field widths.
+/// `three_fields_three_cache_lines`, `stale_tail_loses_even_after_a_full_lap`) are *not* listed here. An earlier
+/// note in this file claimed they could not be, on the belief that `Runner::args` emits either `--lib` or the
+/// `extra` passthrough. That was wrong and is corrected here from a measurement, because a false reason in a
+/// round header is worse than no reason: `cargo test --offline -p fibmalloc-core --lib --test mpsc_test --
+/// --list` does run both targets (measured: 428 lib tests and 14 integration tests listed), so one runner can
+/// reach the library asserts. They stay out of
+/// this list on purpose, for a different and real reason: cargo stops a test command at the first failing
+/// *target*, so a lib assert that went red under a field-width edit would short-circuit `mpsc_test` entirely and
+/// the sweep would book that kill against the layout assert while its integration oracle never ran - the exact
+/// misattribution the `zeroed-*` scenario round documents for its own filters. None of the edits below changes a
+/// field width or a stride, so the asserts would only ever add that failure mode, never a verdict this table
+/// needs. `cargo test -p fibmalloc-core --lib -- mpsc::tests` passes all four on the current tree, so
+/// nothing here is dodging a red.
 const MPSC_FILTERS: &[&str] = &[
     "new_queue_is_empty",
     "fifo_order_survives_repeated_wraparound",
