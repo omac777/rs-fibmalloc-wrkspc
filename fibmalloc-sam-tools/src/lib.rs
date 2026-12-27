@@ -66,8 +66,9 @@ pub mod mutate_rounds_libc;
 /// compiled because an anchor is a string. What is here now was authored against the current source, and the
 /// module's own tests re-check every anchor through the engine's edit path (`apply_in_span` at the resolved span),
 /// every filter against the battery, and every label against the source shape it claims, so the failure the audit
-/// found cannot recur silently. A live sweep waits on its harness (`tests/mutate_mpsc_sam.rs`), which has to
-/// carry the bounded runner this round's hang-labelled row requires.
+/// found cannot recur silently. A live sweep waits on its harness (`tests/mpsc_cross_thread.rs`), which carries
+/// the bounded runner this round's hang-labelled row requires and writes the canonical evidence the row's gate
+/// then reads.
 pub mod mutate_rounds_mpsc;
 /// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
 /// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
