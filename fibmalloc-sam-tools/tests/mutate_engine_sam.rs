@@ -1725,6 +1725,7 @@ fn sweep_respects_target_name_and_limit_selection_sam() {
         limit: 1,
         baseline: false,
         timeout_secs: 0,
+        code_scope: Vec::new(),
     };
     let report = sweep(&view, &dir, &opts, &mut backend);
     assert_eq!(
@@ -1750,6 +1751,7 @@ fn sweep_respects_target_name_and_limit_selection_sam() {
         limit: 0,
         baseline: false,
         timeout_secs: 0,
+        code_scope: Vec::new(),
     };
     let r2 = sweep(&view, &dir, &opts2, &mut b2);
     assert_eq!(b2.calls.len(), 1);
@@ -3759,6 +3761,7 @@ fn killedhang_is_a_kill_between_the_other_paths_and_survived_sam() {
             detail: String::new(),
             flag: String::new(),
             second: String::new(),
+            code: String::new(),
         },
         mutate::Row {
             name: "t",
@@ -3768,6 +3771,7 @@ fn killedhang_is_a_kill_between_the_other_paths_and_survived_sam() {
             detail: String::new(),
             flag: String::new(),
             second: String::new(),
+            code: String::new(),
         },
         mutate::Row {
             name: "s",
@@ -3777,6 +3781,7 @@ fn killedhang_is_a_kill_between_the_other_paths_and_survived_sam() {
             detail: String::new(),
             flag: String::new(),
             second: String::new(),
+            code: String::new(),
         },
     ];
     let tally = Report::tally_for(&rows);
@@ -3886,6 +3891,7 @@ fn timed_out_has_its_own_label_and_bucket_sam() {
             detail: String::new(),
             flag: String::new(),
             second: String::new(),
+            code: String::new(),
         },
         mutate::Row {
             name: "b",
@@ -3895,6 +3901,7 @@ fn timed_out_has_its_own_label_and_bucket_sam() {
             detail: String::new(),
             flag: String::new(),
             second: String::new(),
+            code: String::new(),
         },
     ];
     let tally = Report::tally_for(&rows);
@@ -3903,4 +3910,179 @@ fn timed_out_has_its_own_label_and_bucket_sam() {
         vec![(Status::TimedOut, 1), (Status::Invalid, 1)],
         "both buckets appear, TIMED-OUT before BAD-MUT"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The code witness, wired through the sweep loop.
+//
+// `src/witness.rs` proves the fingerprinting on its own. What is checked here is the engine's half: that a scope
+// is turned on only by request, that the reference is taken from the baseline's own build rather than whatever
+// the cache holds, and that a row which cannot be fingerprinted prints a refusal instead of a blank. The last one
+// matters most: `code=` is evidence, and a missing piece of evidence that renders like an unremarkable field is
+// indistinguishable from a round that never asked for it.
+// ---------------------------------------------------------------------------
+
+/// The tool's own test binary, as cargo prints it: `Running tests/x.rs (dir/name-hash)`. It is an ELF with the
+/// `fibmalloc_sam_tools` symbols the witness scopes over, so the sweep reads real bytes rather than a fixture.
+fn self_artifact_line() -> String {
+    format!(
+        "running 12 tests\ntest result: ok. 12 passed; 0 failed; 0 ignored; measured\n\
+         Running tests/selftest.rs ({})\n",
+        std::env::current_exe().unwrap().display()
+    )
+}
+
+#[test]
+fn code_scope_is_off_unless_asked_and_leaves_the_field_empty_sam() {
+    let dir = write_synth_tree("codescope-off");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::new(&[PASSED]);
+    // The default options carry no scope, which is every committed round in this tree.
+    let report = sweep(&view, &dir, &SweepOptions::default(), &mut backend);
+    assert!(report.rows.iter().all(|r| r.code.is_empty()));
+    // And the printed rows are byte-what they were before the field existed: an empty code adds no segment, so
+    // reports written before this feature still read the same as reports written after it.
+    assert!(!report.text().contains("code="), "{}", report.text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_requested_scope_fingerprints_the_baseline_and_closes_a_survivor_sam() {
+    let dir = write_synth_tree("codescope-on");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let line = self_artifact_line();
+    // Both the baseline and the mutant name the same artifact, which is the inert case: the mutant's source edit
+    // is never compiled, so the executed bytes cannot differ, and the witness is the only evidence available.
+    let mut backend = Scripted::new(&[&line]);
+    let opts = SweepOptions {
+        baseline: true,
+        code_scope: vec!["fibmalloc_sam_tools::witness".to_string()],
+        ..SweepOptions::default()
+    };
+    let report = sweep(&view, &dir, &opts, &mut backend);
+    assert!(
+        !report.baseline_note.contains("code witness unavailable"),
+        "the baseline fingerprint should have worked: {}",
+        report.baseline_note
+    );
+    let survivor = report
+        .rows
+        .iter()
+        .find(|r| r.status == Status::Survived)
+        .expect("the scripted round yields a survivor");
+    assert_eq!(survivor.code, "code=IDENTICAL");
+    // `proves_inert` additionally requires that no scoped name was left unmeasured, so this asserts the digest
+    // covered every symbol in scope rather than only the ones with a size.
+    assert!(
+        !survivor.code.contains("unmeasured"),
+        "an unmeasured symbol would block the inert claim: {}",
+        survivor.code
+    );
+    // The token renders, and renders as a trailing detail segment before the flag: the behavioural verdict leads
+    // the line and the machine evidence qualifies it, which is the correct order of authority - the witness can
+    // close a survivor, it cannot overturn a kill.
+    let text = report.text();
+    assert!(text.contains("| code=IDENTICAL"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_run_that_names_no_artifact_refuses_rather_than_going_blank_sam() {
+    let dir = write_synth_tree("codescope-noart");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    let mut backend = Scripted::new(&[PASSED]);
+    // A scripted fixture prints no `Running` line, so there is no binary to fingerprint. The row has to say that
+    // rather than print a field a reader would otherwise take for a passed check.
+    let opts = SweepOptions {
+        baseline: true,
+        code_scope: vec!["fibmalloc_sam_tools::witness".to_string()],
+        ..SweepOptions::default()
+    };
+    let report = sweep(&view, &dir, &opts, &mut backend);
+    assert!(
+        report
+            .baseline_note
+            .contains("code witness unavailable: no artifact path in the run output"),
+        "{}",
+        report.baseline_note
+    );
+    assert!(
+        report.rows.iter().all(|r| r.code.starts_with("code=none(")),
+        "every row says why it has no fingerprint, not nothing: {:?}",
+        report.rows.iter().map(|r| &r.code).collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_needle_matching_no_symbol_refuses_instead_of_claiming_an_empty_pass_sam() {
+    let dir = write_synth_tree("codescope-nomatch");
+    let round = sweep_round();
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // A real artifact this time, so the refusal comes from the scope, not from a missing file: the witness found
+    // thousands of function symbols and not one of them matched. A digest over no names is the degenerate case
+    // where "identical" is vacuously true, and printing `code=IDENTICAL` there would close a survivor on nothing.
+    let line = self_artifact_line();
+    let mut backend = Scripted::new(&[&line]);
+    let opts = SweepOptions {
+        baseline: true,
+        code_scope: vec!["no_such_crate::no_such_mod".to_string()],
+        ..SweepOptions::default()
+    };
+    let report = sweep(&view, &dir, &opts, &mut backend);
+    assert!(
+        report.baseline_note.contains("matched none of the ")
+            && report
+                .baseline_note
+                .contains("function symbols in the artifact"),
+        "the refusal should name the scope, not just say unavailable: {}",
+        report.baseline_note
+    );
+    let survivor = report
+        .rows
+        .iter()
+        .find(|r| r.status == Status::Survived)
+        .expect("the scripted round yields a survivor");
+    assert!(
+        survivor.code.starts_with("code=none(") && !survivor.code.contains("IDENTICAL"),
+        "an unscoped witness must not read as inert: {}",
+        survivor.code
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_hung_run_refuses_a_fingerprint_because_it_never_finished_sam() {
+    let dir = write_synth_tree("codescope-hang");
+    // One mutant, labelled `[hangs]`, so the timeout is the expected verdict and the row comes from `hang_row`.
+    let round = synth_round(
+        "synth",
+        SWEEP_FILES,
+        SWEEP_TARGETS,
+        HANG_MUTANTS,
+        Classify::Runtime,
+        None,
+    );
+    let view: RoundView<'_> = round.select_targets(&[]);
+    // A baseline that completes, then the mutant run that is killed for exceeding the bound.
+    let mut backend = Scripted::bounded(&[PASSED], &[1]);
+    let opts = SweepOptions {
+        baseline: true,
+        timeout_secs: 5,
+        code_scope: vec!["fibmalloc_sam_tools::witness".to_string()],
+        ..SweepOptions::default()
+    };
+    let report = sweep(&view, &dir, &opts, &mut backend);
+    let row = report
+        .rows
+        .iter()
+        .find(|r| r.name == "survives")
+        .expect("the hang mutant's row");
+    // No fingerprint, whatever the artifact on disk happens to be: the child was stopped mid-run, so a digest of
+    // the binary cargo named in truncated output would be a claim about a build whose tests never completed.
+    assert_eq!(row.code, "code=none(run bound hit)");
+    let _ = std::fs::remove_dir_all(&dir);
 }

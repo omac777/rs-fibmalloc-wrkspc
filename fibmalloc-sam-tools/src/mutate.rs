@@ -90,6 +90,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::witness::{Scope, Witness};
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -2182,6 +2184,10 @@ pub struct Row {
     pub flag: String,
     /// Confirming-pass note, e.g. `runtime alone: KILLED-RUNTIME`.
     pub second: String,
+    /// Code evidence from [`crate::witness`]: `code=IDENTICAL`, `code=CHANGED(n/m)`,
+    /// `code=INCONCLUSIVE(unmeasured=n)`, or a `code=none(...)` refusal. Empty when the sweep had no
+    /// [`SweepOptions::code_scope`], which is the overwhelming majority of rows in every committed report.
+    pub code: String,
 }
 
 impl fmt::Display for Row {
@@ -2196,6 +2202,13 @@ impl fmt::Display for Row {
         }
         if !self.second.is_empty() {
             s.push_str(&format!(" | {}", self.second));
+        }
+        // Before the flag, which stays the row's last token as it is in every committed report: a reader scanning
+        // old rounds and new ones sees the verdict, then the detail segments, then the marker. The order of
+        // authority is unchanged by it - the witness can close a survivor, it cannot overturn a kill - and the
+        // behavioural verdict still leads the line.
+        if !self.code.is_empty() {
+            s.push_str(&format!(" | {}", self.code));
         }
         if !self.flag.is_empty() {
             s.push_str(&format!(" {}", self.flag));
@@ -2476,6 +2489,16 @@ pub struct SweepOptions {
     /// wait-forever behaviour, which is only correct when reproducing a recorded sweep on a tree that cannot
     /// loop.
     pub timeout_secs: u64,
+    /// Fingerprints the scoped function bytes of each artifact a run executed, and records the comparison on the
+    /// row. Off when empty, because it is the only opt-in part of a sweep: it needs a needle list that only the
+    /// round's author knows, and it reads the binary cargo just built.
+    ///
+    /// What it buys is the one distinction a behavioural verdict cannot make. A survivor says the battery passed;
+    /// it does not say the mutant's code differed from the baseline's, which is the difference between an edit the
+    /// optimiser folded away (no test could ever have killed it) and an edit that produced different code the suite
+    /// slept through. Empty needles or a scope that matches nothing stops the witness with a note rather than
+    /// producing a green, and see [`crate::witness`] for why only the identical direction is a finding.
+    pub code_scope: Vec<String>,
 }
 
 /// `SweepOptions::timeout_secs` value meaning "never kill a child, wait as long as it takes".
@@ -2598,6 +2621,22 @@ impl Baseline {
     }
 }
 
+/// Fingerprint the code a run actually executed, from the combined output of that run.
+///
+/// A witness failure is never an error path out of a sweep: it yields a `code=none(reason)` note on the row and the
+/// behavioural verdict stands alone. That asymmetry is deliberate. The only claim the witness can make is to close
+/// a survivor as inert, and it cannot overturn a kill, so a missing fingerprint costs evidence and nothing else,
+/// while failing the round over it would turn a measurement gap into a fabricated verdict.
+fn witness_from_run(out: &str, root: &Path, scope: &Scope) -> Result<Witness, String> {
+    let artifacts = crate::witness::artifacts_from_output(out, root);
+    if artifacts.is_empty() {
+        // A scripted fixture, or a run whose build never got as far as linking, prints no `Running` line. There is
+        // no binary to fingerprint, and saying so beats inventing a path by mtime.
+        return Err("no artifact path in the run output".to_string());
+    }
+    Witness::fingerprint_all(&artifacts, scope).map_err(|e| e.to_string())
+}
+
 /// Run the battery on the unmutated tree and record what it already fails.
 ///
 /// This exists because the retired harnesses had no such pass and so could not tell a mutant kill from a broken
@@ -2614,7 +2653,7 @@ fn read_baseline<B: Backend>(
     filters: &[String],
     round: &Round,
     bound: RunBound,
-) -> Result<(Baseline, String), String> {
+) -> Result<(Baseline, String, String), String> {
     // Timed because this run doubles as the calibration for every mutant bound in the sweep (see
     // `Baseline::elapsed_secs`). Measured around the call rather than read from the child's own report, since
     // what matters is the wall-clock cost of build-plus-run on this tree at this moment.
@@ -2658,6 +2697,10 @@ fn read_baseline<B: Backend>(
             elapsed_secs,
         },
         note,
+        // Handed back so the sweep can fingerprint the artifact this very run executed. The baseline witness has to
+        // come from the same pass that produced the "what was already failing" list, or a row would be compared
+        // against a build of a different tree.
+        out,
     ))
 }
 
@@ -2670,7 +2713,23 @@ fn secs_of(bound: RunBound) -> u64 {
     }
 }
 
+/// The row's code evidence when there is no fingerprint to compare, spelled as a refusal.
+///
+/// Only produced for a sweep that asked for code evidence: an unconfigured sweep leaves `code` empty so every
+/// committed report keeps the shape it has today. A refusal is never a blank, because a blank on a row the reader
+/// expected to be measured is indistinguishable from a measurement that found nothing.
+fn code_refusal(want: bool, reason: &str) -> String {
+    if want {
+        format!("code=none({reason})")
+    } else {
+        String::new()
+    }
+}
+
 /// Grade a child run that was killed for exceeding the sweep's wall-clock bound.
+///
+/// `code` is the evidence token, which every caller passes as a refusal here: the run was stopped before it
+/// finished, so an artifact named by truncated output would be a fingerprint of a build whose tests never ran.
 ///
 /// The same observation - "this run did not finish" - is two opposite findings depending on what the table
 /// predicted, and collapsing them is the failure this splits. A mutant labelled [`Labels::hangs`] exists to
@@ -2681,7 +2740,14 @@ fn secs_of(bound: RunBound) -> u64 {
 ///
 /// `equiv` is the mutant's own equivalence label: a labelled-equivalent edit that hangs cannot also be a
 /// measured equivalence, so the row is flagged for attention the way an unexpected runtime kill is.
-fn hang_row(m: &Mutant, line: usize, bound: RunBound, out: &str, where_: &str) -> Row {
+fn hang_row(
+    m: &Mutant,
+    line: usize,
+    bound: RunBound,
+    out: &str,
+    where_: &str,
+    code: String,
+) -> Row {
     let note = output_tail(out);
     let second = if note.is_empty() {
         "no output before the kill".to_string()
@@ -2715,6 +2781,7 @@ fn hang_row(m: &Mutant, line: usize, bound: RunBound, out: &str, where_: &str) -
         detail,
         flag,
         second,
+        code,
     }
 }
 
@@ -2881,6 +2948,7 @@ pub fn dry_run(view: &RoundView<'_>, root: &Path) -> Result<Report, EngineError>
                     String::new()
                 },
                 second: String::new(),
+                code: String::new(),
             }),
             Err(d) => push_invalid(&mut report, m.name, m.target, d),
         }
@@ -2930,6 +2998,7 @@ fn push_invalid(report: &mut Report, name: &'static str, target: &'static str, d
         detail,
         flag: "INVALID EDIT".to_string(),
         second: String::new(),
+        code: String::new(),
     });
 }
 
@@ -2992,6 +3061,7 @@ pub fn sweep<B: Backend>(
                 detail: e.to_string(),
                 flag: "NOT RUN".to_string(),
                 second: String::new(),
+                code: String::new(),
             });
             report.kill_paths = Report::tally(&report.rows);
             return report;
@@ -3027,6 +3097,18 @@ pub fn sweep<B: Backend>(
     // it. An explicit `timeout_secs` is a chosen policy, so hitting it is already the answer and there is nothing
     // to confirm.
     let mut bound_derived = false;
+    // The reference fingerprint, taken from the baseline pass's own artifact when the round asked for code evidence.
+    // `None` means no scope was configured or the baseline could not be fingerprinted, and every row then carries
+    // `code=none(...)` rather than a claim.
+    let mut base_witness: Option<Witness> = None;
+    let code_scope = Scope::new(
+        &opts
+            .code_scope
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    let want_code = !opts.code_scope.is_empty();
     if opts.timeout_secs > 0 && opts.timeout_secs != UNBOUNDED && !backend.bounds_runs() {
         report.bound_note = format!(
             "timeout_secs={} ignored: this backend cannot bound a child run",
@@ -3056,6 +3138,7 @@ pub fn sweep<B: Backend>(
                 detail: e,
                 flag: "NOT RUN".to_string(),
                 second: String::new(),
+                code: String::new(),
             });
             // Nothing was written, but the report still has to say whether the tree is clean, because a caller
             // that checks `restored` would otherwise see the default `false` and hunt for a leak that never
@@ -3073,9 +3156,11 @@ pub fn sweep<B: Backend>(
     // even build or select nothing has no battery to measure against.
     if opts.baseline {
         match read_baseline(backend, root, &filters, round, calibration_bound) {
-            Ok((b, note)) if b.unusable => {
+            Ok((b, note, _bout)) if b.unusable => {
                 // The tree cannot build, or the filters selected nothing. Running mutants would grade each one
-                // against a baseline that never worked, so the round reports one row and stops.
+                // against a baseline that never worked, so the round reports one row and stops. The baseline's own
+                // output is discarded rather than fingerprinted: an unusable run has no build to be a reference
+                // for, and a witness taken from it would make every later mutant look changed against nothing.
                 report.invalid = view.mutants.len();
                 report.baseline_note = note.clone();
                 report.pre_existing = b.failing.clone();
@@ -3096,6 +3181,7 @@ pub fn sweep<B: Backend>(
                     detail: format!("unmutated tree is not measurable: {note}"),
                     flag: "NOT RUN".to_string(),
                     second: String::new(),
+                    code: String::new(),
                 });
                 let clean = session.is_clean();
                 drop(session);
@@ -3103,8 +3189,21 @@ pub fn sweep<B: Backend>(
                 report.kill_paths = Report::tally(&report.rows);
                 return report;
             }
-            Ok((b, note)) => {
+            Ok((b, note, bout)) => {
                 report.baseline_note = note;
+                // Fingerprint the tree this very pass measured, before any edit exists, so each mutant row is
+                // compared against the build its own verdict came from. Appended rather than assigned so a
+                // baseline note that already says something is not lost, and never fatal: the behavioural sweep
+                // still runs, the rows just carry `code=none(...)`.
+                if want_code {
+                    match witness_from_run(&bout, root, &code_scope) {
+                        Ok(w) => base_witness = Some(w),
+                        Err(e) => {
+                            report.baseline_note =
+                                format!("{}; code witness unavailable: {e}", report.baseline_note)
+                        }
+                    }
+                }
                 report.pre_existing = b.failing.clone();
                 // The sweep's own calibration: every mutant run from here is bounded by what this baseline took.
                 // `UNBOUNDED` opts out even though a timing now exists, and an explicit `timeout_secs` overrides
@@ -3139,6 +3238,7 @@ pub fn sweep<B: Backend>(
                     detail: e,
                     flag: "NOT RUN".to_string(),
                     second: String::new(),
+                    code: String::new(),
                 });
                 let clean = session.is_clean();
                 drop(session);
@@ -3210,6 +3310,7 @@ pub fn sweep<B: Backend>(
                 detail: e.to_string(),
                 flag: "SKIPPED".to_string(),
                 second: String::new(),
+                code: String::new(),
             });
             continue;
         }
@@ -3256,8 +3357,17 @@ pub fn sweep<B: Backend>(
                         Ok((o2, true)) => {
                             // Hung at the wider bound too, so the original bound was not the problem.
                             let _ = session.restore(t.file);
-                            let row =
-                                hang_row(m, applied.line, RunBound::Seconds(confirm), &o2, "");
+                            let row = hang_row(
+                                m,
+                                applied.line,
+                                RunBound::Seconds(confirm),
+                                &o2,
+                                "",
+                                // A child killed for exceeding the bound never completed, so the artifact cargo
+                                // named in this truncated output belongs to a run whose tests did not finish.
+                                // There is no fingerprint worth claiming, and saying so beats a blank.
+                                code_refusal(want_code, "run bound hit"),
+                            );
                             apply_hang_row(&mut report, row, m.labels.equiv);
                             continue;
                         }
@@ -3272,7 +3382,14 @@ pub fn sweep<B: Backend>(
                     Some(text) => text,
                     None => {
                         let _ = session.restore(t.file);
-                        let row = hang_row(m, applied.line, bound, &o, "");
+                        let row = hang_row(
+                            m,
+                            applied.line,
+                            bound,
+                            &o,
+                            "",
+                            code_refusal(want_code, "run bound hit"),
+                        );
                         apply_hang_row(&mut report, row, m.labels.equiv);
                         continue;
                     }
@@ -3306,7 +3423,14 @@ pub fn sweep<B: Backend>(
                     // unlabelled one is still an unmeasured row. Kept distinct from the non-`Invalid` branches
                     // below by counting here rather than re-entering the early-continue path, so a hung mutant is
                     // counted exactly once either way.
-                    let hang = hang_row(m, applied.line, bound, &o2, " on the retry");
+                    let hang = hang_row(
+                        m,
+                        applied.line,
+                        bound,
+                        &o2,
+                        " on the retry",
+                        code_refusal(want_code, "run bound hit on the retry"),
+                    );
                     status = hang.status;
                     detail = format!("{} (first pass reported {detail})", hang.detail);
                     out = o2;
@@ -3324,6 +3448,25 @@ pub fn sweep<B: Backend>(
                 }
             }
         }
+        // Fingerprint the code this run executed, while the artifact on disk is still the mutant's. This has to
+        // happen before the neuter pass below, because that runs cargo again and the linked binary at the same
+        // path becomes the neutered build; fingerprinting after it would compare the wrong code and report a
+        // machine claim that never existed. `out` is the text that produced the verdict being recorded, including
+        // the retry case, where the first pass was discarded.
+        let code = if want_code {
+            match witness_from_run(&out, root, &code_scope) {
+                Err(e) => format!("code=none({e})"),
+                Ok(w) => match &base_witness {
+                    None => format!(
+                        "code=none(no baseline witness; {} scoped names measured)",
+                        w.scoped()
+                    ),
+                    Some(b) => w.code_token(Some(b)),
+                },
+            }
+        } else {
+            String::new()
+        };
         // Remove failures the tree already had, then rewrite the row so it states what was actually measured.
         let (masked, fresh, _masked_names) = mask_against_baseline(&baseline, status, &out);
         if masked != status {
@@ -3421,6 +3564,7 @@ pub fn sweep<B: Backend>(
             detail,
             flag,
             second,
+            code,
         });
     }
 
@@ -3443,6 +3587,7 @@ pub fn sweep<B: Backend>(
                 detail: f,
                 flag: "SOURCE NOT RESTORED".to_string(),
                 second: String::new(),
+                code: String::new(),
             });
         }
     }
@@ -3578,6 +3723,10 @@ pub fn options_from_env() -> SweepOptions {
         // `SweepOptions::timeout_secs`); FIBMALLOC_MUTATE_TIMEOUT overrides the derived number, and
         // FIBMALLOC_MUTATE_TIMEOUT=unbounded restores the old wait-forever behaviour.
         timeout_secs: timeout_from_env(),
+        // Off unless the round asks for it. A witness needs a needle list, and a wrong needle has to fail as
+        // `code=none(...)` on the row rather than silently fingerprint the wrong code, so this is not something an
+        // environment variable should invent. The mpsc harness sets it explicitly.
+        code_scope: Vec::new(),
     }
 }
 

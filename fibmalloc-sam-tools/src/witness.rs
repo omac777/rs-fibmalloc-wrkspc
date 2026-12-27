@@ -260,6 +260,46 @@ impl Witness {
         })
     }
 
+    /// Digest every scoped function across several artifacts of one scope.
+    ///
+    /// Used when a run executed more than one binary, which is the normal case for a filtered cargo invocation
+    /// that touches a lib target and an integration test. Names are merged, so a generic instantiated in both
+    /// binaries ends up with one key and two digests, and the delta treats that list as a unit: a change to either
+    /// copy shows up. Taking only the first artifact would have the witness measure code the verdict did not come
+    /// from, which is worse than measuring nothing, because it reads as evidence.
+    pub fn fingerprint_all(paths: &[PathBuf], scope: &Scope) -> Result<Self, WitnessError> {
+        let Some((first, rest)) = paths.split_first() else {
+            return Err(WitnessError::Io {
+                path: PathBuf::from("<none>"),
+                detail: format!(
+                    "scope {} named no artifact in the run output",
+                    scope.label()
+                ),
+            });
+        };
+        let mut out = Self::fingerprint(first, scope)?;
+        for p in rest {
+            let more = Self::fingerprint(p, scope)?;
+            for (name, digests) in more.names {
+                out.names.entry(name).or_default().extend(digests);
+            }
+            out.unmeasurable.extend(more.unmeasurable);
+            out.func_symbols += more.func_symbols;
+        }
+        if !rest.is_empty() {
+            // Say how many artifacts were folded in, once, so a report line traces back to the binaries measured
+            // without the suffix repeating per file.
+            out.scope = format!("{} [{} files]", out.scope, 1 + rest.len());
+        }
+        for digests in out.names.values_mut() {
+            digests.sort();
+            digests.dedup();
+        }
+        out.unmeasurable.sort();
+        out.unmeasurable.dedup();
+        Ok(out)
+    }
+
     /// Scoped names this witness covers.
     pub fn scoped(&self) -> usize {
         self.names.len()
@@ -424,6 +464,43 @@ impl CodeDelta {
             parts.join(",")
         }
     }
+}
+
+/// Every artifact the run says it executed, for the same reason [`artifact_from_output`] exists.
+///
+/// A cargo invocation prints one `Running` line per test target, so a sweep that filters across both a lib target
+/// and an integration test executes two binaries. Taking only the first would fingerprint whichever happened to
+/// print earlier - usually the lib unittest binary - while the verdict came from both. The paths are returned in
+/// the order printed, with duplicates removed, and only files that exist.
+pub fn artifacts_from_output(out: &str, root: &Path) -> Vec<PathBuf> {
+    let mut seen = Vec::new();
+    for line in out.lines() {
+        let t = line.trim();
+        let Some(rest) = t
+            .strip_prefix("Running")
+            .or_else(|| t.strip_prefix("running"))
+        else {
+            continue;
+        };
+        let rest = rest.trim();
+        let candidate = if let Some(inner) = rest
+            .rsplit_once('(')
+            .map(|(_, r)| r.strip_suffix(')').unwrap_or(r).trim())
+        {
+            inner.to_string()
+        } else {
+            rest.trim_matches('`').to_string()
+        };
+        if candidate.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(&candidate);
+        let p = if p.is_absolute() { p } else { root.join(p) };
+        if p.is_file() && !seen.contains(&p) {
+            seen.push(p);
+        }
+    }
+    seen
 }
 
 /// The artifact a run executed, taken from cargo's own output.
