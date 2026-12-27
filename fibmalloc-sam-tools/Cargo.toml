@@ -24,14 +24,20 @@ nom = "8"
 # same dependency with no version attached to it.
 libc = "0.2"
 # The witness fingerprints the function bytes of the crate under test so a survivor can be read as *machine*
-# equivalence rather than as test-suite equivalence (`mutate.rs`, `witness_sam`). Three names, all small, all
-# offline in this board's registry cache, and none of them reaches `fibmalloc-core`.
+# equivalence rather than as test-suite equivalence. It lands as `src/witness.rs`, following the `src/` naming
+# rule that modules carry no `-sam` suffix (`evidence.rs`, `mutate.rs`) while tests and bins do. Three names, all
+# small, all offline in this board's registry cache, and none of them reaches `fibmalloc-core`.
 #
-# `blake3` with only `std`: the default features are `std` alone, and the x86 assembly path is not compiled for
-# riscv64, so the build script needs `cc` (present) and produces scalar code. `mmap` is deliberately off: the
-# witness already holds the file in memory through `object`, and a mapping of the same bytes buys nothing.
-# `object` with `read`+`elf`+`std` only: no writer, no other format, no optional decompression, because the
-# witness reads symbol tables out of an ELF the engine just built and does nothing else.
+# `blake3` with only `std`. Measured on this board: the build script compiles no C at all (zero `.o` under
+# `target/debug/build/blake3-*`), because every path that would is gated on x86 - the sse2/sse41/avx2 assembly
+# sits behind `assert!(is_x86_64())`, the avx512 intrinsics likewise, and `neon` is aarch64 - so riscv64 gets the
+# portable Rust implementation. That is the property a witness wants: the digest does not depend on a C compiler
+# or on which ISA extensions the assembler happened to have. `cc` is still a build-dependency in the lock, and
+# the project `[env]` block already pins it to clang via `CC`/`CXX` for anything that does need it. `mmap` is
+# off because the witness holds the file through `object` already, and a second mapping of the same bytes buys
+# nothing. `object` with `read`+`elf`+`std` only: no writer, no other format, no optional decompression, because
+# the witness reads symbol tables out of an ELF the engine just built and does nothing else; it resolved to one
+# dependency, `memchr`.
 blake3 = { version = "1", default-features = false, features = ["std"] }
 object = { version = "0.41", default-features = false, features = ["read", "elf", "std"] }
 # Names in an ELF are mangled and the mangler embeds a metadata hash that moves when unrelated source changes,

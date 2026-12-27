@@ -83,3 +83,8 @@ pub mod mutate_rounds_usage;
 /// Row 5: the hand-authored ZEROED rounds over `Arena::push_zeroed` and `alloc_zeroed_in`, kept out of the
 /// generated catalogue for the same reason as the other hand rows. See the module docs.
 pub mod mutate_rounds_zeroed;
+/// The code witness: BLAKE3 fingerprints over the function bytes of the artifact a run executed, so a survivor
+/// can be read as machine-equivalent (inert) or as an oracle gap (different code, unnoticed). Used by the sweep
+/// backend to attach code evidence to a row; see the module docs for why the key is a demangled name and the
+/// artifact is a binary rather than an rlib.
+pub mod witness;
