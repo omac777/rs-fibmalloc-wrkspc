@@ -717,13 +717,23 @@ const MIRI_ABORT: &str = "running 1 test\ntest null_write_of_nonzero_length_is_d
                           \nerror: aborting due to 1 previous error\n\
                           error: test failed, to rerun pass `-p fibmalloc-core --test uc10_zeroed_miri_control_sam`\n";
 
+/// A run whose test binary died *and* whose build then failed: cargo prints its build banner, and because the
+/// process aborted there is no `test result:` summary and no `error[E####]` code. The message text is
+/// representative of cargo's wording rather than a captured transcript; what the fixture has to get right is the
+/// markers the classifier reads, and it has exactly one crash marker, one banner, no summary, and no code.
+const PANIC_AND_BUILD_BANNER: &str = "running 3 tests\ntest arena::arena_test::resize_grow_by_one_past_a_full_grant ... \n\
+                                      thread 'main' panicked at library/core/src/panicking.rs:219:5:\n\
+                                      memory allocation of 18446744073709551615 bytes failed\n\
+                                      error: test failed, to rerun pass `-p fibmalloc-core --lib`\n\
+                                      error: could not compile `fibmalloc-core` (lib test)\n";
+
 #[test]
 fn a_miri_ub_abort_classifies_as_a_kill_not_invalid_sam() {
     // This is what makes "add a miri round" a data change rather than a futility. A miri report has no
     // `test result:` line, so the summary path cannot see it, and `compile_re()` matches a bare `^error`, which
     // is the branch that would otherwise file a genuine kill as a compile failure. It has to land on the crash
-    // arm instead: `crashed && !build_failed && codes.is_empty()`, where `build_failed` is the two literal
-    // build-failure banners and `codes` are `error[E####]` numbers - a miri report has neither, because the
+    // arm instead: `crashed && !build_failed && codes.is_empty()`, where `build_failed` is cargo's build-failure
+    // banner and `codes` are `error[E####]` numbers - a miri report has neither, because the
     // program compiled and then aborted at interpretation.
     let (s, d) = classify_output(MIRI_ABORT, Classify::Runtime, Labels::default());
     assert_eq!(s, Status::KilledRuntime, "detail was: {d}");
@@ -732,6 +742,47 @@ fn a_miri_ub_abort_classifies_as_a_kill_not_invalid_sam() {
     assert_ne!(
         classify_output(MIRI_ABORT, Classify::Runtime, Labels::default()).0,
         Status::Invalid
+    );
+}
+
+#[test]
+fn a_crash_alongside_the_build_banner_is_not_credited_as_a_kill_sam() {
+    // The other half of `a_miri_ub_abort_classifies_as_a_kill_not_invalid_sam`. A run that both crashed and
+    // printed cargo's build-failure banner is ambiguous about what the mutant proved: the process died, but the
+    // build also refused, so no battery ever reported. That is INVALID, not a runtime kill, because crediting it
+    // would let a row close on a run that measured nothing.
+    //
+    // The distinction rests on one literal in `classify_output`: `build_failed` is cargo's `could not compile`
+    // banner specifically, *not* `compile_re().is_match`. Delete the literal and this run flips to a credited
+    // KilledRuntime while the miri fixture keeps passing, which is why both cases are pinned and not one.
+    let (s, d) = classify_output(PANIC_AND_BUILD_BANNER, Classify::Runtime, Labels::default());
+    assert_eq!(
+        s,
+        Status::Invalid,
+        "a crash plus a build failure measured nothing: {s:?} / {d}"
+    );
+
+    // With the `[compile]` label the same output is the designed kill, because the edit's illegality is exactly
+    // what was predicted. This pins the ordering too: the label is consulted before the crash tie-break.
+    let lab = Labels {
+        equiv: false,
+        compile: true,
+        hangs: false,
+    };
+    let (s2, _) = classify_output(PANIC_AND_BUILD_BANNER, Classify::Runtime, lab);
+    assert_eq!(
+        s2,
+        Status::KilledCompile,
+        "labelled, the build banner is the answer, not a gap"
+    );
+
+    // And the shape stays distinguishable from a genuine abort: same crash markers, no banner, and that one
+    // *is* a credited kill.
+    let (s3, _) = classify_output(MIRI_ABORT, Classify::Runtime, Labels::default());
+    assert_eq!(
+        s3,
+        Status::KilledRuntime,
+        "without the banner the identical crash markers stay a credited kill"
     );
 }
 

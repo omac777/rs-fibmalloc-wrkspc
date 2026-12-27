@@ -1955,23 +1955,19 @@ fn test_result_re() -> &'static Regex {
     })
 }
 
-/// A rustc error code, in cargo's `error[E0499]` form or the wrapped runner's `rustc::E0499` label. The digits are the
-/// capture in both cases, so the report's detail text stays uniform.
+/// A rustc error code, in the one form cargo writes: `error[E0499]`.
 fn error_code_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(r###"(?m)^(?:error\[E|rustc::E)(\d{4})\]?"###).expect("error code regex")
-    })
+    R.get_or_init(|| Regex::new(r###"(?m)^error\[E(\d{4})\]"###).expect("error code regex"))
 }
 
-/// The file a diagnostic points at. cargo writes `--> path.rs:12:3`; a prettier wrapper writes `╭─[path.rs:12:3]` and has
-/// no `-->` at all, which left `Classify::ConstAware` with an empty file list and the verdict
-/// "no diagnostic file parsed" for a run that had just named its file. Same both-shape reasoning as
-/// [`compile_re`].
+/// The file a diagnostic points at, in cargo's `--> path.rs:12:3` form. An empty result here is what routes a
+/// `Classify::ConstAware` row to "no diagnostic file parsed", so the pattern has to match every file the
+/// crate-under-test can name in a diagnostic.
 fn diag_file_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r###"(?:-->\s+|╭─\[)(?:\S*/)?([\w.-]+\.rs)"###)
+        Regex::new(r###"(?:-->\s+)(?:\S*/)?([\w.-]+\.rs)"###)
             .expect("diagnostic file regex is valid")
     })
 }
@@ -1984,20 +1980,24 @@ fn crash_re() -> &'static Regex {
     })
 }
 
-/// Compile-failure markers for both runners; the default is cargo, `FIBMALLOC_MUTATE_CMD` can name a wrapper.
+/// The markers cargo writes when a build fails: `error: could not compile ...`, plus the leading `error` of
+/// any other fatal it prints before that summary.
 ///
-/// `could not compile` and a leading `error` are cargo's wording. `Failed to compile` was mitts's, which was the
-/// program `Runner::default` picked (`mutate.rs`, `FIBMALLOC_MUTATE_CMD` otherwise), so the cargo-only pattern
-/// made a genuine compile kill fall through to INVALID: measured on `arena.rs` with `drop(_access)` replaced by
-/// a rebind, `mitts test --release -p fibmalloc-core --lib resize_` prints `rustc::E0499` and
-/// `× Failed to compile ...` and matches neither original alternative. It cannot masquerade as SURVIVED,
-/// because a build that fails emits no `test result:` line, so the old behaviour was a visible `bad=1` rather
-/// than a silent false pass - which is the reason this is a scoring gap and not a soundness hole.
+/// This used to carry a third alternative, `Failed to compile`, which was the build wrapper `Runner::default`
+/// used to name: `bb76ad0` added it after a RESIZE sweep filed a real borrow-check kill as BAD-MUT, and
+/// `5eede9e` finished the conversion to plain cargo, which made the program string `cargo` and left the
+/// alternative matching nothing in this repo. Every recorded sweep now on disk says `runner: cargo test ...`,
+/// so the pattern matches cargo alone. A future `FIBMALLOC_MUTATE_CMD` wrapper needs a real fixture taken from
+/// its own output before another alternative is added here, rather than a remembered one.
+///
+/// Keeping both alternatives is deliberate redundancy, and it was measured: dropping `could not compile` from
+/// the pattern leaves the whole engine and resize suite green, because cargo's banner is always written
+/// `error: could not compile`, which the `^error` alternative already matches. The two spell the same fact
+/// twice so a future change to one of cargo's phrasings still trips the other.
 fn compile_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r###"(?m)(could not compile|^error|Failed to compile)"###)
-            .expect("compile failure regex is valid")
+        Regex::new(r###"(?m)(could not compile|^error)"###).expect("compile failure regex is valid")
     })
 }
 
@@ -2136,11 +2136,11 @@ pub fn classify_output(out: &str, mode: Classify, labels: Labels) -> (Status, St
             );
         }
         // A crash and a compile error together is ambiguous; the retired scripts resolve it in favour
-        // of the crash only when there is no compile error at all, so that ordering is kept. The two literals are
-        // the two runners' build-failure banners and deliberately *not* `compile_re().is_match`: that pattern
+        // of the crash only when there is no compile error at all, so that ordering is kept. The literal is
+        // cargo's build-failure banner and deliberately *not* `compile_re().is_match`: that pattern
         // also matches any line beginning `error`, which a panicking test can print, and using it here would
         // reclassify genuine null-dereference kills as compile failures.
-        let build_failed = out.contains("could not compile") || out.contains("Failed to compile");
+        let build_failed = out.contains("could not compile");
         if crashed && !build_failed && codes.is_empty() {
             return (
                 Status::KilledRuntime,

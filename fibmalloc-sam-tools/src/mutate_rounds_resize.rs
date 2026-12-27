@@ -62,8 +62,9 @@
 //! the grant, so the mutant is caught by crashing rather than by a predicate. That is still a kill and it is the
 //! strongest available evidence that the clamp is load-bearing, but it is recorded here as a crash because a
 //! future reader should not mistake it for a clean assertion. And the BAD-MUT row was never a bad mutant:
-//! `compile_re` and `error_code_re` matched cargo's wording while `Runner::default` then ran mitts, which printed
-//! `rustc::E0499` and `Failed to compile`. It was a genuine compile kill the harness could not see, fixed in
+//! `compile_re` and `error_code_re` matched cargo's wording while `Runner::default` still ran the build wrapper
+//! the repo has since dropped, whose output said `rustc::E0499` and `Failed to compile` instead. It was a
+//! genuine compile kill the harness could not see, widened in
 //! `mutate.rs` at `bb76ad0`, and the re-run is the proof: same mutant, same source, now KILLED-COMPILE and
 //! `bad` drops to 0. A harness that cannot see a compile failure reports it as neither kill nor survive, which
 //! is how a real guarantee about the type system sat invisible for a whole sweep.

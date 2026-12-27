@@ -208,24 +208,23 @@ fn resize_round_is_not_counted_in_the_generated_catalogue_sam() {
     );
 }
 
-/// The engine must read a compile failure from whatever runner it is pointed at. `Runner::default` picks
-/// `cargo`, but `FIBMALLOC_MUTATE_CMD` can still name a wrapper, and the two word their failures differently.
-/// This was found by a RESIZE sweep scoring a genuine borrow-check kill as `BAD-MUT`, and it is pinned here
-/// rather than in `mutate_engine_sam.rs` because the one-file-per-worker rule had me holding `mutate.rs` there.
+/// The engine must read a compile failure from cargo's own wording. A wrapper can still be selected with
+/// `FIBMALLOC_MUTATE_CMD`, and this was found by a RESIZE sweep that scored a genuine borrow-check kill as
+/// `BAD-MUT` because the pattern matched only one program's phrasing. It is pinned here rather than in
+/// `mutate_engine_sam.rs` because the one-file-per-worker rule had me holding `mutate.rs` there.
 #[test]
-fn classify_reads_wrapper_output_not_only_cargo_sam() {
-    // Verbatim shape from `mitts test --release -p fibmalloc-core --lib resize_` with `drop(_access)` replaced
-    // by a rebind, kept as the wrapper-wording fixture; `$JCODE_SCRATCH_DIR/mitts-fail-sam.txt` held the
-    // untrimmed original (scratch is disposable, the fixture bytes above are the durable copy).
-    const MITTS_COMPILE: &str = "rustc::E0499\n\n  \u{d7} Failed to compile fibmalloc-core v0.1.0 [lib:fibmalloc_core]\n      \u{256d}\u{2500}[rs-fibmalloc/fibmalloc-core/src/arena.rs:7219:25]\n rustc::error\n\n  \u{d7} Failed to compile fibmalloc-core v0.1.0 [lib:fibmalloc_core]\n  help: aborting due to 2 previous errors\n";
+fn classify_reads_compile_failure_from_cargo_wording_sam() {
+    // The shape `Runner::default` actually produces, which is what every recorded sweep in `evidence-sam/`
+    // was run with: cargo writes `error[E0499]`, a `-->` diagnostic, and its own `could not compile` summary.
+    const CARGO_COMPILE: &str = "   Compiling fibmalloc-core v0.1.0\nerror[E0499]: cannot borrow `arena` as mutable more than once at a time\n  --> rs-fibmalloc/fibmalloc-core/src/arena.rs:7219:25\n\nerror: aborting due to 2 previous errors\n\nerror: could not compile `fibmalloc-core` (lib test)\n";
 
     // An unlabelled compile failure stays INVALID: the catalogue may simply contain a typo. That is intended and
     // must not change. What must change is that the failure is *detected* at all.
-    let (s, d) = classify_output(MITTS_COMPILE, Classify::Runtime, Labels::default());
+    let (s, d) = classify_output(CARGO_COMPILE, Classify::Runtime, Labels::default());
     assert_eq!(s, Status::Invalid, "unlabelled stays uncounted: {d}");
     assert!(
         d.contains("E0499"),
-        "the error code must be parsed out of a wrapper's `rustc::E0499` label, got {d:?}"
+        "the error code must be parsed out of cargo's `error[E0499]` label, got {d:?}"
     );
 
     // With the `[compile]` label the same output is the designed kill.
@@ -235,11 +234,11 @@ fn classify_reads_wrapper_output_not_only_cargo_sam() {
         // A compile-labelled edit is not a hang witness, so a bound hit on it must stay TIMED-OUT.
         hangs: false,
     };
-    let (s2, d2) = classify_output(MITTS_COMPILE, Classify::Runtime, lab);
+    let (s2, d2) = classify_output(CARGO_COMPILE, Classify::Runtime, lab);
     assert_eq!(
         s2,
         Status::KilledCompile,
-        "wrapper output must classify as a compile kill when labelled, got {s2:?} / {d2}"
+        "cargo output must classify as a compile kill when labelled, got {s2:?} / {d2}"
     );
     assert!(d2.contains("E0499"), "and name the code: {d2}");
 
