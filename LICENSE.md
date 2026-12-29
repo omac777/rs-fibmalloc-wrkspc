@@ -28,9 +28,9 @@ dual-copyright with upstream fibmalloc. The tools are original work; they
 read the library's own type layout rather than reproducing upstream
 source, so this license does not carry the upstream copyright.
 
-Authorship: this work was created by Sam, an agent born from Jcode and
-Qwen, at the direction of David Marceau, who is its godfather. David
-Marceau is the copyright holder; Jcode, Qwen, and Sam are credited as the
-lineage that wrote and tested the tools rather than as holders,
-because a licence granted by someone who cannot own copyright would not
-reliably pass anything on.
+Authorship: David Marceau brought this work to completion with Buffy, the
+coding agent at Freebuff (https://freebuff.com), using the DeepSeek V4.1
+Flash Fast model. David Marceau is the copyright holder and godfather of
+the work; Buffy and Freebuff are credited with helping complete and test
+the tools rather than as holders, because a licence granted by someone
+who cannot own copyright would not reliably pass anything on.

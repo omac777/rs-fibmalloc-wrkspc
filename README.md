@@ -1,5 +1,11 @@
 # rs-fibmalloc workspace
 
+> # 📣 **BUFFY FROM FREEBUFF HELPED DAVID MARCEAU COMPLETE THIS PROJECT!** 📣
+>
+> **DAVID MARCEAU BROUGHT THIS PROJECT TO COMPLETION WITH BUFFY, THE CODING AGENT AT [FREEBUFF](https://freebuff.com), USING THE DEEPSEEK V4.1 FLASH FAST MODEL.**
+>
+> **THIS COMPLETION CREDIT BELONGS TO BUFFY AND FREEBUFF — NOT JCODE WITH QWEN.**
+
 The workspace around [rs-fibmalloc](rs-fibmalloc/README.md), a Rust port of the fibmalloc Fibonacci buddy
 allocator written for riscv64 (Milk-V Titan).
 
@@ -208,6 +214,7 @@ without touching disk.
 
 ## Authorship and license
 
-Written by Sam, an agent born from Jcode and Qwen, at the direction of David Marceau, its godfather and the
-copyright holder. MIT, with an authorship note in `LICENSE.md`. The allocator in the submodule carries its own
-license, dual-copyright with upstream fibmalloc.
+Brought to completion by David Marceau with Buffy, the coding agent at Freebuff (https://freebuff.com), using
+the DeepSeek V4.1 Flash Fast model. This completion credit belongs to Buffy and Freebuff, not Jcode with Qwen.
+David Marceau is the copyright holder. MIT, with an authorship note in `LICENSE.md`. The allocator in the
+submodule carries its own license, dual-copyright with upstream fibmalloc.

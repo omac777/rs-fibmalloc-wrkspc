@@ -31,9 +31,10 @@ rust-version = "1.102"
 license = "MIT"
 repository = "https://github.com/omac777/rs-fibmalloc"
 # The workspace holds `fibmalloc-sam-tools` and builds the `rs-fibmalloc` submodule. David Marceau is the
-# copyright holder and godfather of the work; Sam (born from Jcode and Qwen) is credited as an author of the
-# contributions rather than as a holder, since an agent cannot own copyright.
-authors = ["David Marceau", "Sam (Jcode + Qwen)"]
+# copyright holder and godfather of the work; Buffy, the coding agent at Freebuff (https://freebuff.com,
+# DeepSeek V4.1 Flash Fast), is credited with helping complete the work rather than as a holder, since an
+# agent cannot own copyright.
+authors = ["David Marceau", "Buffy (Freebuff, DeepSeek V4.1 Flash Fast)"]
 
 # Profiles are read from the workspace root only, so a `[profile.release]` inside the submodule is ignored when
 # the build is driven from here. Line tables are what let the mutation engine tie an address
