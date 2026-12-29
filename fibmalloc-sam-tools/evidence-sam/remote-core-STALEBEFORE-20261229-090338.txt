@@ -1,0 +1,40 @@
+round: remote-core
+profile: test(dev)
+cargo: test -p fibmalloc-core --test uc12_remote_free_scenario_sam --test uc12_remote_free_matrix_sam
+total: 11
+masked: 0
+tree: submodule a689af8d4f36e9ed1ed53c563d8cd0f52e84e485
+tree: workspace dcfd3e901ef37359a18021852848f2074dd9384e (dirty)
+source: fibmalloc-core/src/arena.rs git 5c088fd9bbbc4ebe0cf42b7709ba593486aa8d63
+source: fibmalloc-core/tests/uc12_remote_free_matrix_sam.rs git 715b2ce6f83b777399cd591230346fadc44662bc
+source: fibmalloc-core/tests/uc12_remote_free_scenario_sam.rs git cd292a3899cba5efa6959aa8e8f46675b9942220
+verdict	owns answers true for every pointer	KILLED-RUNTIME	owns
+verdict	foreign pointers are accepted without the ownership check	KILLED-RUNTIME	free
+verdict	overflow is ignored when the inbox is full	KILLED-RUNTIME	free
+verdict	pending is not incremented for queued blocks	KILLED-RUNTIME	free
+verdict	pending is incremented even for refused blocks	KILLED-RUNTIME	free
+verdict	drain ignores the inbox	KILLED-RUNTIME	drain_pass
+verdict	drain ignores the overflow ring	KILLED-RUNTIME	drain_pass
+verdict	drain does not release the payload	KILLED-RUNTIME	drain_pass
+verdict	drain leaves pending set	KILLED-RUNTIME	drain_pass
+verdict	teardown skips the remote drain	KILLED-RUNTIME	teardown
+verdict	reclaim_remote drains nothing	KILLED-RUNTIME	reclaim_remote
+
+KILLED-RUNTIME  owns answers true for every pointer (line 6476) 1 test(s) failed: uc12_null_and_foreign_pointers_are_refused
+KILLED-RUNTIME  foreign pointers are accepted without the ownership check (line 6487) 1 test(s) failed: uc12_null_and_foreign_pointers_are_refused
+KILLED-RUNTIME  overflow is ignored when the inbox is full (line 6491) 1 test(s) failed: uc12_overflow_catches_pushes_beyond_the_inbox_and_refuses_beyond_128
+KILLED-RUNTIME  pending is not incremented for queued blocks (line 6493) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  pending is incremented even for refused blocks (line 6492) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  drain ignores the inbox (line 6345) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  drain ignores the overflow ring (line 6351) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  drain does not release the payload (line 6361) 1 test(s) failed: uc12_handle_queues_and_owner_reclaims
+KILLED-RUNTIME  drain leaves pending set (line 6362) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  teardown skips the remote drain (line 7570) test process aborted (null/UB dereference or panic)
+KILLED-RUNTIME  reclaim_remote drains nothing (line 6744) test process aborted (null/UB dereference or panic)
+
+killed=11 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+bound=126s derived from a baseline run of 1s
+kill paths: KILLED-RUNTIME=11
+profile: test(dev)
+baseline: SURVIVED (tests ran, 11 ok)

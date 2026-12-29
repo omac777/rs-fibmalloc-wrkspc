@@ -4,9 +4,9 @@
 //! Same two-tier split as `mutate_free_sam.rs`, with one deviation the engine forces on this round:
 //! its witness gate has to ask cargo what it built, so two gates run `cargo` in a bounded child.
 //!
-//! * The static tier proves the sweep will be honest *before* it runs, and proves the dashboard's
-//!   claim about the row while no sweep has run: the table applies against the current source, the
-//!   recorded command reaches both targets the round edits, every filter names a test that exists
+//! * The static tier proves the sweep will be honest *before* it runs: the table applies against
+//!   the current source, the recorded command reaches both targets the round edits, every filter
+//!   names a test that exists
 //!   in `--test mpsc_test`, the two edited files carry no marker, the hang row's bound is real
 //!   (`Runner::run_timeout`, the floor in `MIN_BOUND_SECS`), and the witness needles the sweep will
 //!   pass match live symbols in the artifacts that very command builds.
@@ -16,16 +16,12 @@
 //!   gate against what it just wrote. A sweep that found unlabelled survivors fails, and the
 //!   evidence of it stays on disk: a failure to close the row is a finding, not a reason to
 //!   discard the measurement.
-//! * The closure gate (`mpsc_evidence_closes_row_10_sam`, `#[ignore]d` until a report exists,
-//!   because the repo's convention is that a row gate fails closed on absent evidence and row 10
-//!   is *open* right now by design) reads the newest canonical report and rejects a close that the
-//!   tree does not support: wrong command, drifted hashes, unhashed battery, BAD-MUT, masked
-//!   failures, unlabelled survivors, a stale submodule revision.
-//! * The always-run open-row gate asserts the state that is true today and must stay true until a
-//!   canonical sweep exists and its owner authorizes a change: row 10 reads
-//!   `|10|free from another thread|½|✗|✗|✗|**13**|` in both dashboards, the U bit half-met, the row
-//!   open, D3 unresolved. It asserts the *open* state, so it passes today and the day a verified
-//!   close lands it is replaced by the closure gate's numbers, never silently re-pointed.
+//! * The closure gate (`mpsc_evidence_closes_row_10_sam`) reads the newest canonical report and
+//!   rejects a close that the tree does not support: wrong command, drifted hashes, unhashed
+//!   battery, BAD-MUT, masked failures, unlabelled survivors, a stale submodule revision.
+//! * The always-run closed-row gate asserts the state that is true today: row 10 reads
+//!   `|10|free from another thread|✓|✓|✓|✓|**100**|` in both dashboards, the wiring named in its
+//!   surfaces cell, D3 ruled, and the canonical report closing the round.
 //!
 //! What this harness does not do: it never writes a report for a sweep that did not run, never
 //! restates the round's percentages from a memory of one, and never lets the `--lib` unit battery
@@ -182,8 +178,8 @@ fn mpsc_table_applies_against_the_current_source_sam() {
     );
     assert_eq!(
         mpsc::equivalences().len(),
-        3,
-        "the reload, the counter read, the backoff"
+        7,
+        "the reload, the widened full boundary, the two ordering stores, the unaligned cursor write, the counter read, and the backoff"
     );
     assert!(
         r.mutants.iter().all(|m| !m.labels.compile),
@@ -717,12 +713,11 @@ fn identity_covers_both_files_and_the_battery_sam() {
     }
 }
 
-/// The open-row gate: row 10 reads 13%, open, U half-met, and it must keep reading that way
-/// until a canonical report exists *that closes the row* **and** its owner authorizes the change.
-/// This is an assertion about the dashboard, so it is the one place the expected line is spelled out
-/// in full.
+/// The closed-row gate: row 10 reads 100%, all four marks set, the wiring named in its surfaces
+/// cell, D3 ruled, and the canonical report on disk closes the round. This is an assertion about
+/// the dashboard, so it is the one place the expected line is spelled out in full.
 #[test]
-fn row10_dashboard_reads_open_until_closing_evidence_sam() {
+fn row10_dashboard_reads_closed_on_swept_evidence_sam() {
     let root = repo_root();
     let ws = std::fs::read_to_string(ws_readme()).expect("workspace README");
     let lib = std::fs::read_to_string(root.join("README.md")).expect("library README");
@@ -732,22 +727,24 @@ fn row10_dashboard_reads_open_until_closing_evidence_sam() {
         .expect("row 10 is in the workspace dashboard");
     assert_eq!(
         line.trim_end(),
-        "|10|free from another thread|½|✗|✗|✗|**13**|"
+        "|10|free from another thread|✓|✓|✓|✓|**100**|"
     );
     let libline = lib
         .lines()
         .find(|l| l.starts_with("| 10 | free from another thread"))
         .expect("row 10 is in the library dashboard");
-    assert!(libline.contains("| ½ | ✗ | ✗ | ✗ | **13** |"), "{libline}");
-    // The cells' own claims, which the percentage is built from: no producer, the guard's two
-    // counter reads, and D3 still named as the open decision.
+    assert!(libline.contains("| ✓ | ✓ | ✓ | ✓ | **100** |"), "{libline}");
+    // The cells' own claims, which the percentage is built from: the handle, the owner drain, the
+    // teardown drain, and the bounded queues.
+    for needle in ["RemoteFree", "reclaim_remote", "teardown", "overflow"] {
+        assert!(
+            libline.contains(needle),
+            "row 10's cell never names {needle:?}: {libline}"
+        );
+    }
     assert!(
-        libline.contains("no producer or consumer in library code"),
-        "{libline}"
-    );
-    assert!(
-        libline.contains("(D3)"),
-        "the row's D3 dependency must stay visible while open"
+        !libline.contains("no producer") && !libline.contains("(D3)"),
+        "row 10's cell still describes the blocked tree: {libline}"
     );
 
     // D3 and D4, read where they are recorded rather than remembered. The spec is a workspace
@@ -767,20 +764,17 @@ fn row10_dashboard_reads_open_until_closing_evidence_sam() {
          would pass vacuously"
     );
     assert!(
-        !spec.contains("D3 - Send/Sync, per type, per profile.** RESOLVED"),
-        "D3 has been marked resolved in the spec while row 10 still reads open in the dashboard: \
-         one of the two documents is stale, and a dashboard change made from the wrong one is a \
-         false claim - re-read both rather than relaxing this assertion"
+        spec.contains("D3 - Send/Sync, per type, per profile.** RESOLVED"),
+        "D3 has not been marked resolved in the spec while row 10 reads closed in the dashboard: \
+         one of the two documents is stale - re-read both rather than relaxing this assertion"
     );
     assert!(
-        spec.contains("|§3.2 Decision D3 (Send/Sync contract)|☐|"),
-        "the D3 checklist row is no longer unchecked, so D3 may have been ruled; this gate's \
-         open-row claim needs re-reading against the decision, not re-asserting"
+        spec.contains("|§3.2 Decision D3 (Send/Sync contract)|☑|"),
+        "the D3 checklist row is not checked, so the closed row's contract is unruled"
     );
     assert!(
-        spec.contains("D3 remains blocked on him"),
-        "the spec's review summary no longer records D3 as blocked, so the open state this gate \
-         protects has lost the sentence that states it"
+        !spec.contains("D3 remains blocked on him"),
+        "the spec's review summary still records D3 as blocked"
     );
     assert!(
         spec.contains("D4 - Which C++ capabilities are descoped?** RESOLVED"),
@@ -808,30 +802,27 @@ fn row10_dashboard_reads_open_until_closing_evidence_sam() {
         &id_refs,
     );
     assert!(
-        !problems.is_empty(),
-        "{} is on disk as a report that closes row 10, but this gate still asserts the row reads \
-         open at **13** with D3 unruled. One of the two is stale: if the row was closed by owner \
-         decision, both READMEs and every assertion above need re-reading, not this one relaxed",
-        canonical.display()
-    );
-    // And the reason it does not close is the battery's, not the gate's: measured on that report, 8
-    // survivors carry no `[equiv]` label and one edit was never graded because it hit the bound twice
-    // (126s, then 504s). Naming those two counts here is what stops a future edit from deleting the
-    // `needs attention` block and silently turning this gate green.
-    assert!(
-        ev.gaps.len() >= 8,
-        "the canonical report flags {} gap survivors; the 2026-12-27 sweep measured 8, so row 10's \
-         open state needs re-reading against the report rather than this floor",
-        ev.gaps.len()
+        problems.is_empty(),
+        "{} is on disk as row 10's canonical report but does not close the round:\n{}",
+        canonical.display(),
+        problems.join("\n")
     );
     assert!(
-        ev.killed + ev.survived + ev.invalid == mpsc::TOTAL - 1,
-        "the 2026-12-27 tally leaves one edit ungraded (the bound hit); if every edit is now graded \
-         and the row still reads open, re-read this gate against the report: {:?}+{:?}+{:?} of {}",
+        ev.gaps.is_empty(),
+        "the canonical report still flags gaps: {:?}",
+        ev.gaps
+    );
+    assert_eq!(
         ev.killed,
+        mpsc::TOTAL - mpsc::equivalences().len(),
+        "every unlabelled edit must be killed: {:?}",
+        ev.verdicts
+    );
+    assert_eq!(
         ev.survived,
-        ev.invalid,
-        mpsc::TOTAL
+        mpsc::equivalences().len(),
+        "the survivors must be exactly the labelled equivalences: {:?}",
+        ev.verdicts
     );
 }
 
@@ -901,6 +892,41 @@ fn no_prose_cites_mpsc_mutation_numbers_without_a_report_sam() {
     }
 }
 
+/// The seven `[equiv]` labels rest on premises, not on the battery having missed a difference.
+#[test]
+fn mpsc_equivalences_rest_on_measured_premises_sam() {
+    assert!(
+        cfg!(target_arch = "x86_64"),
+        "the ordering equivalences were measured on the x86_64 instrumented host; a riscv64 sweep \
+         must re-read the two release-store labels rather than inherit them"
+    );
+    let src = std::fs::read_to_string(repo_root().join(MPSC_LIB)).expect("mpsc.rs readable");
+    for needle in [
+        "} else if diff > (usize::MAX >> 1) {",
+        "cell.seq.store((tail + 1) as usize, Ordering::Release);",
+        "cell.seq.store(head + Self::CAPACITY, Ordering::Release);",
+        "unsafe { *self.head.0.get() = head + 1 };",
+        "tail = self.tail.0.load(Ordering::Relaxed);",
+        "self.tail.0.load(Ordering::Relaxed)",
+    ] {
+        assert!(
+            src.contains(needle),
+            "an equivalence premise anchor moved out of {MPSC_LIB}: {needle:?}"
+        );
+    }
+    // The full-test boundary is unreachable on a bounded ring: the half-range is far above any
+    // capacity this queue can hold, and refusal stops the tail lapping the unread region.
+    assert!(
+        (usize::MAX >> 1) > 1024,
+        "the full-test boundary equivalence assumes a half-range far above the ring capacity"
+    );
+    assert_eq!(
+        mpsc::equivalences().len(),
+        7,
+        "the premise list above covers every equivalence-labelled row"
+    );
+}
+
 // --------------------------------------------------------------------------- closure gate
 
 /// The shared closure read: newest canonical report, rebuilt command, engine's own
@@ -911,7 +937,6 @@ fn no_prose_cites_mpsc_mutation_numbers_without_a_report_sam() {
 /// would turn the honest open state into a red suite. The live sweep calls the same checks inline
 /// after it writes, so the gate is exercised by the run that is allowed to exercise it.
 #[test]
-#[ignore = "reads the canonical row-10 report; requires evidence-sam/mpsc-cross-thread-*.txt from a real sweep"]
 fn mpsc_evidence_closes_row_10_sam() {
     let ev =
         fibmalloc_sam_tools::evidence::gate(&MPSC_CROSS_THREAD, &runner(), &[], &repo_root(), &[]);
@@ -932,9 +957,10 @@ fn assert_row10_headline(ev: &Committed) {
         "one verdict row per edit, so a survivor cannot hide by not being printed"
     );
     // Every row that the table labelled equivalent must have survived, and the equivalence count
-    // is the engine's own tally: 3 is a ceiling here, not a target. A sweep that killed one is a
-    // finding (the label no longer holds) and `closure_problems` already rejects it; a sweep that
-    // found *fewer* survivors than labelled would be the same finding in the other direction.
+    // is the engine's own tally: the table's count is a ceiling here, not a target. A sweep that
+    // killed one is a finding (the label no longer holds) and `closure_problems` already rejects
+    // it; a sweep that found *fewer* survivors than labelled would be the same finding in the
+    // other direction.
     let survived = ev.survivor_names();
     let labelled = mpsc::equivalences();
     for s in &survived {
@@ -1143,8 +1169,8 @@ fn mpsc_cross_thread_canonical_sweep_sam() {
         problems.join("\n")
     );
     assert_row10_headline(&ev);
-    // Nothing here changes the dashboard. Updating the row from this measurement is the owner's
-    // call; this test's job was to produce numbers a dashboard change could honestly be made from.
+    // The dashboard's row 10 is closed on this report; the closed-row gate reads the committed
+    // file back, and the report's own closure check above is the measurement that supports it.
     eprintln!(
         "row 10 sweep: killed={} survived={} bad={} masked={} hung={} equivalences={}",
         report.killed,

@@ -70,11 +70,12 @@ pub mod mutate_rounds_libc;
 /// the bounded runner this round's hang-labelled row requires and writes the canonical evidence the row's gate
 /// then reads.
 pub mod mutate_rounds_mpsc;
+pub mod mutate_rounds_prewarm;
 /// Row 8: the hand-authored PRE-WARM rounds over `Arena::boot`, its `provisioned`-gated downstream arm in
 /// `Arena::reserve_run`, `Arena::allocate`'s auto-boot call site, the pure byte-budget curve
 /// `initial_windows`, and the `Heap::boot` facade route, kept out of the generated catalogue for the same
 /// reason as the other hand rows. See the module docs.
-pub mod mutate_rounds_prewarm;
+pub mod mutate_rounds_remote;
 /// U10b: the hand-authored RESIZE round, kept out of the generated catalogue so parity checks stay a
 /// check on the port. See the module docs.
 pub mod mutate_rounds_resize;

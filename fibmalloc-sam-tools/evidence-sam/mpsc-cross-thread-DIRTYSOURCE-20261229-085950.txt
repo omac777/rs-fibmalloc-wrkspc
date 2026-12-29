@@ -1,0 +1,48 @@
+round: mpsc-cross-thread
+runner: cargo test -p fibmalloc-core --lib --test mpsc_test -- new_queue_is_empty fifo_order_survives_repeated_wraparound full_ring_reports_full_and_consumes_no_reservation stale_reservation_cannot_claim_a_live_slot ready_at_only_reports_published_positions drain_counts_match_payload_delivered many_producers_one_consumer_no_loss_no_duplicates drain_snapshot_completes_over_gaps debug_does_not_expose_the_consumer_cursor smallest_legal_ring_is_two a_foreign_push_claims_the_slot_a_full_lap_wraps_to a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain drain_and_probe_agree_exactly_at_the_published_tail capacity_larger_than_the_inbox_instance_works
+profile: test(dev)
+filters: 14
+total: 14
+masked: 0
+witness: fibmalloc_core::mpsc+mpsc_test::
+bound: derived from the baseline run, floor 120s
+tree: submodule 75d3546dd9cbb8daecd953c68946c6ad25583b7c (dirty)
+tree: workspace dcfd3e901ef37359a18021852848f2074dd9384e (dirty)
+source: fibmalloc-core/src/mpsc.rs git 1af8103f9d59582359073e9a2cb358141bb09e86
+source: fibmalloc-core/tests/mpsc_test.rs git 6e32a2f61be4c9142c83d4b90560bdaba8dfabb1
+verdict	ctor tags not seeded with slot index	KILLED-RUNTIME	new
+verdict	constructor accepts a one-slot ring	KILLED-RUNTIME	new
+verdict	full test boundary widened	SURVIVED	push
+verdict	payload published without a release store	SURVIVED	push
+verdict	stale tail reload made acquire	SURVIVED	push
+verdict	pop publishes its slot without the claim guard	KILLED-RUNTIME	pop
+verdict	slot handed back without a release store	SURVIVED	pop
+verdict	cursor advanced by a non-aligning write	SURVIVED	pop
+verdict	drain retries past the published tail	KILLED-HANG	drain
+verdict	snapshot treats a drained tail as unfinished	KILLED-RUNTIME	drain_snapshot
+verdict	nonempty hint probes past the cursor	KILLED-RUNTIME	maybe_nonempty
+verdict	reserved counter read upgraded to acquire	SURVIVED	reserved
+verdict	backoff schedule is not doubling with a cap	SURVIVED	spin_backoff
+verdict	foreign push runs in the owner's thread	KILLED-RUNTIME	foreign_push
+
+KILLED-RUNTIME  ctor tags not seeded with slot index (line 197) 12 test(s) failed: a_foreign_push_claims_the_slot_a_full_lap_wraps_to, a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain, capacity_larger_than_the_inbox_instance_works, drain_and_probe_agree_exactly_at_the_published_tail, drain_counts_match_payload_delivered, drain_snapshot_completes_over_gaps, fifo_order_survives_repeated_wraparound, full_ring_reports_full_and_consumes_no_reservation, many_producers_one_consumer_no_loss_no_duplicates, ready_at_only_reports_published_positions, smallest_legal_ring_is_two, stale_reservation_cannot_claim_a_live_slot | code=CHANGED(6/292)
+KILLED-RUNTIME  constructor accepts a one-slot ring (line 190) 1 test(s) failed: smallest_legal_ring_is_two | code=CHANGED(237/298)
+SURVIVED        full test boundary widened (line 292) tests ran, 14 ok | code=CHANGED(6/292) expected
+SURVIVED        payload published without a release store (line 287) tests ran, 14 ok | code=CHANGED(6/292) expected
+SURVIVED        stale tail reload made acquire (line 261) tests ran, 14 ok | code=CHANGED(203/292) expected
+KILLED-RUNTIME  pop publishes its slot without the claim guard (line 324) 13 test(s) failed: a_foreign_push_claims_the_slot_a_full_lap_wraps_to, a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain, capacity_larger_than_the_inbox_instance_works, drain_and_probe_agree_exactly_at_the_published_tail, drain_counts_match_payload_delivered, drain_snapshot_completes_over_gaps, fifo_order_survives_repeated_wraparound, full_ring_reports_full_and_consumes_no_reservation, many_producers_one_consumer_no_loss_no_duplicates, new_queue_is_empty, ready_at_only_reports_published_positions, smallest_legal_ring_is_two, stale_reservation_cannot_claim_a_live_slot | code=CHANGED(246/292)
+SURVIVED        slot handed back without a release store (line 335) tests ran, 14 ok | code=CHANGED(31/292) expected
+SURVIVED        cursor advanced by a non-aligning write (line 339) tests ran, 14 ok | code=CHANGED(250/292) expected
+KILLED-HANG     drain retries past the published tail (line 367) run bound of 132s hit; child killed - expected deadlock/livelock | last output: Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.57s | Running unittests src/lib.rs (target/debug/build/fibmalloc-core/7960a686f350addd/out/fibmalloc_core-7960a686f350addd) | Running tests/mpsc_test.rs (target/debug/build/fibmalloc-core/1702d6a6b1899059/out/mpsc_test-1702d6a6b1899059) | code=none(run bound hit) KILLED-HANG
+KILLED-RUNTIME  snapshot treats a drained tail as unfinished (line 401) 2 test(s) failed: drain_and_probe_agree_exactly_at_the_published_tail, ready_at_only_reports_published_positions | code=CHANGED(30/292)
+KILLED-RUNTIME  nonempty hint probes past the cursor (line 248) 1 test(s) failed: ready_at_only_reports_published_positions | code=CHANGED(30/292)
+SURVIVED        reserved counter read upgraded to acquire (line 444) tests ran, 14 ok | code=CHANGED(32/292) expected
+SURVIVED        backoff schedule is not doubling with a cap (line 500) tests ran, 14 ok | code=CHANGED(181/292) expected
+KILLED-RUNTIME  foreign push runs in the owner's thread (line 361) 2 test(s) failed: a_foreign_push_claims_the_slot_a_full_lap_wraps_to, a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain | code=CHANGED(261/292)
+
+killed=7 survived=7 bad=0 skipped=0 restored=yes
+equivalences asserted: 7
+hangs_killed=1 bound=132s derived from a baseline run of 2s
+kill paths: KILLED-RUNTIME=6 KILLED-HANG=1 SURVIVED=7
+profile: test(dev)
+baseline: SURVIVED (tests ran, 14 ok)

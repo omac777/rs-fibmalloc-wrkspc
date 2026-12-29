@@ -1,0 +1,22 @@
+round: mpsc-cross-thread
+runner: cargo test -p fibmalloc-core --lib --test mpsc_test -- new_queue_is_empty fifo_order_survives_repeated_wraparound full_ring_reports_full_and_consumes_no_reservation stale_reservation_cannot_claim_a_live_slot ready_at_only_reports_published_positions drain_counts_match_payload_delivered many_producers_one_consumer_no_loss_no_duplicates drain_snapshot_completes_over_gaps debug_does_not_expose_the_consumer_cursor smallest_legal_ring_is_two a_foreign_push_claims_the_slot_a_full_lap_wraps_to a_push_onto_a_full_ring_refuses_without_reserving_and_the_owner_can_drain drain_and_probe_agree_exactly_at_the_published_tail capacity_larger_than_the_inbox_instance_works
+profile: test(dev)
+filters: 14
+total: 14
+masked: 0
+witness: fibmalloc_core::mpsc+mpsc_test::
+bound: derived from the baseline run, floor 120s
+tree: submodule a689af8d4f36e9ed1ed53c563d8cd0f52e84e485
+tree: workspace dcfd3e901ef37359a18021852848f2074dd9384e (dirty)
+source: fibmalloc-core/src/mpsc.rs git 1af8103f9d59582359073e9a2cb358141bb09e86
+source: fibmalloc-core/tests/mpsc_test.rs git c8ea6f7034429e6ddc8c2ab02e23951eae2095f3
+verdict	scope	BAD-MUT	mpsc-cross-thread
+
+BAD-MUT         scope cannot scope foreign_push: signature not found: fn push_from_other_thread<const N: usize>(q: &MpscFreeQueue<N>, idx: usize, ran: &AtomicUsize) -> Option<bool> { NOT RUN
+
+killed=0 survived=0 bad=14 skipped=0 restored=yes
+equivalences asserted: 0
+kill paths: BAD-MUT=1
+profile: test(dev)
+needs attention:
+  INVALID scope : cannot scope foreign_push: signature not found: fn push_from_other_thread<const N: usize>(q: &MpscFreeQueue<N>, idx: usize, ran: &AtomicUsize) -> Option<bool> {

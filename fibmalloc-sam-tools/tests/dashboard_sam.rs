@@ -255,45 +255,57 @@ fn open_rows_state_claims_the_source_can_check_sam() {
     let mpsc = std::fs::read_to_string(core.join("mpsc.rs")).expect("mpsc.rs");
 
     // ---- row 10: cross-thread free -------------------------------------------------
-    // The queue is ported and tested, but nothing in the library produces or consumes. That is the whole reason
-    // the row is ½ rather than cleared, and it is a claim about call sites, so count them.
+    // Row 10 is wired now: `RemoteFree::free` pushes into the inbox and overflow rings, the owner's
+    // drain consumes both, and teardown reads both queues' reserved/consumed counters. Count the
+    // library sites so the closed row's surface claims stay tied to the tree.
     let use_ = inbox_use(&core, false);
-    assert!(
-        use_.producers.is_empty(),
-        "row 10 scores `free from another thread` as having no producer, but these library sites push into the \
-         inbox: {:?}. Wiring a producer changes the row: re-score it before landing this.",
+    assert_eq!(
+        use_.producers.len(),
+        1,
+        "row 10's producer line is the inbox push with its overflow fallback in arena.rs: {:?}",
         use_.producers
     );
-    assert!(
-        use_.consumers.is_empty(),
-        "row 10 says a remote driver is missing, but these library sites consume from the inbox: {:?}. A reclaim \
-         path exists, so the row and the D3 decision need revisiting.",
-        use_.consumers
-    );
-    // The guard reads the queue's counters, and that is the cell's only positive surface claim. If the guard
-    // moved, the cell describes a tree this test no longer has - the exact way the old "0 call sites" cell went
-    // stale, so pin the direction of the reads too, not just their presence.
-    assert!(
-        !use_.readers.is_empty(),
-        "row 10 names `Arena::teardown`'s guard as the one library reader of the inbox; there are none, so the \
-         cell is stale (and row 10's ½ has nothing left to justify it)"
-    );
-    for r in &use_.readers {
+    for p in &use_.producers {
         assert!(
-            r.starts_with("arena.rs:"),
-            "row 10 attributes every inbox counter read to arena.rs; a reader at {r} means the cell's citation \
-             is wrong"
+            p.starts_with("arena.rs:"),
+            "a producer outside arena.rs: {p}"
         );
     }
-    // And the count must be the one the cell states as prose, not merely non-zero: the sentence says the only
-    // non-test readers are the guard's reserved/consumed pair.
+    assert_eq!(
+        use_.consumers.len(),
+        2,
+        "row 10's owner drain consumes the inbox and the overflow ring: {:?}",
+        use_.consumers
+    );
+    for c in &use_.consumers {
+        assert!(
+            c.starts_with("arena.rs:"),
+            "a consumer outside arena.rs: {c}"
+        );
+    }
     assert_eq!(
         use_.readers.len(),
-        2,
-        "row 10 says the guard is the only non-test reader of the inbox (reserved + consumed); the scan found \
-         {:?}, so the table's sentence and the tree disagree",
+        4,
+        "teardown's guard reads reserved and consumed on both queues: {:?}",
         use_.readers
     );
+    for r in &use_.readers {
+        assert!(r.starts_with("arena.rs:"), "a reader outside arena.rs: {r}");
+    }
+    let arena = std::fs::read_to_string(core.join("arena.rs")).expect("arena.rs");
+    for needle in [
+        "pub struct RemoteFree",
+        "unsafe impl Send for RemoteFree",
+        "unsafe impl Sync for RemoteFree",
+        "pub fn remote_free_handle",
+        "fn drain_remote_pass",
+        "pub fn reclaim_remote",
+    ] {
+        assert!(
+            arena.contains(needle),
+            "row 10's cell names the cross-thread mechanism, but arena.rs no longer contains {needle:?}"
+        );
+    }
     assert!(
         mpsc.contains("pub fn push") && mpsc.contains("pub unsafe fn pop"),
         "the queue's own API must exist for the mechanism column to read as anything other than absent"
@@ -333,17 +345,27 @@ fn inbox_use(dir: &Path, include_tests: bool) -> InboxUse {
         };
         let code = blank_out_non_code(&text);
         for (i, line) in code.lines().enumerate() {
-            if !line.contains("inbox") {
+            if !line.contains("inbox") && !line.contains("overflow") {
                 continue;
             }
             let at = format!("{}:{}", name, i + 1);
-            if line.contains("inbox.push(") {
+            if line.contains("inbox.push(") || line.contains("overflow.push(") {
                 u.producers.push(at.clone());
             }
-            if line.contains("inbox.pop(") || line.contains("inbox.drain(") {
+            if line.contains("inbox.pop(")
+                || line.contains("inbox.drain(")
+                || line.contains("inbox.drain_snapshot(")
+                || line.contains("overflow.pop(")
+                || line.contains("overflow.drain(")
+                || line.contains("overflow.drain_snapshot(")
+            {
                 u.consumers.push(at.clone());
             }
-            if line.contains("inbox.reserved()") || line.contains("inbox.consumed()") {
+            if line.contains("inbox.reserved()")
+                || line.contains("inbox.consumed()")
+                || line.contains("overflow.reserved()")
+                || line.contains("overflow.consumed()")
+            {
                 u.readers.push(at);
             }
         }
@@ -532,20 +554,24 @@ fn open_row_prose_does_not_contradict_the_tree_sam() {
                 checked += 1;
                 // `readers` is non-empty the moment the teardown guard counts, which is what made the old cell
                 // wrong. Rather than forbid one phrase, require the cell to name the use it is claiming absent.
-                if !use_.readers.is_empty() {
+                assert!(
+                    r.surfaces.contains("teardown"),
+                    "row 10: the inbox has {} non-test counter reads ({:?}) but the cell in {} never names \
+                     where they are, so a reader cannot tell the field is in use",
+                    use_.readers.len(),
+                    use_.readers,
+                    path.display()
+                );
+                for needle in ["RemoteFree", "reclaim_remote"] {
                     assert!(
-                        r.surfaces.contains("teardown"),
-                        "row 10: the inbox has {} non-test counter reads ({:?}) but the cell in {} never names \
-                         where they are, so a reader cannot tell the field is in use",
-                        use_.readers.len(),
-                        use_.readers,
+                        r.surfaces.contains(needle),
+                        "row 10 in {} is closed on the cross-thread path but its cell never names {needle:?}",
                         path.display()
                     );
                 }
                 assert!(
-                    !r.surfaces.contains("0 call sites"),
-                    "row 10 in {} still asserts a zero call-site count; the guard reads the queue, so the cell \
-                     must say which sites exist and which do not",
+                    !r.surfaces.contains("no producer") && !r.surfaces.contains("0 call sites"),
+                    "row 10 in {} still describes the pre-wiring tree; library producers and consumers exist",
                     path.display()
                 );
             }
@@ -573,27 +599,45 @@ fn inbox_scan_finds_the_sites_it_claims_are_absent_sam() {
     let core = repo_root().join("fibmalloc-core/src");
     let all = inbox_use(&core, true);
     assert!(
-        !all.producers.is_empty(),
-        "the inbox scan found no `push` site anywhere, including arena_test.rs which is known to push; the \
-         scanner is broken, so row 10's `no producer in library code` claim is unmeasured"
+        all.producers.len() >= 2,
+        "the inbox scan found no `push` site anywhere, including arena.rs and arena_test.rs; the scanner \
+         is broken, so row 10's producer claims are unmeasured: {:?}",
+        all.producers
     );
     assert!(
-        !all.consumers.is_empty(),
-        "the inbox scan found no `pop` site anywhere, including arena_test.rs; the scanner is broken"
+        all.consumers.len() >= 2,
+        "the inbox scan found no consumer site anywhere, including arena.rs and arena_test.rs; the scanner \
+         is broken: {:?}",
+        all.consumers
     );
     assert!(
-        all.readers.len() >= 2,
-        "the scan must see at least the guard's two counter reads plus the test reads; found {:?}",
+        all.readers.len() >= 4,
+        "the scan must see at least teardown's four counter reads plus the test reads; found {:?}",
         all.readers
     );
-    // And the sites it attributes to tests really are in test files, or the exclusion it relies on is fiction.
+    // Sites it attributes to tests really are in test files, and the rest are the library's arena.rs.
     for s in all.producers.iter().chain(all.consumers.iter()) {
         assert!(
-            s.contains("_test") || s.ends_with("_sam.rs"),
-            "inbox push/pop at {s} is neither a test file nor a library site; row 10's producer/consumer claims \
+            s.contains("_test") || s.ends_with("_sam.rs") || s.starts_with("arena.rs:"),
+            "inbox push/consume at {s} is neither a test file nor arena.rs; row 10's producer/consumer claims \
              need rewording to say where it lives"
         );
     }
+    // The library-only scan (tests excluded) still finds the wiring, so the exclusion cannot be hiding all
+    // live sites and leaving the closed row's claims vacuous.
+    let lib = inbox_use(&core, false);
+    assert_eq!(
+        lib.producers.len(),
+        1,
+        "library producers (inbox push + overflow fallback share one line): {:?}",
+        lib.producers
+    );
+    assert_eq!(
+        lib.consumers.len(),
+        2,
+        "library consumers: {:?}",
+        lib.consumers
+    );
 }
 
 #[test]
@@ -833,14 +877,13 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
             r.pct
         );
     }
-    // And the row this file exists to police must be the open one (the former row 14 was descoped on
-    // 2026-12-26, so it is not in the set at all - the table has no hardening row to derive from).
+    // Every tracked row is closed now: rows 1-9 and 13 on complete marks, rows 11 and 12 on cited
+    // canonical reports with registered gaps. A row dropping out means its evidence went missing.
     let open: Vec<usize> = (1..=13).filter(|n| !derived.contains(n)).collect();
-    assert_eq!(
-        open,
-        vec![10],
-        "row 10 was the only open row; anything else moving means either the evidence landed \
-         (good, update the sentence) or a canonical report went missing (bad, find out which)"
+    assert!(
+        open.is_empty(),
+        "every row 1-13 is closed; these rows no longer resolve to complete marks or cited canonical \
+         reports: {open:?}"
     );
 }
 
@@ -925,11 +968,6 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
             }
         }
     }
-    assert!(
-        !cited.is_empty(),
-        "no dashboard cell cites any decision, which means the open rows stopped naming what \
-         blocks them - either they were scored without a ruling or the cells went vague"
-    );
     let stale: Vec<&String> = cited.iter().filter(|d| settled.contains(*d)).collect();
     assert!(
         stale.is_empty(),
@@ -942,5 +980,11 @@ fn open_rows_lean_only_on_decisions_the_spec_still_leaves_open_sam() {
         unowned.is_empty(),
         "the spec leaves {unowned:?} open but no dashboard row names it as a blocker, so an \
          unanswered human decision exists in one document only"
+    );
+    // All four decisions are settled now, and the dashboard no longer leans on any of them.
+    assert!(open.is_empty(), "the spec still leaves {open:?} unresolved");
+    assert!(
+        cited.is_empty(),
+        "closed rows still cite a decision as a blocker: {cited:?}"
     );
 }

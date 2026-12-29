@@ -32,7 +32,7 @@ What a user can actually do with the port, one promise per row, scored on four e
 |7|heap introspection (`musage`-style)|✓|✓|✓|✓|**100**|
 |8|pre-warm a worker before a hot loop|✓|✓|✓|✓|**100**|
 |9|hand the memory back (teardown)|✓|✓|✓|✓|**100**|
-|10|free from another thread|½|✗|✗|✗|**13**|
+|10|free from another thread|✓|✓|✓|✓|**100**|
 |11|be the process allocator (`GlobalAlloc`)|✓|✓|✓|½|**88**|
 |12|replace `libc` symbols for C programs|✓|✓|✓|½|**88**|
 |13|batch allocate (`balloc` family)|✓|✓|✓|✓|**100**|
@@ -67,8 +67,8 @@ content differs from `HEAD`, and `tree_claim_problems` rejects a dirty sweep out
 `source:` line against the commit the report names and requires the same blob, and rejects a revision that is not
 a commit at all. One function serves both kinds of gate, so every row that has sweep evidence carries the rule -
 rows 1-6 through the problem-collecting `closure_problems`, rows 7-9, 11, 12 and 13 through `require_report_identity`
-in `require_report_identity_extra`; row 10 has no committed sweep to check, which is its open finding and not a
-gap in this one. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
+in `require_report_identity_extra`; row 10's committed queue and wiring sweeps carry the same rule, read back
+by `mpsc_evidence_closes_row_10_sam` and `remote_union_closes_row_10_wiring_sam`. The rule is proven on both paths, by `the_collecting_gate_applies_the_same_tree_rule_sam`
 and by editing a committed row 1 report
 in place - pointing `alloc-SUPERSEDED-20261226-081431.txt` at a real ancestor commit made every working-copy hash check still
 pass and the gate still fail, naming both files the claim could not support. That closes the last way a header
@@ -150,8 +150,8 @@ the child and the crust rather than by moving a survivor into `equiv`. Its S is 
 `UC-16` is now registered in `API-SPEC-sam.md` and `abi_interpose_sam.rs` is that scenario, judged at the altitude
 the promise lives: `fibmalloc-abi` is `staticlib`/`cdylib` with `test = false`, and `fibmalloc` does not depend on
 it, so no in-process cell can exercise the symbols. B stays ½ until the ten gaps are closed by witnesses and the
-round is re-swept. After this row the S cell is absent on row 10, and B is short on rows 10-12;
-row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
+round is re-swept. All thirteen rows now have S; B is short on rows 11 and 12 only.
+Row 11 is the one that is otherwise strong - its S is cleared on `UC-15` and `global_allocator_sam.rs` (installed
 for real at the crust altitude, not a preload path, which stays row 12's). Its B is now measured rather than
 awaited: `galloc-crust` kills 14 of 18 and `galloc-inherent` kills 13 of 15 at submodule `c330c1c`, with six
 survivors registered as gaps in `GALLOC_GAP_NOTES` (in `fibmalloc-sam-tools/tests/mutate_galloc_sam.rs`), each with
@@ -166,6 +166,23 @@ named `galloc-wa-publishes-before-writing` never tested publish-before-write (it
 measured `never boots` and was split into three honest mutants), and `galloc-trait-alloc-zeroed-route`'s earlier
 kill was an order-dependent abort in the liveness cells, not a distinguishing reading, which is why it is a
 registered gap now. The work is still filling those columns with tests, not with prose.
+
+Row 10 (free from another thread) is closed at all four levels, with D3 ruled on 2026-12-29.
+`Arena`/`ArenaState`/`Heap` stay `!Send + !Sync`; `RemoteFree<'a>` is `Send + Sync` and is the only
+producer handle (`Arena::remote_free_handle`), validating ownership and queueing into bounded
+`MpscFreeQueue<64>` inbox + overflow rings (128 outstanding maximum). The owner reclaims through
+`Arena::reclaim_remote`/`Heap::reclaim_remote`, and `Arena::teardown` drains first. Evidence: level-0
+`uc12_remote_free_scenario_sam.rs`, ten-cell level-1 `uc12_remote_free_matrix_sam.rs`, four-cell
+facade `uc12_remote_free_sam.rs`; three clean-tree sweeps in `fibmalloc-sam-tools/evidence-sam/` -
+`mpsc-cross-thread` (`mpsc-cross-thread-20261229-090825.txt`: 14 queue edits, 7 killed including the
+labelled hang, 7 measured equivalences whose x86_64 store-order and unreachable-boundary premises
+`mpsc_equivalences_rest_on_measured_premises_sam` re-reads), `remote-core`
+(`remote-core-20261229-090943.txt`: 11 killed), and `remote-facade`
+(`remote-facade-20261229-090943.txt`: 1 killed) - with zero gaps, zero masked, and `restored=yes` in
+each. Older sweep attempts are kept as labelled history (`SUPERSEDED`, `DIRTYSOURCE`, `BADANCHOR`,
+`STALEBEFORE`, `BADHEADER`). The queue round closed its gaps with witnesses for the one-slot ring,
+the nonempty hint, the foreign push's thread, and a stall-bounded wraparound loop; the snapshot
+boundary edit was made observable, and four ordering/reachability edits are labelled equivalences.
 
 ## How to verify
 
@@ -185,7 +202,7 @@ without touching disk.
 - `rs-fibmalloc/README.md` - library landing page, same dashboard, API summary.
 - `rs-fibmalloc/docs-sam/fibmalloc-usage-sam.md` - what a caller can do today, in code.
 - `rs-fibmalloc/docs-sam/fibmalloc-build-sam.md` - toolchain, workspaces, flags, features.
-- `API-SPEC-sam.md` - the API promises, use cases (UC-01..UC-14), decisions awaiting sign-off.
+- `API-SPEC-sam.md` - the API promises, use cases (UC-01..UC-16), decisions awaiting sign-off.
 - `AGENTS.md` (= `CLAUDE.md`) - working rules.
 
 ## Authorship and license

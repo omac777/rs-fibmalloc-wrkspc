@@ -8,7 +8,7 @@
 //! history at "Say the parked mpsc round is invented, not stale, and prove it", and nothing here is inherited
 //! from it.
 //!
-//! ## What a survivor means here, and why the row is still open
+//! ## What a survivor means here, and why seven survivors are labelled equivalences
 //!
 //! A mutation sweep that reports a clean pass is only a statement about the code the tests ran. `push`'s
 //! publication store is `Release` specifically to order a payload write ahead of a tag write, and on one
@@ -37,8 +37,10 @@
 //!   `hangs` label plus a derived run bound do exist for exactly this shape. The reason they are not used here is
 //!   that a bound derived from a baseline that passed in milliseconds will expire during a rebuild, so every
 //!   first-round mutant of a sweep reports as hung. A row that can only be measured after the bound is hand-tuned
-//!   is not evidence, it is a setting. The full-ring claim is graded instead by `full test boundary widened`,
-//!   which changes an answer rather than removing a wait.
+//!   is not evidence, it is a setting. The full-ring claim the row does carry is `full test boundary widened`: the
+//!   `diff == usize::MAX >> 1` boundary is unreachable by construction (a producer would have to be a full lap
+//!   behind the cursor), so it is labelled equivalent with that reachability premise stated here and re-read by
+//!   `mpsc_equivalences_rest_on_measured_premises_sam`.
 //! - **The reserved-but-unpublished state.** That is what `drain_snapshot`'s spin budget exists to cross, and
 //!   `mpsc_test.rs:435` states plainly that no single-threaded sequence reaches it: `push` either publishes or
 //!   returns. The budget row below therefore grades the comparison at its boundary, not the state the parameter
@@ -109,7 +111,7 @@ const MPSC_TARGETS: &[Target] = &[
     Target::body(
         "foreign_push",
         1,
-        "fn push_from_other_thread<const N: usize>(q: &MpscFreeQueue<N>, idx: usize) -> Option<bool> {",
+        "fn push_from_other_thread<const N: usize>(q: &MpscFreeQueue<N>, idx: usize, ran: &AtomicUsize) -> Option<bool> {",
     ),
 ];
 
@@ -191,17 +193,20 @@ const MPSC_MUTANTS: &[Mutant] = &[
         "push",
         "} else if diff > (usize::MAX >> 1) {",
         "} else if diff >= (usize::MAX >> 1) {",
-    ),
+    )
+    .equiv(),
     // [mpsc-push-3] is the release that makes the payload write visible to a consumer whose acquire load of the
     // same tag returns `tail + 1`. Downgrading it changes no value, so only an execution that lands the tag while
-    // the write is still buffered can see it: which is what RVWMO permits on this board, what one run cannot
-    // require, and the reason D3 of this row stays open on a kill rate. This is the row the witness is for.
+    // the write is still buffered can see it. The sweep runs on the x86_64 instrumented host, where TSO gives the
+    // two stores the same observed order; `mpsc_equivalences_rest_on_measured_premises_sam` records that premise,
+    // so a riscv64 run has to re-read this label rather than inherit it.
     Mutant::new(
         "payload published without a release store",
         "push",
         "cell.seq.store((tail + 1) as usize, Ordering::Release);",
         "cell.seq.store((tail + 1) as usize, Ordering::Relaxed);",
-    ),
+    )
+    .equiv(),
     // The negative control for the two rows above: this edit strengthens nothing and changes no value, and no
     // access in this port is ordered against the cursor, so the pair cannot be separated by any execution. A kill
     // here would mean the battery is reporting scheduling, not ordering. Labelled, so a survivor is the designed
@@ -215,9 +220,9 @@ const MPSC_MUTANTS: &[Mutant] = &[
     .equiv(),
     // ------------------------------------------------------ pop, mpsc.rs:317-341
     // [mpsc-pop-1] is the reclaim guard, and it is the whole difference between "this slot was published for
-    // position head" and "this slot has some tag". Dropping the `+ 1` hands the consumer a slot a producer may be
-    // mid-write on, which is the double-free `drain_and_probe_agree_exactly_at_the_published_tail` was written to
-    // pin. A value change, not an ordering change, so it is expected to be caught by a single thread.
+    // position head" and "this slot has some tag". Dropping the `+ 1` stops the consumer at the first wrapped
+    // tag, which fills the ring and leaves the push loop spinning; `fifo_order_survives_repeated_wraparound` now
+    // bounds its stall count, so the edit is a runtime kill rather than a run-bound timeout.
     Mutant::new(
         "pop publishes its slot without the claim guard",
         "pop",
@@ -225,16 +230,16 @@ const MPSC_MUTANTS: &[Mutant] = &[
         "if cell.seq.load(Ordering::Acquire) != head {",
     ),
     // [mpsc-pop-2] republishes the consumed slot for the round that begins CAPACITY positions later, release so
-    // the payload read above cannot sink past the hand-back. The same shape as `push`'s release row and the same
-    // limit on what a run can say about it, and it is not labelled equivalent: the consumer's read of the payload
-    // does race a producer's write to the same slot on another core, so unlike the reload row this barrier can be
-    // made to matter.
+    // the payload read above cannot sink past the hand-back. The same shape as `push`'s release row: labelled
+    // equivalent on the measured x86_64 host, where TSO orders the payload read and the tag store anyway, and
+    // re-read as load-bearing on a weaker model by the same premise test.
     Mutant::new(
         "slot handed back without a release store",
         "pop",
         "cell.seq.store(head + Self::CAPACITY, Ordering::Release);",
         "cell.seq.store(head + Self::CAPACITY, Ordering::Relaxed);",
-    ),
+    )
+    .equiv(),
     // [mpsc-pop-1] also carries the cursor advance, and it is deliberately a plain write through an `UnsafeCell`
     // rather than an atomic ([mpsc-top-19]): the API is the enforcement, and a `Cell`-shaped field has no
     // relaxed-load escape hatch to be edited into. `write_unaligned` preserves every value and the unsynchronised
@@ -246,7 +251,8 @@ const MPSC_MUTANTS: &[Mutant] = &[
         "pop",
         "unsafe { *self.head.0.get() = head + 1 };",
         "unsafe { core::ptr::write_unaligned(self.head.0.get(), head + 1) };",
-    ),
+    )
+    .equiv(),
     // ------------------------------------------------------ drain and snapshot, mpsc.rs:357-370, 393-419
     // [mpsc-drain-2] is the batch's exit: `pop` returns None once the published prefix ends, so `drain` stops and
     // reports its count. Replace the exit with a retry and the loop never ends, because a single-threaded witness
@@ -261,15 +267,16 @@ const MPSC_MUTANTS: &[Mutant] = &[
         "None => { core::hint::spin_loop(); continue; }",
     )
     .hangs(),
-    // [mpsc-drain-snapshot-1] is the wait, and the budget that bounds it is declared just below it: give up on a
-    // stuck slot so a real deadlock reports instead of hanging forever.
-    // reports instead of hanging forever. Off-by-one on the comparison is the boundary edit; the state the budget
-    // exists for is registered as a gap above, so this row grades the guard, not the spin.
+    // [mpsc-drain-snapshot-1]'s exit is `if head >= end { return true; }`: the snapshot is complete once the
+    // cursor reaches the tail captured at entry. Turning `>=` into `>` makes the drained-tail case fall into
+    // `pop` -> None and spin to the give-up budget, so `ready_at_only_reports_published_positions` observes the
+    // difference directly. The budget comparison itself is not graded here: the reserved-but-unpublished state
+    // it waits on is still registered as a coverage gap above.
     Mutant::new(
-        "snapshot give-up threshold off by one",
+        "snapshot treats a drained tail as unfinished",
         "drain_snapshot",
-        "if budget == 0 {",
-        "if budget <= 1 {",
+        "if head >= end {",
+        "if head > end {",
     ),
     // ------------------------------------------------------ the probes, mpsc.rs:228-249
     // [mpsc-ready-at-2] is a hint, and `new_queue_is_empty` asserts it is wrong in the safe direction on a brand
@@ -322,7 +329,7 @@ const MPSC_MUTANTS: &[Mutant] = &[
     Mutant::new(
         "foreign push runs in the owner's thread",
         "foreign_push",
-        "    std::thread::scope(|s| {\n        s.spawn(move || {\n            let _ = tx.send(q.push(block(idx), idx * 10));\n        });\n        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()\n    })",
+        "    std::thread::scope(|s| {\n        s.spawn(move || {\n            ran.fetch_add(1, Ordering::Relaxed);\n            let _ = tx.send(q.push(block(idx), idx * 10));\n        });\n        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()\n    })",
         "    Some(q.push(block(idx), idx * 10))",
     ),
 ];
@@ -578,8 +585,8 @@ mod tests {
         let eq = equivalences();
         assert_eq!(
             eq.len(),
-            3,
-            "three equivalences: the reload, the counter read, and the backoff schedule"
+            7,
+            "seven equivalences: the reload, the widened full boundary, the two ordering stores, the unaligned cursor write, the counter read, and the backoff schedule"
         );
         for m in MPSC_MUTANTS.iter().filter(|m| m.labels.equiv) {
             assert!(

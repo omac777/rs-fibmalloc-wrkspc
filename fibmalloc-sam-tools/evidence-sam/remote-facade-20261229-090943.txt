@@ -1,0 +1,19 @@
+round: remote-facade
+profile: test(dev)
+runner: cargo test -p fibmalloc --test uc12_remote_free_sam
+total: 1
+masked: 0
+tree: submodule 75473bcca0d170f33fbf73938d44fd2ebb799c99
+tree: workspace dcfd3e901ef37359a18021852848f2074dd9384e (dirty)
+source: fibmalloc/src/lib.rs git 27536b6d33dfcc57c003c942877f2cd176f69c13
+source: fibmalloc/tests/uc12_remote_free_sam.rs git a59b067273ccb065dd12e33e8632e9b3031b4f0b
+verdict	heap reclaim returns zero without draining	KILLED-RUNTIME	heap_reclaim
+
+KILLED-RUNTIME  heap reclaim returns zero without draining (line 819) 1 test(s) failed: uc12_heap_remote_free_round_trips_through_the_inbox
+
+killed=1 survived=0 bad=0 skipped=0 restored=yes
+equivalences asserted: 0
+bound=126s derived from a baseline run of 1s
+kill paths: KILLED-RUNTIME=1
+profile: test(dev)
+baseline: SURVIVED (tests ran, 4 ok)

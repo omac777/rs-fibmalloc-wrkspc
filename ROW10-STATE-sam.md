@@ -26,7 +26,7 @@ the row, editing either README, or touching D3/D4 is **not authorized**.
 
 ## What the first canonical sweep measured
 
-Artifact: `fibmalloc-sam-tools/evidence-sam/mpsc-cross-thread-20261227-051216.txt`
+Artifact: `fibmalloc-sam-tools/evidence-sam/mpsc-cross-thread-SUPERSEDED-20261227-051216.txt` (the previous canonical stem now carries the `SUPERSEDED-` label)
 
 ```
 killed=2 survived=11 bad=0 skipped=0 restored=yes
@@ -130,3 +130,38 @@ FIBMALLOC_MUTATE_FULL=1 FIBMALLOC_MUTATE_ROUND=mpsc-cross-thread CARGO_NET_OFFLI
 - Earlier drafts asserted a third identity file and that `push_from_other_thread`
   was unsymbolised. Both falsified by measurement; truth is two identity files and
   52 keys all already under the `mpsc_test::` needle.
+
+---
+
+## Addendum, 2026-12-29: owner lifted the policy block
+
+The owner read the list of blockers and replied: "you may correct my mistake and you may
+continue to get checkmarks on my row 10 dashboard in both README.md files at the workspace
+and project level." That authorizes what this snapshot said was not:
+
+- ruling **D3** in `API-SPEC-sam.md` (the Send/Sync table and the cross-thread free path);
+- editing both README dashboards for row 10;
+- closing row 10 when the measured evidence supports it.
+
+The snapshot above stays as the record of the state at 2026-12-27 ~05:28 UTC. Since then:
+`RemoteFree<'a>`, the bounded inbox+overflow drain, `Arena::reclaim_remote`, the `Heap` route,
+`Arena::teardown` draining, the three UC-12 test files and the arena U12 unit cells are in the
+submodule working tree; the `mpsc-cross-thread` round has its witnesses and labels corrected
+and is being re-swept; two wiring rounds (`remote-core`, `remote-facade`) are authored in
+`fibmalloc-sam-tools/src/mutate_rounds_remote.rs` with the union harness
+`fibmalloc-sam-tools/tests/mutate_remote_sam.rs`. The old 2026-12-27 report was retained as history under a `SUPERSEDED-` label once the new canonical
+report was committed (`mpsc-cross-thread-SUPERSEDED-20261227-051216.txt`).
+
+## Completion note, 2026-12-29
+
+- Submodule commits: `a689af8` (cross-thread free wiring + UC-12 tests) and `75473bc`
+  (keep `push_from_other_thread` on one line so the mutation scope anchor resolves).
+- Clean committed reports at submodule `75473bc`:
+  `mpsc-cross-thread-20261229-090825.txt` (killed=7 including KILLED-HANG, survived=7 labelled
+  equivalences, bad=0, masked=0, restored=yes), `remote-core-20261229-090943.txt` (11/11
+  KILLED-RUNTIME), `remote-facade-20261229-090943.txt` (1/1 KILLED-RUNTIME).
+- Labelled history kept on disk: `mpsc-cross-thread-SUPERSEDED-20261227-051216.txt`,
+  `mpsc-cross-thread-DIRTYSOURCE-20261229-085950.txt`, `mpsc-cross-thread-BADANCHOR-20261229-090333.txt`,
+  `remote-core-STALEBEFORE-20261229-090338.txt`, `remote-facade-STALEBEFORE-20261229-090339.txt`,
+  `remote-core-BADHEADER-20261229-090830.txt`, `remote-facade-BADHEADER-20261229-090830.txt`.
+- Both dashboards read row 10 as 100% and the closed-row/dashboard/remote/mpsc gates pass.
