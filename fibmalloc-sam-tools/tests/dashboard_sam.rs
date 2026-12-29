@@ -797,8 +797,8 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
             "{leak} records are being treated as canonical sweeps: {hits:?}"
         );
     }
-    // Three rounds are load-bearing for this gate's shape: rows 11 and 12 are the closed-but-not-100
-    // cases, so if their sweeps vanished the gate would prove nothing about the citation arm.
+    // Three rounds are kept as required evidence for rows 11 and 12 even though both rows now reach 100
+    // on complete marks; if their sweeps vanished the row evidence would still be incomplete.
     for need in ["galloc-crust", "galloc-inherent", "libc-abi"] {
         assert!(
             reports.iter().any(|s| round_of(s) == need),
@@ -808,8 +808,8 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
     }
 
     // Derived closure: a row is closed if its marks are complete, or if its own trailing cells cite
-    // a committed sweep by its exact file name. The second arm is what puts rows 11 and 12 in the set
-    // at 88, and it cannot be satisfied by naming a round with no report behind it.
+    // a committed sweep by its exact file name. Both arms remain supported; rows 11 and 12 now close
+    // on complete marks while still citing their canonical reports.
     let mut derived: BTreeSet<usize> = BTreeSet::new();
     let mut cited_by: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
     for r in &rows {
@@ -877,8 +877,8 @@ fn closed_rows_match_the_table_and_the_evidence_sam() {
             r.pct
         );
     }
-    // Every tracked row is closed now: rows 1-9 and 13 on complete marks, rows 11 and 12 on cited
-    // canonical reports with registered gaps. A row dropping out means its evidence went missing.
+    // Every tracked row is closed now at complete marks, including rows 11 and 12 whose canonical
+    // sweeps have zero registered gaps. A row dropping out means its evidence went missing.
     let open: Vec<usize> = (1..=13).filter(|n| !derived.contains(n)).collect();
     assert!(
         open.is_empty(),

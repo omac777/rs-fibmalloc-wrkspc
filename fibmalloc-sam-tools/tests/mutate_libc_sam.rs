@@ -15,8 +15,9 @@
 //! links the symbols, exactly as it is for rows 6 and 7. The level-0 in-process matrix
 //! (`fibmalloc/tests/libc_surface_sam.rs`) links no ABI code at all - `fibmalloc` does not depend on
 //! `fibmalloc-abi`, which is why the symbols are a separate artifact - so it can never be an oracle here; its job
-//! is to pin the premise row 12's single equivalence rests on (`p01`) and the cross-row facts that explain why the
-//! other survivors are gaps (`p02`), one of which belongs to row 6 (`p03`).
+//! is to pin the premise row 12's single equivalence rests on (`p01`) and the cross-row facts that explain why
+//! no `ENOMEM` arm may be labelled equivalent without a new witness (`p02`), one of which belongs to row 6
+//! (`p03`).
 //! `libc_round_is_judged_only_by_the_linking_child_sam`
 //! keeps the round honest about that: it may name no level-0 cell as a filter.
 //!
@@ -297,8 +298,8 @@ fn libc_scopes_cover_every_published_entry_point_sam() {
 /// The labels this row is allowed to claim, stated rather than counted so a survivor must be explained. Exactly
 /// one edit is labelled equivalent (the `free` null-guard, whose crust premise is measured in
 /// `libc_surface_sam.rs::p01`) and none is labelled a compile case (every edit here is expressible in Rust, so a
-/// compile failure during a sweep means a broken anchor, not a prevented mistake). If the table changes, this cell
-/// forces the prose to change with it.
+/// compile failure during a sweep means a broken anchor, not a prevented mistake). If the table changes, this
+/// cell forces the prose to change with it.
 #[test]
 fn libc_labels_are_recorded_and_stated_sam() {
     assert_eq!(
@@ -339,14 +340,16 @@ fn libc_labels_are_recorded_and_stated_sam() {
 }
 
 /// The predictions in this row are a machine-checked partition, not prose. Every edit is predicted exactly one of
-/// KILLED (the default), EQUIV (the single labelled guard), or GAP (named in `LIBC_GAP_NOTES`). A name in the gap
-/// register that is not an edit, an edit listed twice, or the labelled equivalence also listed as a gap all fail
-/// here. This is what stops the row from quietly re-labelling a coverage hole as an innocence: `p01` buys exactly
-/// one equivalence and the register must show whatever the child still cannot judge. The counts are the measured
-/// split of `libc-abi-20261226-112155.txt` (17 killed, 1 equivalence, 1 gap), which supersedes the first sweep's
-/// 8/1/10 recorded in `libc-abi-NOIDENTITY-20261226-023844.txt`. The two predictions that sweep proved wrong stay documented
-/// on their mutants: `realloc zero size` (an unread errno channel, closed by §22) and `malloc grant failure` (the
-/// exhaustion arm reached through `memalign`, not `malloc`, closed by §17).
+/// KILLED (the default), EQUIV (the single labelled guard), or GAP (named in `LIBC_GAP_NOTES`, now empty after
+/// §26 closed the last gap). A name in the gap register that is not an edit, an edit listed twice, or the
+/// labelled equivalence also listed as a gap all fail here. This is what stops the row from quietly re-labelling
+/// a coverage hole as an innocence: `p01` buys exactly one equivalence and the register must show whatever the
+/// child still cannot judge. The counts are the measured split of `libc-abi-20261229-093437.txt` (18 killed,
+/// 1 equivalence, 0 gaps); the §26 assertion closed `preserved_align clamp dropped`, superseding
+/// `libc-abi-SUPERSEDED-20261226-112155.txt` (17/1/1).
+/// The two predictions that sweep proved wrong stay documented on their mutants: `realloc zero size` (an unread
+/// errno channel, closed by §22) and `malloc grant failure` (the exhaustion arm reached through `memalign`, not
+/// `malloc`, closed by §17).
 #[test]
 fn libc_predicted_verdicts_partition_the_table_sam() {
     let gap_names: BTreeSet<&str> = libc::LIBC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
@@ -378,7 +381,7 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
         vec!["free null guard removed"],
         "exactly the p01-backed guard may be an equivalence in this row"
     );
-    // The three buckets are disjoint and cover the table: 1 equiv + 1 gap + 17 kills = 19.
+    // The three buckets are disjoint and cover the table: 1 equiv + 0 gaps + 18 kills = 19.
     let kills = libc::LIBC_ABI
         .mutants
         .iter()
@@ -391,22 +394,21 @@ fn libc_predicted_verdicts_partition_the_table_sam() {
     );
     assert_eq!(
         gap_names.len(),
-        1,
-        "the child still cannot judge exactly one ABI path (the preserved_align upper clamp, whose effect is a \
-         grant size with no oracle asserting an expected value); if a probe closes it the register must empty and \
-         the dashboard text must change with it, and if a new silent path appears it must be registered here \
-         rather than surviving unexplained"
+        0,
+        "the child now judges every ABI path: §26 closes the preserved_align upper clamp; if a probe closes a \
+         gap the register must stay empty and the dashboard text must change with it, and if a new silent path \
+         appears it must be registered here rather than surviving unexplained"
     );
     assert_eq!(
-        kills, 17,
-        "seventeen edits are killed: eight by assertions the child already had (§6 twice: the free release and \
+        kills, 18,
+        "eighteen edits are killed: eight by assertions the child already had (§6 twice: the free release and \
          the cfree alias; §12 twice: the product check and the zero-fill on reused extent; §14's alignment \
-         carry-forward; §9's page alignment; §15's rejection; §16's errno writer) and nine by the probes §17-§25 \
-         added after the first sweep measured 8/1/10. Each of the nine names its killing § on its own mutant, and \
-         §17's attribution was verified by deleting the probe and re-sweeping to watch the edit survive again. \
-         The realloc zero-size arm that the first sweep found SURVIVED is now killed by §22: the crust's own \
-         realloc_from_ptr frees and nulls on a zero layout, so §13's pointer and usable assertions pass on the \
-         mutant and only an errno read separates the arms."
+         carry-forward; §9's page alignment; §15's rejection; §16's errno writer), nine by the probes §17-§25 \
+         added after the first sweep measured 8/1/10, and the last by §26's alignment assertion. Each of the \
+         nine names its killing § on its own mutant, and §17's attribution was verified by deleting the probe \
+         and re-sweeping to watch the edit survive again. The realloc zero-size arm that the first sweep found \
+         SURVIVED is now killed by §22: the crust's own realloc_from_ptr frees and nulls on a zero layout, so \
+         §13's pointer and usable assertions pass on the mutant and only an errno read separates the arms."
     );
 }
 
@@ -686,11 +688,10 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
     let report: Report = sweep(&view, &root, &opts, &mut runner);
     eprint!("{}", report.text());
     // One more run of the child, now that the tree is restored, purely to carry what it measured. The sweep
-    // keeps output only from runs that *fail*, so a fact the oracle reports without asserting (the
-    // `preserved_align` clamp's observed alignment, §26) would otherwise appear in no log. Recording it is what
-    // lets the gap register say "measured, no value oracle" instead of "unexamined", and it is stamped with the
-    // bytes it came from below, so it cannot be reused after the oracle changes. `--nocapture` is needed because
-    // a *passing* test's output is otherwise hidden by the harness, and this one is expected to pass.
+    // keeps output only from runs that *fail*, so the §26 alignment distribution (now also asserted, but still
+    // reported) would otherwise appear in no log; it is stamped with the bytes it came from below, so it cannot
+    // be reused after the oracle changes. `--nocapture` is needed because a *passing* test's output is otherwise
+    // hidden by the harness, and this one is expected to pass.
     let mut mf = r
         .filters
         .iter()
@@ -716,8 +717,8 @@ fn sweep_round(r: &'static mutate::Round, runner: &Runner, label: &str) {
         .collect::<String>();
     assert!(
         !measurement.is_empty(),
-        "the child reported no `measured, not asserted:` line, so the row's one unasserted measurement is \
-         absent from this report - the evidence would read as an unexamined path rather than a measured one"
+        "the child reported no `measured, not asserted:` line, so the §26 alignment distribution is absent \
+         from this report - the evidence would read as an unexamined path rather than a measured one"
     );
     let evidence = evidence_text(r, &runner, &report, &measurement);
     // Written before the checks, so a sweep that measured something awkward still leaves its report behind.
@@ -834,14 +835,13 @@ fn libc_union_closes_against_the_committed_report_sam() {
         &repo_root(),
         &oracle_files,
     );
-    // The unasserted measurement the row's one remaining gap rests on must be in the report, not merely claimed
-    // in prose: `preserved_align clamp dropped` is registered as measured-but-not-pinned, and that is only true
-    // if the number the child observed is on the record.
+    // The §26 alignment distribution must still be in the report, not merely claimed in prose: the gap is now
+    // closed by an assertion, and the recorded lowbits are the measurement that shows the assertion is not
+    // vacuous on this oracle.
     assert!(
         text.lines()
             .any(|l| l.starts_with("measure\tmeasured, not asserted:")),
-        "{}: no `measure` line, so the row's claim that the clamp path was measured is unverifiable - the \
-         report would be reading as an unexamined survivor",
+        "{}: no `measure` line, so the §26 alignment distribution is absent from the report",
         p.display()
     );
     let ev = parse_evidence(&text);
@@ -880,8 +880,8 @@ fn libc_union_closes_against_the_committed_report_sam() {
             m.name
         );
     }
-    // The one labelled equivalence must have survived as claimed (a kill contradicts the label); a compile-path
-    // verdict is not claimed by this row.
+    // The one labelled equivalence must survive as claimed (a kill contradicts the label); no gap register entries
+    // remain, so every other mutant must be killed; a compile-path verdict is not claimed by this row.
     let gap_names: BTreeSet<&str> = libc::LIBC_GAP_NOTES.iter().map(|(n, _)| *n).collect();
     let mut equiv_survived = 0usize;
     for m in libc::LIBC_ABI.mutants {

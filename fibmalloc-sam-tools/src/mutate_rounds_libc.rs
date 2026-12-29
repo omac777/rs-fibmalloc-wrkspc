@@ -25,8 +25,8 @@
 //! The child is a strong witness where it asserts and silent where it does not, and it was written for rows 6 and
 //! 7's entry points, not this row's. The first sweep (evidence-sam/libc-abi-NOIDENTITY-20261226-023844.txt) measured 8 KILLED,
 //! 1 EQUIV and 10 GAP, and the shape of that split was the row's real verdict: most of the published interposer
-//! was untested. A second round of probes (§17-§26 of the child) closed nine of those ten, giving 17 KILLED, 1
-//! EQUIV and 1 GAP at evidence-sam/libc-abi-20261226-112155.txt. The killed-by-whom attribution below is measured
+//! was untested. Probe rounds (§17-§26 of the child) closed all ten, giving 18 KILLED, 1 EQUIV and 0 GAP at
+//! evidence-sam/libc-abi-20261229-093437.txt; §26's alignment assertion closes the last gap. The killed-by-whom attribution below is measured
 //! per edit, not assumed: §17 in particular was checked by deleting it and re-sweeping to watch `malloc grant
 //! failure leaves errno stale` go back to surviving.
 //!
@@ -53,9 +53,9 @@
 //! request the same library satisfies.
 //!
 //! The general point: an allocator whose promise is "your C program needs no changes" is exactly where silent paths
-//! matter, and the sweep turned that reading into measured evidence. One path is still silent - `preserved_align`'s
-//! upper clamp, whose effect is grant size and for which no oracle states a decidable expected value. It stays in
-//! the record as a gap rather than being relabelled an equivalence, the one failure mode this row must not commit.
+//! matter, and the sweep turned that reading into measured evidence. The formerly silent `preserved_align` clamp is
+//! closed by §26's assertion that at least one fresh grant past the ceiling is below 64 KiB alignment, while the
+//! original clamps every one to the page alignment; no gap remains.
 //!
 //! # The premise cells, and what they can and cannot prove
 //!
@@ -327,10 +327,11 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
         "    1\n}",
     ),
     // ---------------------------------------------------------------- preserved_align
-    // Expected GAP. The upper clamp is a cost decision (cap the alignment inferred from a pointer so a wide
-    // boundary does not price an oversized grant), observable only through a `realloc` whose grant size would
-    // change with the clamp. §14 reallocs a wide block but asserts `usable >= 65536` and `% 64 == 0`, both of
-    // which hold with or without the clamp, so the current child cannot falsify it. Predicted survivor = gap.
+    // Expected KILLED at §26. Dropping the upper clamp makes a 64 KiB-aligned block keep that alignment on the
+    // fresh grant a growth past the ceiling forces; §26 grows eight such blocks and asserts at least one result
+    // has a lowbit below 65536. The original clamps the preserved alignment to 4096, so the fresh page-aligned
+    // grant is not 64 KiB-aligned and the assertion passes; the mutant aligns every fresh grant to 64 KiB and
+    // fails it.
     Mutant::new(
         "preserved_align clamp dropped",
         "preserved",
@@ -364,23 +365,11 @@ pub const LIBC_ABI_MUTANTS: &[Mutant] = &[
 /// see it. Pinned in the battery so the number cannot drift from the table.
 pub const TOTAL: usize = LIBC_ABI_MUTANTS.len();
 
-/// The survivors the oracle still cannot judge, named so the row's verdict is a coverage statement rather than a
-/// kill count. These are gaps to close in the oracle, not equivalences: `free null guard removed` is a measured
-/// equivalence (backed by `p01`) and is deliberately not listed here. The sweep's `gaps` bucket must contain
-/// exactly these names, so a survivor that is *not* on this list is a new hole and a listed one that is suddenly
-/// killed means the child grew a missing assertion. Nine of the ten gaps the first sweep measured are now killed;
-/// each is annotated on its own mutant with the § that closes it, and those nine were dropped from this register
-/// because leaving them here would make the register a guess rather than a statement about the current oracle.
-pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[(
-    "preserved_align clamp dropped",
-    "§26 grows a 4096-aligned block past the ceiling and reports the alignment delivered; its \
-         `measured, not asserted:` line is carried into every report from this round. But the edit SURVIVES, \
-         which is the honest evidence that nothing the child can see changes when the clamp goes: §14's checks \
-         are clamp-invariant in both directions, and payload alignment also depends on where the grant landed in \
-         the arena, which a caller cannot control. So this is a reported observation, not a demonstrated \
-         equivalence - reading the arm, dropping it changes the grant size handed to the facade, and no oracle \
-         here states an expected value for that size.",
-)];
+/// No survivor is a gap any more: §26 closes `preserved_align clamp dropped`, and `free null guard removed` is
+/// the row's one measured equivalence (backed by `p01`). The register stays as an empty slice so the sweep's
+/// `gaps` bucket must be empty: a survivor that is neither the labelled equivalence nor named here is a new hole,
+/// and any name added here without an entry fails the partition cell.
+pub const LIBC_GAP_NOTES: &[(&str, &str)] = &[];
 
 /// The scopes no edit in this table touches, because rows 6 and 7 already own them. Named so the battery can
 /// assert the split covers every published entry point without restating the full list here.

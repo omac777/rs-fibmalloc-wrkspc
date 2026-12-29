@@ -520,10 +520,11 @@ Fixes, in `fibmalloc-sam-tools/src/evidence.rs`:
 - Rows 11 and 12 migrated to the shared helpers, with one `runner_for` each.
 
 Evidence: the row 12 sweep that exposed this is kept as
-`libc-abi-DIRTYSOURCE-20261226-110938.txt`; `libc-abi-20261226-112155.txt` re-swept on a committed
-tree with byte-identical verdicts, so the misattribution cost a report, not a result. Row 11 was
-re-swept the same way at `c330c1c` (14 of 18, 13 of 15, control at the same revision), also with
-verdicts unchanged.
+`libc-abi-DIRTYSOURCE-20261226-110938.txt`; the clean-tree sweep it led to is kept as
+`libc-abi-SUPERSEDED-20261226-112155.txt`, and the current closure is
+`libc-abi-20261229-093437.txt` (18 killed, 1 equivalence, 0 gaps). Row 11 was
+re-swept at `b235d2f` (15 of 18 with 3 equivalences, 14 of 15 with 1 equivalence, zero gaps;
+control at the same revision).
 
 The rule is proven live, not only in unit cells: pointing a committed row 1 report at a real
 ancestor commit left every working-copy hash check passing and made the collecting gate name both

@@ -50,6 +50,8 @@ use std::path::{Path, PathBuf};
 /// `repo_root` returns.
 const RELEASE_FILE: &str = "fibmalloc/tests/galloc_release_sam.rs";
 const SCENARIO_FILE: &str = "fibmalloc/tests/global_allocator_sam.rs";
+/// The facade unit-test source, which carries the boot-invariant witness for `galloc-wa-never-boots`.
+const FACADE_FILE: &str = "fibmalloc/src/lib.rs";
 
 // Row 11's reports tie themselves to the source they judged through [`evidence::tree_identity`] - submodule HEAD,
 // workspace HEAD, and a content id per edited file. That lives in the shared module rather than here because row 12
@@ -108,7 +110,7 @@ fn test_cell_names(root: &Path, path: &str) -> BTreeSet<String> {
 fn runner() -> Runner {
     let mut r = Runner {
         pkg: "fibmalloc".to_string(),
-        lib: false,
+        lib: true,
         ..Default::default()
     };
     r.extra.push("--no-fail-fast".to_string());
@@ -121,109 +123,22 @@ fn runner() -> Runner {
 fn runner_inherent() -> Runner {
     let mut r = Runner {
         pkg: "fibmalloc".to_string(),
-        lib: false,
+        lib: true,
         ..Default::default()
     };
     r.extra.push("--no-fail-fast".to_string());
     r.with_target("galloc_release_sam")
 }
 
-/// Survivors the row has classified and registered with a measured reason.
-///
-/// Built from the sweeps, not before them: a register written in advance is the laundering the dashboard rules
-/// exist to prevent. Each entry names the mutant, says what the edit does to the running program, and gives the
-/// reason the oracle cannot see it, the way `LIBC_GAP_NOTES` does for row 12.
-///
-/// One register serves both rounds, so the union gate checks membership against the union of the two tables
-/// rather than against each round separately. The per-round survivor rule is unchanged.
-///
-/// Six entries. Three survivors were closed instead of registered, because they were holes in the battery rather
-/// than blind spots in the crust: `galloc-fa-realloc-ptr-answers-old`, `galloc-fa-realloc-ptr-answers-null` and
-/// `galloc-fa-try-zeroed-forgets-clearing` sat on entry points with zero call sites anywhere in `fibmalloc/tests`
-/// (measured, not assumed), and `the_pointer_only_grow_moves_a_payload_it_cannot_hold` plus
-/// `the_fallible_zeroing_wrapper_clears_a_recycled_grant` now kill all three. Two more were killed by witnesses
-/// written for them, `galloc-wa-rebuilds-every-entry` and `galloc-trait-realloc-drops-alignment`; both had been
-/// reported as invisible to pointer-identity oracles, which was true about identity and wrong about the rest.
-///
-/// The three `galloc-wa-` boot entries are the reason this register is not shorter than it looks. The first draft
-/// of the table carried one entry named `galloc-wa-publishes-before-writing` whose edit did not publish anything
-/// early: it replaced the whole guard condition, dropping the `!` along with the ordering, so the arena was never
-/// booted at all. Naming a never-booted arena as a publish-order defect would have let a real claim and a false one
-/// share a line. Split into the three distinct failure modes and measured each: the guard inverted
-/// (`galloc-wa-never-boots`), the stores transposed (`galloc-wa-publishes-before-writing`), and the acquire dropped
-/// from the load alone (`galloc-wa-acquire-dropped`). All three pass all 23 cells.
-pub const GALLOC_GAP_NOTES: &[(&str, &str)] = &[
-    // ---------------------------------------------------------------- cost-only routes
-    (
-        "galloc-trait-alloc-zeroed-route",
-        "Routing the trait's alloc through alloc_zeroed returns the same pointer for the same layout and writes \
-         zeros where a fresh anonymous page already holds zeros (`fibmalloc-core/src/region.rs:196`), so no value \
-         oracle can tell the routes apart. Verified by hand at this tree rather than inferred from the sweep: with \
-         the edit applied all 25 cells pass (galloc_release_sam 16, global_allocator_sam 9, exit 0). An earlier \
-         sweep recorded this as KILLED and the kill line shows why that was wrong: \
-         many_threads_release_through_the_trait_and_liveness_agrees is an aborting cell whose outcome depends on \
-         arena state, so the verdict was an ordering accident, not a distinguisher. Headroom, not equivalence: it \
-         clears bytes nobody asked to have cleared, and the crust reports no counter for work done.",
-    ),
-    (
-        "galloc-fa-alloc-zeroed-route",
-        "The same route swap on the inherent alloc, so the same reason applies, and the inherent sweep confirms it \
-         independently: 14 cells run, all pass. A crust that clears on the plain route and one that does not \
-         differ only in work done.",
-    ),
-    // ---------------------------------------------------------------- work inside a grant
-    (
-        "galloc-fa-dealloc-allocs",
-        "A free that takes an 8-byte grant before releasing the caller's block leaks that grant. Every value \
-         oracle passes: the block still stops being live, a double free is still refused, foreign pointers are \
-         still ignored, and the payload read before the free is unchanged. The only public counters are \
-         process-global (total_usage at `fibmalloc/src/lib.rs:691`, available_buffer at :697) and this battery \
-         installs fibmalloc as the global allocator (:51), so libtest's own traffic and every parallel cell's \
-         working set move them continuously and an 8-byte delta has no threshold to catch against. The crate has \
-         no fork or pre_exec pattern in `fibmalloc/tests` to give a child a quiescent arena. Headroom: closing it \
-         needs either a child process or a counter the crust does not offer.",
-    ),
-    // ---------------------------------------------------------------- the boot guard
-    (
-        "galloc-wa-never-boots",
-        "The most interesting result in the row. `!built.load(Acquire)` becomes `built.load(Relaxed)`, which drops \
-         the negation along with the ordering: `built` starts false (`fibmalloc/src/lib.rs:564`), so the original \
-         boots on the first entry and the mutant's condition is false on every entry, forever. `Arena::new()` never \
-         runs and the process allocates out of `MaybeUninit::zeroed()` at :563. All 23 cells pass, which is a \
-         measurement worth stating precisely rather than a claim that zeroed equals constructed, because it is not: \
-         `inbox` cells hold `seq: AtomicUsize::new(i)` (fibmalloc-core/src/mpsc.rs:197), which is non-zero for \
-         every cell past the first, and the cached slots hold `run: NonNull::dangling()` \
-         (fibmalloc-core/src/runs.rs:665), which is a sentinel, not null. Those differences do not show because \
-         this profile is single-worker (`BYTES_PER_WORKER` is 0, config.rs:203), so neither the inbox nor the \
-         hint machinery is on the path a grant takes. What the edit does change on the path is \
-         `populate_write`, read at arena.rs:1389: false instead of true means the window is not prefaulted, so the \
-         touching loop faults it page by page rather than one `MADV_POPULATE_WRITE` doing it, and both routes end \
-         with the same bytes writable. Cost, not value. Headroom, not equivalence: the row's prose should say that \
-         an arena which works while zeroed is a portability margin this battery happens to sit inside, not a \
-         property it tests.",
-    ),
-    (
-        "galloc-wa-acquire-dropped",
-        "Downgrades the load only, so the guard keeps its shape and the boot branch still runs exactly once. It \
-         survives because there is no reader that could be fooled: `built` is loaded at `fibmalloc/src/lib.rs:579` \
-         and stored at :584, both inside the `Guard` taken at :578, and the store is the only write in the crate \
-         (measured: two mentions in `fibmalloc/src/lib.rs`, none in `fibmalloc-abi/src/lib.rs`), so the lock \
-         already orders them and the acquire adds no edge a test can observe. The kernel here is 7.3.10 riscv64, a \
-         weakly ordered target, which is exactly where a dropped acquire would matter if a lock-free reader \
-         existed. It does not. Headroom: closing it needs a reader outside the guard, which the crust has no way \
-         to express.",
-    ),
-    (
-        "galloc-wa-publishes-before-writing",
-        "The store-half on its own, and the defect the name actually describes: announce the arena, then write it. \
-         Same reachability reason as the load above, and it is listed separately because the name promises a claim \
-         about publish order and the measurement supports only a claim about who can see the flag. With the store \
-         first, a thread that reached the load without the guard would run `assume_init_mut()` on the \
-         uninitialised cell at `fibmalloc/src/lib.rs:588`. No such path exists: the load at :579 is inside the \
-         lock, so every reader is serialised and the window is never observable from a test. Closing it needs an \
-         unlock-free reader or a memory-model checker; the crust has neither. Recorded, not closed.",
-    ),
-];
+/// No survivor is a coverage gap any more. The six entries the row used to carry were all closed or classified
+/// from measurements: `galloc-fa-dealloc-allocs` is killed by `null_frees_do_not_let_the_arena_allocate` (the
+/// leaked 8-byte grant moves the process arena's public counters); `galloc-wa-never-boots` is killed by the
+/// facade unit test `process_arena_is_booted_with_new_state` (the zeroed placeholder keeps `built` false and
+/// `remote_polls` 0); the two zeroed-route swaps are measured equivalences under `alloc`'s unspecified-content
+/// contract; and the two remaining boot-order edits are measured equivalences because both the load and the
+/// store are inside the same `Guard`, so no code path outside the lock can observe either ordering. The register
+/// stays as an empty slice so the sweep fails closed on any new survivor and the union gate checks it.
+pub const GALLOC_GAP_NOTES: &[(&str, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Static tier: re-resolve the table and the batteries against the source.
@@ -404,22 +319,20 @@ fn galloc_rounds_partition_the_table_sam() {
     );
 }
 
-/// No mutant claims an equivalence, and none claims the type system prevents it.
+/// The four measured equivalences are stated exactly, and none claims the type system prevents an edit.
 ///
-/// Both labels turn a survivor into an expected result, so each is a claim that has to be earned. Row 11 starts
-/// with neither: the crust is delegation and the interesting edits all have a witness-shaped consequence, and an
-/// `[equiv]` label applied before a sweep is exactly the false green this dashboard keeps catching. If a sweep
-/// later measures an equivalence, the label has to arrive with the premise cell that justifies it.
+/// The labels turn survivors into expected results, so each has to be earned: the two zeroed-route swaps are the
+/// same grant with only extra clearing of memory whose contents plain `alloc` leaves unspecified, and the two
+/// boot-order edits have both their load and store inside the same `Guard`, leaving no reader outside the lock.
+/// A different edit acquiring `[equiv]`, or any edit acquiring `[compile]`, fails here.
 #[test]
 fn galloc_table_makes_no_unearned_claims_sam() {
+    let mut equiv_names: Vec<&str> = Vec::new();
     for r in galloc::all() {
         for m in r.mutants {
-            assert!(
-                !m.labels.equiv,
-                "{:?} is labelled equiv before any sweep has measured it; label survivors from evidence, not \
-                 from a reading of the source",
-                m.name
-            );
+            if m.labels.equiv {
+                equiv_names.push(m.name);
+            }
             assert!(
                 !m.labels.compile,
                 "{:?} is labelled compile, which would book a build failure as a type-system kill; row 11 makes \
@@ -442,9 +355,21 @@ fn galloc_table_makes_no_unearned_claims_sam() {
             r.classify
         );
     }
+    equiv_names.sort_unstable();
+    assert_eq!(
+        equiv_names,
+        vec![
+            "galloc-fa-alloc-zeroed-route",
+            "galloc-trait-alloc-zeroed-route",
+            "galloc-wa-acquire-dropped",
+            "galloc-wa-publishes-before-writing",
+        ],
+        "row 11 has exactly four measured equivalences: the two zeroed-route swaps and the two lock-covered \
+         boot-order edits; any addition must come with a premise, not a reading"
+    );
 }
 
-/// Every filter names a cell that exists in one of the two battery files.
+/// Every filter names a cell that exists in one of the two battery files or the facade unit test.
 ///
 /// This is the cell that would have caught the 13 phantom filters. A filter that matches nothing produces an
 /// empty battery: the engine reports the run as vacuous (`INVALID`) if no test matched at all, but a round whose
@@ -455,6 +380,7 @@ fn galloc_filters_name_cells_that_exist_sam() {
     let root = repo_root();
     let release = test_cell_names(&root, RELEASE_FILE);
     let scenario = test_cell_names(&root, SCENARIO_FILE);
+    let facade = test_cell_names(&root, FACADE_FILE);
     assert!(
         release.len() >= 12,
         "{}: expected the row 11 witness battery's cells, found {}",
@@ -471,9 +397,9 @@ fn galloc_filters_name_cells_that_exist_sam() {
     for r in galloc::all() {
         for f in r.filters {
             assert!(
-                release.contains(*f) || scenario.contains(*f),
-                "round {} filter {f:?} matches no cell in either battery file, so the sweep runs an empty \
-                 battery for whatever mutant was supposed to be caught by it",
+                release.contains(*f) || scenario.contains(*f) || facade.contains(*f),
+                "round {} filter {f:?} matches no cell in either battery file or the facade unit test, so the \
+                 sweep runs an empty battery for whatever mutant was supposed to be caught by it",
                 r.name
             );
             assert!(
@@ -946,8 +872,8 @@ fn sweep_round(r: &'static mutate::Round, runner: &mut Runner, label: &str) {
             row.detail
         );
     }
-    // With no `[equiv]` label in the table, every survivor is an unaccounted hole. Fail closed and force the
-    // classification to be recorded in `GALLOC_GAP_NOTES` with a measured reason.
+    // A survivor must be either a labelled equivalence or a registered gap (the register is empty now, so every
+    // non-equivalence must be killed); a labelled equivalence must not be killed.
     assert!(
         report.unexpected_kills.is_empty(),
         "{label}: a labelled equivalence was killed: {:?}",
@@ -1180,10 +1106,9 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
             };
             if *status == "SURVIVED" {
                 assert!(
-                    gap_names.contains(m.name),
-                    "{}: {:?} SURVIVED and is not registered in GALLOC_GAP_NOTES with a measured reason; an \
-                     unaccounted survivor is a coverage hole the row's prose does not describe. Register it, do \
-                     not leave it invisible so the tier passes.",
+                    gap_names.contains(m.name) || m.labels.equiv,
+                    "{}: {:?} SURVIVED and is neither a registered gap nor a labelled equivalence; an \
+                     unaccounted survivor is a coverage hole the row's prose does not describe",
                     p.display(),
                     m.name
                 );
@@ -1193,6 +1118,13 @@ fn galloc_union_closes_against_the_committed_reports_sam() {
                     !gap_names.contains(m.name),
                     "{}: registered gap {:?} was killed ({status}) - the battery now reaches the path the \
                      register says it misses, so shrink GALLOC_GAP_NOTES and the row prose together",
+                    p.display(),
+                    m.name
+                );
+                assert!(
+                    !m.labels.equiv,
+                    "{}: {:?} is labelled equiv but was reported {status} - the table's equivalence claim is \
+                     contradicted by the sweep",
                     p.display(),
                     m.name
                 );

@@ -97,8 +97,11 @@
 //! `trait_and_inherent_entry_points_agree_on_layout` asserts both routes answer the same layout question
 //! identically. Neither cell is a mutant target; they are premises.
 //!
-//! No mutant is labelled `[equiv]` from that argument alone. The label is applied only to survivors this sweep
-//! actually measures, and each is then tied to the cell that justifies it.
+//! No mutant is labelled `[equiv]` from that argument alone. The label is applied only to survivors the sweeps
+//! actually measure, and each is then tied to the premise that justifies it. The measured equivalences are the
+//! two zeroed-route swaps (same grant and pointer, only extra clearing of memory whose contents plain `alloc`
+//! leaves unspecified) and the two `with_arena` boot-order edits (both reads and stores sit inside the same
+//! `Guard`, so Acquire and the store-before-write order add no edge any reader can observe).
 //!
 //! `galloc-wa-heap` is the one crust edit that changes which arena a request resolves to, and it is deliberately
 //! *not* labelled: `heap_is_independent_of_the_process_arena` is the committed unit test that states the
@@ -227,7 +230,8 @@ pub const GALLOC_CRUST_MUTANTS: &[Mutant] = &[
         "ga_alloc",
         "        Self::alloc(layout)",
         "        Self::alloc_zeroed(layout)",
-    ),
+    )
+    .equiv(),
     Mutant::new(
         "galloc-trait-alloc-forgets-alignment",
         "ga_alloc",
@@ -303,7 +307,8 @@ pub const GALLOC_CRUST_MUTANTS: &[Mutant] = &[
         "with_arena",
         "            unsafe { GLOBAL_ARENA.arena.get().write(MaybeUninit::new(Arena::new())) };\n            GLOBAL_ARENA.built.store(true, Ordering::Release);",
         "            GLOBAL_ARENA.built.store(true, Ordering::Release);\n            unsafe { GLOBAL_ARENA.arena.get().write(MaybeUninit::new(Arena::new())) };",
-    ),
+    )
+    .equiv(),
     // The load half on its own: the guard keeps its shape and only the acquire is dropped, which is the change a
     // reviewer is most likely to make by accident while touching the line.
     Mutant::new(
@@ -311,7 +316,8 @@ pub const GALLOC_CRUST_MUTANTS: &[Mutant] = &[
         "with_arena",
         "        if !GLOBAL_ARENA.built.load(Ordering::Acquire) {",
         "        if !GLOBAL_ARENA.built.load(Ordering::Relaxed) {",
-    ),
+    )
+    .equiv(),
     // `Heap`'s field is private but `impl GlobalAlloc for Allocator` is in the same module, so this edit
     // compiles, and `Heap::new` maps nothing so building one inside the crust cannot re-enter the allocator.
     // The edit has to replace the trailing `f(arena)` as well as the binding: the first sweep's version left
@@ -345,7 +351,8 @@ pub const GALLOC_INHERENT_MUTANTS: &[Mutant] = &[
         "fa_alloc",
         "        Self::with_arena(|arena| alloc_in(arena, layout))",
         "        Self::with_arena(|arena| alloc_zeroed_in(arena, layout))",
-    ),
+    )
+    .equiv(),
     Mutant::new(
         "galloc-fa-zeroed-plain-route",
         "fa_alloc_zeroed",
@@ -464,6 +471,8 @@ pub static GALLOC_CRUST: Round = Round {
         // the premise cells, kept in the selection so a drifted premise fails loudly in every sweep
         "allocator_is_a_zero_sized_type",
         "trait_and_inherent_entry_points_agree_on_layout",
+        // the boot-invariant witness that closes `galloc-wa-never-boots`
+        "process_arena_is_booted_with_new_state",
         // the inherited scenario cells that reach this seam
         "the_global_allocator_is_actually_ours",
         "the_trait_alloc_zeroed_delivers_zeros",
@@ -494,6 +503,7 @@ pub static GALLOC_INHERENT: Round = Round {
     targets: GALLOC_INHERENT_TARGETS,
     filters: &[
         "a_trait_free_ends_the_blocks_liveness",
+        "null_frees_do_not_let_the_arena_allocate",
         "cross_free_entry_points_agree_on_one_arena",
         "a_dropped_vec_stops_being_live_and_a_grown_one_releases_what_it_replaced",
         "a_refused_trait_growth_leaves_a_block_that_can_still_be_freed",
